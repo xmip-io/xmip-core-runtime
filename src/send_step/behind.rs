@@ -73,6 +73,13 @@ impl Behind {
         self.more_than_one(queue, watched)
     }
 
+    /// Whether a Message of `queue` waits on `watched`.
+    pub(super) fn waits_on(&self, queue: u128, watched: Watched) -> bool {
+        self.waiting
+            .values()
+            .any(|(kept, heads)| *kept == queue && heads.contains(&watched))
+    }
+
     /// Whether more than one Message of `queue` waits on `watched`.
     pub(super) fn more_than_one(&self, queue: u128, watched: Watched) -> bool {
         self.waiting

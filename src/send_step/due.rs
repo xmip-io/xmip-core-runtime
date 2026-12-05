@@ -109,7 +109,7 @@ impl super::SendStep {
             .or_insert_with(|| Due::of("Out"))
             .at = Some(due);
         let scan = now().saturating_add(nanos(std::time::Duration::from_secs(10)));
-        let (_, _, (asked, _)) = self.next(scan);
+        let (_, _, (asked, _), _) = self.next(scan);
         let late = between(due, now());
         assert_eq!(asked, vec![QUEUE], "woken for the retry");
         late
@@ -184,7 +184,7 @@ mod tests {
         let scan = from_now(&step, Duration::from_secs(10));
 
         assert_eq!(step.lock().wakes_at(scan), due, "woken at its due time");
-        let (closed, _, (asked, _)) = step.next(scan);
+        let (closed, _, (asked, _), _) = step.next(scan);
         let woke = step.clock.monotonic_nanos();
 
         assert!(!closed);

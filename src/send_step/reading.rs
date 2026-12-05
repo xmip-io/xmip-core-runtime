@@ -54,14 +54,20 @@ pub(super) struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
-    /// `queue` of `step` to read, from what `woken` brought of it where a
-    /// wake brought what is due in it.
-    pub(super) fn of(step: &'a SendStep, queue: u128, woken: Option<Woken>) -> Self {
+    /// `queue` of `step` to read on `from` its index's entry there — what is
+    /// due since it was held from that place, then every retry due — from
+    /// what `woken` brought of it where a wake brought what is due in it.
+    pub(super) fn of(
+        step: &'a SendStep,
+        queue: u128,
+        from: (u64, u64),
+        woken: Option<Woken>,
+    ) -> Self {
         Self {
             step,
             queue,
             read: VecDeque::new(),
-            from: Some((0, 0)),
+            from: Some(from),
             retrying: 0,
             due_retries: 0,
             first: woken.and_then(|woken| Some((woken.due?, woken.at))),
@@ -98,13 +104,20 @@ impl<'a> Reading<'a> {
             return Ok(());
         };
         let (asked, page) = self.part(DuePart::Due, from, waits)?;
+        // A wake's page is what is due from the queue's start: what it holds
+        // before `from` passed, and the next page asked from there at the
+        // earliest, so a read on from where its reads went asks nothing
+        // where the wake brought what arrived (ADR-0018, amendment
+        // 2026-12-05).
         self.from = page
             .held
             .last()
             .filter(|_| page.held.len() == PAGE as usize)
-            .map(DueQueue::after);
+            .map(|last| DueQueue::after(last).max(from));
         self.due_retries += due_retries(&page);
-        self.read.extend(read(&page, asked));
+        self.read.extend(
+            read(&page, asked).filter(|(held, _, _)| (held.due_at(), held.sequence) >= from),
+        );
         Ok(())
     }
 

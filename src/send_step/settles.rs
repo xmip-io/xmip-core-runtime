@@ -125,13 +125,14 @@ impl State {
     /// The Message of the Journey `id`, of `queue`, this node held, let go
     /// of `now` — its pass settled, or its claim found another's — and kept
     /// while a read of `queue` begun before then is under way, the watch's
-    /// wait asked at `waiting` among them ([`SendStep::letting_go`]).
+    /// wait asked at `waiting` among them ([`SendStep::letting_go`]): as it
+    /// was owned, where it was.
     pub(super) fn let_go(
         &mut self,
         (id, queue): (JourneyId, u128),
         (waiting, now): (Option<i128>, i128),
-    ) {
-        self.owned.remove(&id);
+    ) -> Option<super::Owned> {
+        let owned = self.owned.remove(&id);
         let oldest = self.oldest_read(queue, waiting);
         self.settles.let_go_before(queue, oldest);
         if oldest.is_some() {
@@ -143,6 +144,7 @@ impl State {
         } else {
             self.settles.forgot.insert(queue, now);
         }
+        owned
     }
 
     /// The pages wakes brought, `woken`, taken to be read: each a read under

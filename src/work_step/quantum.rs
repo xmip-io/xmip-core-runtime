@@ -364,7 +364,7 @@ fn settled(
     // A turn may have ended what a Stream held a sequence for: what waits
     // behind it in either step may go on now.
     if done {
-        runtime.send.rescan();
+        runtime.send.moved(&queued.places);
         step.moved_beside(Some(at), &queued.places);
     }
 }

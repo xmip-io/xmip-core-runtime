@@ -188,6 +188,7 @@ impl Receiving {
             let places = lane.carries.hold_up_to(room as u64);
             let began = Instant::now();
             let most = usize::try_from(places.charge()).unwrap_or(1);
+            watched.tell(self.transport.as_ref());
             let received = self.transport.receive_up_to(most);
             self.audit_turned_away(self.transport.turned_away());
             let outcome = match received {

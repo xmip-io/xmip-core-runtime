@@ -33,8 +33,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use persist::storage::{Position, XmipStorage};
 use xcore::JourneyId;
 
-use super::head::{HeadRead, Stands, read_head};
+use super::head::{HeadRead, Stands, seen_heading};
 use super::queued::Queued;
+
+mod hand_over;
 
 /// The most Messages kept behind one sequence's head: a page of a queue.
 pub const KEPT: usize = crate::queue_watch::DUE as usize;
@@ -94,6 +96,20 @@ struct Lane {
     taken: usize,
 }
 
+impl Lane {
+    /// Whether `holder` heads the sequence `queue`, this lane, as this
+    /// process saw it or as it was last read, wherever its Message lies in
+    /// the step's queue: a Stream that went through a Work Process reaches
+    /// its Send Port's queue after the Streams behind it, its place maybe
+    /// let go of by then — as its turn asks under its claim
+    /// (`super::stands`; ADR-0018, amendment 2026-12-05).
+    fn headed_by(&self, queue: u128, holder: u128) -> bool {
+        seen_heading(queue, holder)
+            || matches!(&self.head, Seen::Read(read, _)
+                if matches!(read.stands(queue, holder), Stands::Heads(_)))
+    }
+}
+
 /// What a step knows of the sequences of one queue.
 #[derive(Debug, Default)]
 pub struct Heads {
@@ -124,9 +140,14 @@ impl Heads {
             return Ok((Met::Goes, Vec::new()));
         }
         let place = queued.place();
-        let unkept = queued.places.iter().any(|(queue, _)| {
+        // Never cut where it heads the sequence: those kept there wait on it,
+        // and would wait for good (found 2026-12-05, a burst of files in
+        // order stopping at its 87th, the one heading met again once a page
+        // was kept behind it).
+        let unkept = queued.places.iter().any(|(queue, holder)| {
             self.lanes.get(queue).is_some_and(|lane| {
-                lane.cut.is_some_and(|cut| place >= cut) || lane.waiting.len() >= KEPT
+                (lane.cut.is_some_and(|cut| place >= cut) || lane.waiting.len() >= KEPT)
+                    && !lane.headed_by(*queue, *holder)
             })
         });
         if unkept {
@@ -186,43 +207,6 @@ impl Heads {
         !self.check.is_empty()
     }
 
-    /// Each Message now heading every sequence it holds a place in, of those
-    /// whose head moved, taken up; each head found ahead of the next to wait
-    /// on. One read of each moved head, none of the queue.
-    ///
-    /// # Errors
-    /// Xmip Storage did not answer a head's read, in words: what was not
-    /// asked yet is asked the next time.
-    pub fn handed(
-        &mut self,
-        storage: &dyn XmipStorage,
-    ) -> Result<(Vec<Queued>, Positions), String> {
-        let mut check = std::mem::take(&mut self.check);
-        check.sort_unstable();
-        check.dedup();
-        let (mut goes, mut waits) = (Vec::new(), Vec::new());
-        for (at, queue) in check.iter().enumerate() {
-            while let Some(front) = self.front(*queue) {
-                match self.standing(storage, &front) {
-                    Ok(None) => {
-                        self.take(&front);
-                        goes.push(front);
-                    }
-                    Ok(Some(positions)) => {
-                        waits.extend(positions);
-                        break;
-                    }
-                    Err(why) => {
-                        self.check.extend(&check[at..]);
-                        return Err(why);
-                    }
-                }
-            }
-            self.forget_if_done(*queue);
-        }
-        Ok((goes, waits))
-    }
-
     /// `queued`, taken up, ended as `how` says: what it held asked again,
     /// and kept again where it is behind after all.
     pub fn ended(&mut self, queued: &Queued, how: TakenUp) {
@@ -240,46 +224,70 @@ impl Heads {
         }
     }
 
-    /// A sequence whose kept Messages are gone and that is cut: where to read
-    /// its queue on from for the rest of it.
+    /// Whether the Message of `journey` is kept behind a head here, or taken
+    /// up from here and not ended.
+    #[must_use]
+    pub fn knows(&self, journey: JourneyId) -> bool {
+        self.known.contains(&journey)
+    }
+
+    /// A sequence that is cut and whose kept Messages cannot go on — all
+    /// gone, or, none taken up, none of them heading it as last read, so the
+    /// one heading it lies past the cut: where to read its queue on from for
+    /// the rest of it.
     #[must_use]
     pub fn refill(&self) -> Option<(u128, u64)> {
-        self.lanes
-            .iter()
-            .filter(|(_, lane)| lane.waiting.is_empty())
-            .find_map(|(queue, lane)| Some((*queue, lane.cut?)))
+        self.lanes.iter().find_map(|(queue, lane)| {
+            let cut = lane.cut?;
+            let stopped = lane.waiting.is_empty()
+                || (lane.taken == 0
+                    && matches!(lane.head, Seen::Read(..))
+                    && !lane.waiting.iter().any(|kept| {
+                        kept.places
+                            .iter()
+                            .any(|(held, holder)| held == queue && lane.headed_by(*queue, *holder))
+                    }));
+            stopped.then_some((*queue, cut))
+        })
     }
 
     /// `page`, read for the sequence `queue` from where it was cut, before
     /// `frontier`, where the step's own read stands: its Messages there kept,
-    /// up to [`KEPT`], and the sequence cut again where the next page starts,
-    /// `next`, or no more once the page reached `frontier` or the end.
+    /// up to [`KEPT`] and the one heading it past them, and the sequence cut
+    /// again at the first not kept, else where the next page starts, `next`,
+    /// or no more once the page reached `frontier` or the end.
     pub fn refilled(&mut self, queue: u128, page: &[Queued], (next, frontier): (Option<u64>, u64)) {
         let Some(cut) = self.lanes.get(&queue).and_then(|lane| lane.cut) else {
             return;
         };
-        let mut cut_at = next.filter(|next| *next < frontier);
+        let (mut unkept, mut reached) = (None, false);
         for queued in page {
             let place = queued.place();
-            if place < cut || !queued.places.iter().any(|(held, _)| *held == queue) {
+            let Some((_, holder)) = queued.places.iter().find(|(held, _)| *held == queue) else {
+                continue;
+            };
+            if place < cut || self.known.contains(&queued.journey) {
                 continue;
             }
             if place >= frontier {
-                cut_at = None;
+                reached = true;
                 break;
             }
-            let full = self
+            let room = self
                 .lanes
                 .get(&queue)
-                .is_none_or(|lane| lane.waiting.len() >= KEPT);
-            if full || self.kept >= MOST {
-                cut_at = Some(place);
-                break;
-            }
-            if !self.known.contains(&queued.journey) {
+                .is_some_and(|lane| lane.waiting.len() < KEPT || lane.headed_by(queue, *holder));
+            if room && self.kept < MOST {
                 self.keep(queued, Some(queue));
+            } else {
+                unkept.get_or_insert(place);
             }
         }
+        let cut_at = match unkept {
+            Some(place) => Some(place),
+            None if reached => None,
+            None => next.filter(|next| *next < frontier),
+        };
         if let Some(lane) = self.lanes.get_mut(&queue) {
             lane.cut = cut_at;
         }
@@ -334,48 +342,6 @@ impl Heads {
         if done {
             self.lanes.remove(&queue);
         }
-    }
-
-    /// Whether `queued`, kept, heads every sequence it holds a place in, each
-    /// head not known read now: `None` where it does, or it is the first met
-    /// of a sequence never read; else each head newly found ahead of it.
-    fn standing(
-        &mut self,
-        storage: &dyn XmipStorage,
-        queued: &Queued,
-    ) -> Result<Option<Positions>, String> {
-        let mut behind = false;
-        let mut positions = Vec::new();
-        for (queue, holder) in &queued.places {
-            let Some(lane) = self.lanes.get_mut(queue) else {
-                continue;
-            };
-            // Behind one kept ahead of it: asked once that one is gone.
-            if lane
-                .waiting
-                .front()
-                .is_some_and(|front| front.place() < queued.place())
-            {
-                behind = true;
-                continue;
-            }
-            if matches!(lane.head, Seen::Unread) && lane.taken == 0 {
-                continue;
-            }
-            if !matches!(lane.head, Seen::Read(..)) {
-                lane.head = Seen::Read(read_head(storage, *queue)?, false);
-            }
-            if let Seen::Read(read, waited) = &mut lane.head
-                && let Stands::Behind(at) = read.stands(*queue, *holder)
-            {
-                behind = true;
-                if !*waited {
-                    *waited = true;
-                    positions.push(at);
-                }
-            }
-        }
-        Ok(behind.then_some(positions))
     }
 }
 
