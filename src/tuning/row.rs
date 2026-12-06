@@ -1,6 +1,7 @@
 //! How a `[tuning]` row is written in its declaration (`super::declared`):
 //! a duration or a count either direction reads, its default the constant
-//! beside the code it bounds, or worked out where it is left out.
+//! beside the code it bounds, or worked out where it is left out; or what
+//! the node favors (`super::favor`), one of its words.
 
 use std::time::Duration;
 
@@ -52,6 +53,21 @@ pub(super) const fn optional(
         name,
         kind: Kind::Integer { minimum, maximum },
         presence: Presence::Optional,
+        meaning,
+        applies: Applies::Both,
+    }
+}
+
+/// One of `choices` either direction reads, its default the first of them.
+pub(super) const fn choice(
+    name: &'static str,
+    choices: &'static [&'static str],
+    meaning: &'static str,
+) -> Setting {
+    Setting {
+        name,
+        kind: Kind::Choice { choices },
+        presence: Presence::Default(Fixed::Text(choices[0])),
         meaning,
         applies: Applies::Both,
     }
