@@ -27,8 +27,9 @@
 //!   presents. Phase 3 refuses a table Xmip Storage does not read, a
 //!   database server, whose backend is not built yet, a program that was
 //!   not built with both engines — what `deploy/profile/role/storage.toml`
-//!   builds — and one of several that names nowhere to serve them; phase 9
-//!   one whose databases do not open or whose listener does not bind.
+//!   builds — a key store that does not answer, and one of several that
+//!   names nowhere to serve them; phase 9 one whose databases do not open
+//!   or whose listener does not bind.
 //! - **The Storage nodes `[storage]` lists**, reached over Xmip's mutual
 //!   TLS with the certificate, key and anchors `[storage]` names, the
 //!   primary asked and the standbys passed over
@@ -57,7 +58,9 @@ use persist::storage::XmipStorage;
 use persist::storage::database::{self, Domain, Server, Technology};
 use persist::storage::schema::Database;
 
-use crate::linked::Linked;
+use secret::KekName;
+
+use crate::linked::{Linked, LinkedKeyStore};
 use crate::running::Refusal;
 use crate::service::StartupPhase;
 
@@ -297,11 +300,12 @@ fn own(
             ));
         }
     }
-    if linked.key_store(&store.key_store).is_none() {
-        problems.push(format!(
+    match linked.key_store(&store.key_store) {
+        None => problems.push(format!(
             "[store] names the key store '{}', which this node was not built with",
             store.key_store
-        ));
+        )),
+        Some(key_store) => problems.extend(unanswered(linked, key_store, &store.keys)),
     }
     if !problems.is_empty() {
         return Err(Refusal::at(StartupPhase::ValidateStartup, problems));
@@ -321,11 +325,38 @@ fn own(
         serving,
     })
 }
+
+/// The key store `[store]` names, asked before anything starts whether it
+/// keeps and gives [`KEK`], read or made as the Storage node's first wrap
+/// would make it; in words where it does not, naming the others this node
+/// was built with. The macOS keychain keeps no key for a node outside a
+/// login session, which was refused at phase 9 until 2026-12-06 (open
+/// problem 226).
+fn unanswered(linked: &Linked, key_store: &LinkedKeyStore, keys: &Path) -> Option<String> {
+    let kek = KekName::new(KEK).ok()?;
+    let error = key_store.open(keys).reached(&kek).err()?;
+    let others: Vec<&str> = linked
+        .key_stores
+        .iter()
+        .map(LinkedKeyStore::technology)
+        .filter(|other| *other != key_store.technology())
+        .collect();
+    let instead = if others.is_empty() {
+        "this node was built with no other".to_string()
+    } else {
+        format!("[store] key_store may name {} instead", others.join(" or "))
+    };
+    Some(format!(
+        "[store] names the key store '{}', which does not answer: {error}; {instead}",
+        key_store.technology()
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ledger::CHUNK;
-    use crate::linked::{LinkedEngine, LinkedKeyStore};
+    use crate::linked::LinkedEngine;
     use crate::tuning::Tuning;
     use observe::Health;
     use persist::Engine;
@@ -536,6 +567,62 @@ mod tests {
         );
         let neither = keeping(&document(&head.replace(STORAGE, ""))).expect_err("neither");
         assert!(neither.contains("[storage] nodes"), "{neither}");
+    }
+
+    /// A key store that does not answer, as the macOS keychain does not a
+    /// node outside a login session (open problem 226).
+    struct Locked;
+
+    impl KeyStore for Locked {
+        fn store(&self) -> secret::Store {
+            secret::Store {
+                technology: "locked",
+                place: "nowhere".to_string(),
+            }
+        }
+
+        fn wrap(&self, _: &KekName, _: &secret::DataKey) -> Result<Vec<u8>, secret::SecretError> {
+            Err(secret::SecretError::store("locked"))
+        }
+
+        fn unwrap(&self, _: &KekName, _: &[u8]) -> Result<secret::DataKey, secret::SecretError> {
+            Err(secret::SecretError::store("locked"))
+        }
+
+        fn reached(&self, _: &KekName) -> Result<(), secret::SecretError> {
+            Err(secret::SecretError::store("locked"))
+        }
+    }
+
+    fn locked(_: &Path) -> Box<dyn KeyStore> {
+        Box::new(Locked)
+    }
+
+    #[test]
+    fn a_key_store_that_does_not_answer_is_refused_at_phase_three_naming_the_others() {
+        let built = Linked {
+            key_stores: vec![
+                LinkedKeyStore::new("xmip-core-secret-locked", locked),
+                LinkedKeyStore::new("xmip-core-secret-memory", keys),
+            ],
+            ..linked()
+        };
+        let (head, file) = service();
+        let named = format!("{head}[store]\nkey_store = \"xmip-core-secret-locked\"\n");
+        let refused = plan(&document(&named), &file, &built)
+            .err()
+            .expect("the key store does not answer");
+        assert_eq!(refused.phase, StartupPhase::ValidateStartup);
+        assert_eq!(
+            refused.problems,
+            vec![
+                "[store] names the key store 'xmip-core-secret-locked', which does not answer: \
+                 key store: locked; [store] key_store may name xmip-core-secret-memory instead"
+                    .to_string()
+            ]
+        );
+        let answering = format!("{head}[store]\nkey_store = \"xmip-core-secret-memory\"\n");
+        assert!(plan(&document(&answering), &file, &built).is_ok());
     }
 
     #[test]
