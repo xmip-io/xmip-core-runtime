@@ -88,8 +88,9 @@ impl Planned {
                             timings,
                         )
                         .map_err(|problem| did_not_open(problem.to_string()))?;
-                        let server = StorageServer::several(&node, bound, &serving.identity)
-                            .map_err(|problem| refused(problem.to_string()))?;
+                        let server =
+                            StorageServer::several(&node, bound, &serving.identity, &serving.nodes)
+                                .map_err(|problem| refused(problem.to_string()))?;
                         server.hold_waits(tuning.storage_wait);
                         server.limit(tuning.storage_listener());
                         node.start(timings.silence + timings.timeout)
@@ -111,6 +112,7 @@ impl Planned {
                                     Arc::clone(&opened),
                                     bound,
                                     &serving.identity,
+                                    &serving.nodes,
                                 )
                                 .map_err(|problem| refused(problem.to_string()))?;
                                 server.hold_waits(tuning.storage_wait);

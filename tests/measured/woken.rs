@@ -137,8 +137,9 @@ fn a_message_another_node_published_is_sent_over_the_wire_within_a_millisecond_o
     let authority = Authority::new();
     let listener = TcpListener::bind("127.0.0.1:0").expect("bound");
     let behind: Arc<dyn XmipStorage> = Arc::new(test_storage(&place));
-    let server =
-        StorageServer::start(behind, listener, &authority.identity("storage")).expect("served");
+    let nodes = ["storage".to_string(), "node".to_string()];
+    let presented = authority.identity("storage");
+    let server = StorageServer::start(behind, listener, &presented, &nodes).expect("served");
     let at = server.address().to_string();
     let (sends, publishes) = (reaching(&at, &authority), reaching(&at, &authority));
     let (sends_storage, publishes_storage): (Arc<dyn XmipStorage>, Arc<dyn XmipStorage>) =

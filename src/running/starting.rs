@@ -68,11 +68,12 @@ impl Running {
             .map_err(|unread| Refusal::at(StartupPhase::ReadConfiguration, vec![unread.reason]))?;
         let data = document.service.data_directory(Path::new(path));
         let provision = document.provision.clone();
+        let nodes = document.service.cluster_nodes();
         let base = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
         let certificates = certificate_standing::CertificateStanding::configured(&document, base);
         let operate = document.operate.clone();
         let own = crate::presenting::OwnCertificate::configured(operate.as_ref(), base);
-        let bound = bound_nodes(&document);
+        let bound = configure::binding::bound_nodes(&document.applications);
         // Read once more as the storage plan below refuses words that are no
         // role: by then this is the node's declaration.
         let roles =
@@ -185,6 +186,7 @@ impl Running {
             attempt,
             standing: None,
             provision,
+            nodes,
             storage,
             membership: None,
             unregistered: None,
@@ -381,20 +383,4 @@ fn locations(receiving: &[Receiving], sends: &Sends, tree: &ExecutionTree) -> Ve
                 .map(|s| at(Stage::Send, &s.configured)),
         )
         .collect()
-}
-
-/// The nodes the cluster's bindings place a Receive Location or a Send Port
-/// on: the nodes that hand work on through Xmip Storage, and the only ones
-/// a Storage node draws traffic from and to (`publication::drawn`). A
-/// certificate of node standing naming any other — one from an authority
-/// another cluster shares, a host name an outside authority issued — is no
-/// node of this cluster (ADR-0052, amendment 2026-11-11).
-fn bound_nodes(document: &XmipConfigurationDocument) -> Vec<String> {
-    let bound: BTreeSet<&str> = document
-        .applications
-        .iter()
-        .flat_map(|binding| binding.receive_locations.iter().chain(&binding.send_ports))
-        .map(|location| location.node.as_str())
-        .collect();
-    bound.into_iter().map(str::to_string).collect()
 }

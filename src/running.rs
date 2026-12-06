@@ -108,7 +108,8 @@ pub struct Running {
     /// (`crate::pressure`; ADR-0076 clause 1).
     budget: Arc<crate::budget::NodeBudget>,
     /// The nodes the cluster's bindings place a Location on: the only ones
-    /// its Storage node draws traffic from and to (`starting::bound_nodes`).
+    /// its Storage node draws traffic from and to
+    /// (`configure::binding::bound_nodes`).
     bound: Vec<String>,
     /// The roles its configuration declares, `[nodes.<name>] roles`: what
     /// its drawing says it is related, stands and is for by (ADR-0052 and
@@ -136,6 +137,9 @@ pub struct Running {
     /// `[provision]`, as the slice it runs says it: what its program serves
     /// the cluster's authority from ([`Running::provision`]).
     provision: BTreeMap<String, LocationSettings>,
+    /// The cluster's nodes, as the slice it runs lists them, itself among
+    /// them ([`Running::nodes`]).
+    nodes: Vec<String>,
     storage: Reached,
     /// Its membership of the cluster once activated: its row written to
     /// Xmip Storage and the members followed (`crate::membership`).
@@ -251,6 +255,15 @@ impl Running {
     #[must_use]
     pub const fn provision(&self) -> &BTreeMap<String, LocationSettings> {
         &self.provision
+    }
+
+    /// The cluster's nodes, as the slice the node runs lists them, itself
+    /// among them (`configure::ServiceConfiguration::cluster_nodes`): the
+    /// only names the cluster's authority its program serves issues a
+    /// node's certificate to (ADR-0034, amendment 2026-12-06).
+    #[must_use]
+    pub fn nodes(&self) -> &[String] {
+        &self.nodes
     }
 
     /// How the node reaches Xmip Storage, which its receives write the
