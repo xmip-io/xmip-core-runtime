@@ -7,6 +7,7 @@
 
 use std::thread::Scope;
 
+use persist::storage::Watched;
 use route::Subscriber;
 use xcore::clock::{between, nanos};
 
@@ -17,6 +18,7 @@ use super::{Departure, SendStep, Settled};
 use crate::message_path::Runtime;
 use crate::pool::Pool;
 use crate::queue_watch::Woken;
+use crate::sequence::TakenUp;
 
 /// The send step of `runtime` dispatching on its Send pool in `scope`,
 /// until it is closed and what was handed to it is sent; `settled` is told
@@ -46,7 +48,6 @@ pub fn dispatch<'scope, 'env>(
             (to, queue)
         })
         .collect();
-    step.lock().served = served.iter().map(|(_, queue)| *queue).collect();
     step.lock().ports = served
         .iter()
         .map(|(to, _)| (to.name().to_string(), blocks(runtime, to)))
@@ -66,7 +67,7 @@ pub fn dispatch<'scope, 'env>(
     });
     let mut next_scan = step.clock.monotonic_nanos();
     loop {
-        let (closed, handed, (asked, mut woken)) = step.next(next_scan);
+        let (closed, handed, (asked, mut woken), hand) = step.next(next_scan);
         for departure in handed {
             run(&pool, runtime, settled, departure);
         }
@@ -76,9 +77,10 @@ pub fn dispatch<'scope, 'env>(
         let now = step.clock.monotonic_nanos();
         let all = next_scan <= now;
         if all {
-            // The bound on a wake that never came: what waits behind a head
-            // is read again with the rest (`super::behind`).
-            step.lock().behind.forget();
+            // The bound on a wake that never came: every head read again,
+            // what waits behind one read again with the rest, every queue
+            // from its start.
+            step.every();
         }
         for (to, queue) in &served {
             let failed = all || asked.contains(queue);
@@ -86,7 +88,10 @@ pub fn dispatch<'scope, 'env>(
                 .iter()
                 .position(|(kept, _)| kept == queue)
                 .map(|at| woken.swap_remove(at).1);
-            if !failed && wake.is_none() {
+            // Read where asked or woken; handed over from its heads where
+            // one moved (`crate::sequence::Heads`).
+            let read = failed || wake.is_some();
+            if !read && !(hand && step.hands(*queue)) {
                 continue;
             }
             // Its failed Messages as Xmip Storage counts them, room or none;
@@ -104,7 +109,7 @@ pub fn dispatch<'scope, 'env>(
             }
             // Read wholly, it reads what is due itself, not as a wake left it.
             let wake = wake.filter(|_| !failed).map(|wake| (wake, now));
-            for ready in scan(runtime, to, *queue, wake) {
+            for ready in scan(runtime, to, *queue, wake, (read, all)) {
                 match ready {
                     Ready::Unclaimed(unclaimed) => take(&pool, runtime, settled, *unclaimed),
                     Ready::Claimed(departure) => {
@@ -125,17 +130,18 @@ pub fn dispatch<'scope, 'env>(
 pub(super) type ToRead = (Vec<u128>, Vec<(u128, Woken)>);
 
 impl SendStep {
-    /// Wait for something to do — handed, asked, woken, a queue's retry
-    /// due, closed — or `until`, a reading of its Clock: whether the step is
-    /// closed, what was handed and which queues are to be read ([`ToRead`]),
-    /// a queue whose retry is due among those read wholly.
-    pub(super) fn next(&self, until: i128) -> (bool, Vec<Departure>, ToRead) {
+    /// Wait for something to do — handed, asked, woken, a head it keeps
+    /// Messages behind moved, a queue's retry due, closed — or `until`, a
+    /// reading of its Clock: whether the step is closed, what was handed,
+    /// which queues are to be read ([`ToRead`]), a queue whose retry is due
+    /// among those read wholly, and whether a head moved.
+    pub(super) fn next(&self, until: i128) -> (bool, Vec<Departure>, ToRead, bool) {
         let mut state = self.lock();
         loop {
             let now = self.clock.monotonic_nanos();
             let wakes = state.wakes_at(until);
             let ready = state.closed
-                || state.rescan
+                || state.hand
                 || !state.handed.is_empty()
                 || !state.asked.is_empty()
                 || !state.woken.is_empty()
@@ -149,10 +155,7 @@ impl SendStep {
                 .0;
         }
         let now = self.clock.monotonic_nanos();
-        if std::mem::take(&mut state.rescan) {
-            let served = state.served.clone();
-            state.asked.extend(served);
-        }
+        let hand = std::mem::take(&mut state.hand);
         let handed = state.handed.drain(..).collect();
         let mut asked = std::mem::take(&mut state.asked);
         for (queue, due) in &mut state.due {
@@ -165,7 +168,7 @@ impl SendStep {
         }
         let woken = std::mem::take(&mut state.woken);
         state.took_pages(&woken);
-        (state.closed, handed, (asked, woken))
+        (state.closed, handed, (asked, woken), hand)
     }
 
     /// How `departure`'s pass ended, settled: counted, or let go of — a
@@ -190,6 +193,16 @@ impl SendStep {
         } else {
             self.passed_on(&departure)
         };
+        let queue = departure.queue;
+        // How the step's heads end it, where they took it up: gone, but
+        // where it is behind its own Stream's head after all — kept again,
+        // waiting on it (`crate::sequence::Heads`).
+        let mut how = TakenUp::Gone;
+        // Its queue read again from it once it is let go of — `whole`, from
+        // the start where no read met it — or, where none did and its own
+        // Stream's head is what it waits on, on from where its reads went,
+        // which is before it.
+        let (mut again, mut whole) = (false, false);
         let mut state = self.lock();
         match &ended {
             Ended::Waiting { after, .. } => {
@@ -215,33 +228,55 @@ impl SendStep {
                 // another node moved was found at the next scan).
                 let behind =
                     crate::sequence::behind(self.storage.as_ref(), &departure.work.journey);
-                // Known to wait, so no read of its queue claims it again
+                // Behind the head of a sequence its own Stream holds a place
+                // in: kept by the step's heads, who heads it read and waited
+                // on — again where they took it up, else as the read of its
+                // queue below meets it (`crate::sequence::Heads`).
+                let streamed: Vec<(u128, u128)> =
+                    crate::sequence::streamed(departure.work.journey.received()).collect();
+                let own = behind.as_ref().is_ok_and(|waits| {
+                    waits.iter().any(|wait| match wait.watched {
+                        Watched::Head(sequence) => {
+                            streamed.iter().any(|(held, _)| *held == sequence)
+                        }
+                        _ => false,
+                    })
+                });
+                state = self.lock();
+                let kept = state
+                    .owned
+                    .get(&id)
+                    .is_some_and(|owned| owned.kept.is_some());
+                drop(state);
+                // Else known to wait, so no read of its queue claims it again
                 // before one of them moves (`super::behind`); owned here
                 // until it is let go of below, so no read takes it meanwhile.
-                if let Ok(waits) = &behind
+                if !own
+                    && let Ok(waits) = &behind
                     && !waits.is_empty()
                 {
                     let heads = waits.iter().map(|wait| wait.watched).collect();
-                    self.lock().behind.waits(id, departure.queue, heads);
-                    self.watch.wait_on(waits, departure.queue);
+                    self.lock().behind.waits(id, queue, heads);
+                    self.watch.wait_on(waits, queue);
                 }
-                // Its queue read again once it is let go of, below, under
-                // the same lock: a read begun while it was still owned here —
-                // one a head's move or what it heads now asked for — passed it
-                // over, and nothing else would ask (found 2026-11-15, the
-                // ledger suite run four copies at once).
+                // Its queue read again from it once it is let go of, below,
+                // under the same lock: a read begun while it was still owned
+                // here — one a head's move or what it heads now asked for —
+                // passed it over, and nothing else would ask (found
+                // 2026-11-15, the ledger suite run four copies at once).
                 state = self.lock();
-                if behind.is_ok() && !state.asked.contains(&departure.queue) {
-                    state.asked.push(departure.queue);
+                if own && kept {
+                    how = TakenUp::Back;
+                } else {
+                    again = behind.is_ok();
+                    whole = !own;
                 }
             }
             Ended::Untried => {
                 drop(state);
                 let _ = self.storage.release(&departure.claim);
                 state = self.lock();
-                if !state.asked.contains(&departure.queue) {
-                    state.asked.push(departure.queue);
-                }
+                (again, whole) = (true, true);
             }
             Ended::Completed(_) => {
                 let port = departure.to.name().to_string();
@@ -267,9 +302,24 @@ impl SendStep {
             }
             Ended::Unwritten(why) => self.failed(why),
         }
-        state.let_go((id, departure.queue), self.letting_go());
+        let owned = state.let_go((id, queue), self.letting_go());
+        if again {
+            // From its place, where a read met it; where none did — one
+            // claimed as its Publication was written — no read passed it.
+            match owned.as_ref().and_then(|owned| owned.at) {
+                Some(at) => state.lower(queue, at),
+                None if whole => {
+                    state.whole.insert(queue);
+                }
+                None => {}
+            }
+            if !state.asked.contains(&queue) {
+                state.asked.push(queue);
+            }
+        }
         state.freed();
         drop(state);
+        self.let_go_kept(queue, owned.as_ref(), how);
         if matches!(ended, Ended::Failed { .. }) {
             self.read_failed((departure.to.name(), departure.queue), false);
         }

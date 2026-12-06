@@ -19,7 +19,9 @@ pub(crate) struct Changes {
 }
 
 impl Changes {
-    pub(crate) fn new(directory: &Path) -> std::io::Result<Self> {
+    /// `directory` watched. kqueue names no file that changed, so a watch
+    /// that would hear hears nothing ([`Changes::heard`]).
+    pub(crate) fn new(directory: &Path, _hearing: bool) -> std::io::Result<Self> {
         let opened = OwnedFd::from(std::fs::File::open(directory)?);
         let (ending, end) = std::io::pipe()?;
         let queue = Kqueue::new()?;
@@ -72,6 +74,12 @@ impl Changes {
         };
         let ending = self.ending.as_raw_fd() as usize;
         !heard[..count].iter().any(|event| event.ident() == ending)
+    }
+
+    /// Nothing: kqueue says the directory changed, never which file.
+    #[allow(clippy::unused_self)]
+    pub(crate) const fn heard(&self) -> Vec<transport::Heard> {
+        Vec::new()
     }
 
     pub(crate) fn end(&self) {

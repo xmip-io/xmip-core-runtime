@@ -28,6 +28,7 @@ use xcore::JourneyId;
 use xcore::clock::{between, nanos};
 
 use super::{Departure, SendStep};
+use crate::sequence::TakenUp;
 
 /// Where a claim this node owns stands, each moment a reading of the
 /// step's Clock (ADR-0068, amendment 2026-11-15).
@@ -219,9 +220,10 @@ impl SendStep {
             .is_some_and(|owned| owned.standing.lost || owned.standing.said);
         let port = departure.to.name().to_string();
         state.figures.entry(port).or_default().lost += 1;
-        state.let_go((id, departure.queue), self.letting_go());
+        let owned = state.let_go((id, departure.queue), self.letting_go());
         state.freed();
         drop(state);
+        self.let_go_kept(departure.queue, owned.as_ref(), TakenUp::Gone);
         self.wake.notify_all();
         if !said {
             self.failed(&format!(
@@ -264,6 +266,8 @@ mod tests {
             port: "Out".to_string(),
             lane: crate::budget::Lane::Small,
             standing: Standing::confirmed(leases_on(step, 1)),
+            at: None,
+            kept: None,
         };
         step.lock().owned.insert(JourneyId::new(7), owned);
     }

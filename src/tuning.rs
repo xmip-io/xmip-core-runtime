@@ -9,10 +9,12 @@
 //! technology reads a Location's settings: an unknown key, a value of the
 //! wrong kind or outside its bounds is refused at startup phase 3 in words.
 //! Every key may be left out; its default is the constant the code beside
-//! it keeps, so a constant is a default and never the only value:
+//! it keeps, so a constant is a default and never the only value, and
+//! `favor` moves some (`favor::SPARING`; open problem 331):
 //!
 //! ```toml
 //! [tuning]
+//! favor = "speed"                             # favor::FAVORS, the first
 //! tcp_segment = 1460                          # transport::TCP_SEGMENT
 //! segments = 44                               # ledger::SEGMENTS
 //! receive_threads_per_hardware_thread = 2     # pool::RECEIVE_THREADS_PER_HARDWARE_THREAD
@@ -83,6 +85,7 @@ use xcore::settings::Applies;
 use crate::pool::Limits;
 
 mod declared;
+mod favor;
 mod row;
 
 pub use declared::TUNING;
@@ -169,14 +172,14 @@ impl Default for Tuning {
 }
 
 impl Tuning {
-    /// `table` read through [`TUNING`].
+    /// `table` read through [`TUNING`], its `favor` moving defaults.
     ///
     /// # Errors
     /// Every key the declaration refuses, and every duration not above
     /// nothing or above [`LONGEST`], one sentence each.
     pub fn read(table: &LocationSettings) -> Result<Self, Vec<String>> {
         let read = TUNING
-            .read(Applies::Both, &table.given())
+            .read(Applies::Both, &favor::favored(table.given()))
             .map_err(|refused| {
                 refused
                     .0

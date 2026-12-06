@@ -7,7 +7,8 @@ use schedule::pace::{RECEIVE_BACKOFF, RECEIVE_DRAIN, RECEIVE_POLL, RECEIVE_SWEEP
 use xcluster::timing;
 use xcore::settings::Settings;
 
-use super::row::{count, duration, optional};
+use super::favor::FAVORS;
+use super::row::{choice, count, duration, optional};
 use crate::act_watch::OPERATE_ACT;
 use crate::budget::{
     LARGE_CHUNKS_PER_THREAD, LARGE_THREADS, NODE_RECEIVE_THREADS_PER_HARDWARE_THREAD,
@@ -28,6 +29,15 @@ use crate::work_step::{WORK_SCAN, WORK_THREADS_PER_HARDWARE_THREAD};
 pub const TUNING: &Settings = &Settings {
     technology: "[tuning]",
     settings: &[
+        choice(
+            "favor",
+            FAVORS,
+            "What the node favors where a key trades one for the other: speed, every key at \
+             its default, or resources, fewer threads in each Receive Location's pool, some \
+             25% less memory at its peak through a burst of small files for some 3% of its \
+             speed. It moves only the defaults of the keys whose meaning names it, never what \
+             the node takes; a key set by hand wins.",
+        ),
         count(
             "tcp_segment",
             (536, 9000),
@@ -44,7 +54,8 @@ pub const TUNING: &Settings = &Settings {
             "receive_threads_per_hardware_thread",
             (1, 64),
             RECEIVE_THREADS_PER_HARDWARE_THREAD,
-            "The most threads a Receive Location's pool runs per hardware thread.",
+            "The most threads a Receive Location's pool runs per hardware thread; 1 where \
+             favor is resources.",
         ),
         duration(
             "receive_idle",

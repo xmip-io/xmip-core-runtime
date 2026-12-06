@@ -10,36 +10,50 @@
 //! reads the Message's place again under it, its due time with it, and
 //! sends only what is still there, due and to be sent; and a scan takes
 //! nothing this node settled after its read began (`super::settles`).
+//!
+//! **A queue is read on from where its reads have gone** (ADR-0018,
+//! amendment 2026-12-05; open problems 101 and 328): a scan asked by a
+//! Publication, a wake or a place freed reads what arrived since its reads
+//! last went, and the retries that are due; only the scan of every queue,
+//! at `[tuning] send_scan`, reads one from its start. What waits behind the
+//! head of a sequence its Stream holds end to end is kept by the head
+//! (`crate::sequence::Heads`), never claimed or read again, and handed over
+//! the moment the head moves, read by its place (`super::handing`). Until
+//! 2026-12-05 every Stream that ended read every queue from its start, and
+//! 2,000 files of a Receive Location going one at a time cost 5.6 to 6.6 ms
+//! of processor time each with Xmip Storage in memory, against 0.8 ms side
+//! by side; read on, and each head read where it lies, 0.94 ms against
+//! 0.75.
 
 use std::collections::HashSet;
 
-use context::IdentityFacts;
-use persist::storage::{Claim, Durable};
+use persist::storage::Held;
 use route::Subscriber;
 use schedule::due::Due;
-use xcore::JourneyId;
 use xcore::clock::{between, nanos};
+use xcore::lock::Locked;
 
-use super::found::Found;
+use super::Departure;
+use super::claimed::{Spot, Unclaimed, placed};
+use super::handing::handing;
 use super::reading::Reading;
 use super::settles::ScanRead;
 use super::steps::{Step, Steps};
-use super::under_claim::{Under, under_claim};
-use super::{Departure, Owned};
-use crate::budget::Lane;
-use crate::departure::Progress;
-use crate::generation::ReceivedWork;
 use crate::message_path::Runtime;
 use crate::queue_watch::Woken;
+use crate::sequence::{Met, Positions, Queued, TakenUp};
 
 /// What is due in `queue`, bound for `to`, that this node is to send now —
 /// each under a place its Send pool admits, and where none is left the
-/// queue starved until one frees — read in the order it fell due, only
-/// what is due ([`Reading`]), from what a wake brought of it where `woken`
-/// says, with when its read began, each that no live claim holds claimed.
-/// On a Sequential Send Port only the oldest of each sequence that nothing
-/// is in flight, waiting or blocked before it, read before it is claimed
-/// and again once it is, its queue read in its order with what waits for a
+/// queue starved until one frees: first each Message now heading a
+/// sequence whose head moved, handed over by its place; then, where `read`
+/// says — `whole` from its start, else on from where its reads went —
+/// what is due, in the order it fell due ([`Reading`]), from what a wake
+/// brought of it where `woken` says, with when its read began, each that
+/// no live claim holds and that heads its sequences claimed. On a
+/// Sequential Send Port only the oldest of each sequence that nothing is in
+/// flight, waiting or blocked before it, read before it is claimed and
+/// again once it is, its queue read in its order with what waits for a
 /// retry and, where it blocks, what failed. A retry not yet due is passed
 /// over unclaimed, the queue woken for its due time ([`Due`]); a read to
 /// the end of what is due forgets every place passed over that is gone
@@ -49,13 +63,22 @@ pub(super) fn scan(
     to: &Subscriber,
     queue: u128,
     woken: Option<(Woken, i128)>,
+    (read, whole): (bool, bool),
 ) -> Vec<Ready> {
+    let mut found = Vec::new();
+    let Some(()) = handing(runtime, (to, queue), &mut found) else {
+        return found;
+    };
+    if !read {
+        return found;
+    }
     let mut waits = Due::of(to.name());
     // Its read, from now, and from as a wake's wait was asked where it reads
     // the page that wake brought: what this node settles after that it
     // never takes. A page read before a settle it can no longer tell apart
     // is read again (`super::settles`).
     let mut read = ScanRead::begun(runtime.send, queue);
+    let from = runtime.send.reads_from(queue, whole);
     let woken = woken.map(|(mut woken, at)| {
         if woken.due.is_some() && !read.reads_wake(woken.asked) {
             woken.due = None;
@@ -66,43 +89,82 @@ pub(super) fn scan(
     // wait was asked (`super::due`).
     let brought = woken.as_ref().map(|(woken, _)| woken);
     let began = runtime.send.reading(queue, brought);
-    let (found, whole) = scanning(runtime, (to, queue), &mut waits, (woken, &read));
-    runtime.send.waited(queue, (waits, began), whole);
+    let went = scanning(
+        runtime,
+        (to, queue, from),
+        &mut waits,
+        (woken, &read),
+        &mut found,
+    );
+    runtime.send.went(queue, went.fresh());
+    // Read to its end, it read every retry the queue keeps, whatever it
+    // read from: those sort after every Message due since it was held.
+    runtime
+        .send
+        .waited(queue, (waits, began), matches!(went, Went::End(_)));
     found
 }
 
-/// [`scan`]'s reading, the retries it found not yet due kept in `waits`,
-/// under `read`: what it found to send, and whether it read the whole
-/// queue.
+/// How a read of a queue went, for where its reads go on from
+/// ([`super::SendStep::went`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Went {
+    /// Read to the end of what is due: its reads go on from this place,
+    /// after the last Message due since it was held that it passed.
+    End(u64),
+    /// Stopped — no place in the Send pool for what it met, as many as are
+    /// kept behind heads, or Xmip Storage did not answer a head's read: its
+    /// reads go on from this place, the first Message due since it was held
+    /// that it did not pass.
+    Stopped(u64),
+    /// Xmip Storage did not answer: read on from where its reads had gone.
+    Unanswered,
+}
+
+impl Went {
+    /// Where the reads of a queue go on from after it: `None` where they
+    /// stay where they were.
+    const fn fresh(self) -> Option<u64> {
+        match self {
+            Self::End(fresh) | Self::Stopped(fresh) => Some(fresh),
+            Self::Unanswered => None,
+        }
+    }
+}
+
+/// [`scan`]'s reading of `queue` from `from`, the retries it found not yet
+/// due kept in `waits`, under `read`, what it found to send added to
+/// `found`: how its read went.
 fn scanning(
     runtime: &Runtime<'_>,
-    (to, queue): (&Subscriber, u128),
+    (to, queue, from): (&Subscriber, u128, (u64, u64)),
     waits: &mut Due,
     (woken, read): (Option<(Woken, i128)>, &ScanRead<'_>),
-) -> (Vec<Ready>, bool) {
+    found: &mut Vec<Ready>,
+) -> Went {
     let step = runtime.send;
+    let whole = from == (0, 0);
     // Before its first entry: a head that moves from here on is the next
     // read's to take up (`super::behind`).
     let began = step.lock().behind.began();
-    let sequenced = !crate::sequence::points_of(runtime.sends, to).is_empty()
-        || crate::sequence::grouped(runtime.sends, to);
-    // Its Send Port's lane: the places its Messages take.
-    let lane = runtime.sends.lane(to);
     let mut present = HashSet::new();
-    let mut found = Vec::new();
     // What each it finds took so far: the wake reaching this read.
     let mut steps = Steps::default();
     if let Some((woken, read)) = &woken {
         steps.set(Step::Woken, between(woken.at, *read));
     }
-    let mut reading = Reading::of(step, queue, woken.map(|(woken, _)| woken));
+    let mut reading = Reading::of(step, queue, from, woken.map(|(woken, _)| woken));
     let mut answered = false;
-    loop {
+    // The place after the last Message due since it was held that it passed.
+    let mut passed = from.1;
+    // What it waits on, named to the watch once it is read.
+    let mut heads = Positions::new();
+    let went = loop {
         let next = match reading.next(waits) {
             Ok(next) => next,
             Err(why) => {
                 step.queue_read(to.name(), Some(why.to_string()));
-                return (found, false);
+                break Went::Unanswered;
             }
         };
         if !answered {
@@ -110,96 +172,187 @@ fn scanning(
             step.queue_read(to.name(), None);
         }
         let Some((held, due_in, asked)) = next else {
-            step.read_whole(queue, &present);
-            return (found, true);
+            step.read_to_end(queue, whole.then_some(&present));
+            break Went::End(passed);
         };
-        let id = held.hold.journey;
-        let place = (id, held.sequence);
-        present.insert(place);
-        if held.failed {
-            continue;
-        }
-        if let Some(left) = due_in {
-            // Its retry is not due: nothing claims it.
-            waits.wakes_at(asked.saturating_add(nanos(left)));
-            continue;
-        }
-        // In a send here, taken, passed over, or settled here since this
-        // read began, which is that pass's past; or known to wait behind a
-        // head that has not moved, or behind the one this read took up
-        // first (`super::behind`).
-        let known = {
-            let mut state = step.lock();
-            state.owned.contains_key(&id)
-                || state.taking.contains_key(&id)
-                || state
-                    .passed
-                    .get(&queue)
-                    .is_some_and(|set| set.contains(&place))
-                || read.settled_since(&state, id)
-                || !state.behind.takes(id, queue, began)
-        };
-        if known {
-            continue;
-        }
-        if step.admit(lane, 1) == 0 {
-            // The pool is full: the rest waits unclaimed, read again
-            // once a place frees, so nothing claimed lapses behind a
-            // backlog and nothing waits in memory.
-            step.starve(queue, Some((lane, crate::pressure::since(&held))));
-            return (found, false);
-        }
-        step.lock().taking.insert(id, lane);
-        let mut unclaimed = Unclaimed {
-            to: to.clone(),
-            lane,
-            queue,
-            place,
-            body: held.hold.body.clone(),
-            steps: steps.clone(),
-        };
-        if let Some(due) = reading.took() {
-            unclaimed.steps.set(Step::Due, due);
-        }
-        unclaimed.steps.ready();
-        if sequenced {
-            // Claimed here, in the queue's order, so the places a Message
-            // takes once its Stream heads follow the Ledger's order: no
-            // two send threads race for them (`crate::sequence::heading`).
-            match placed(runtime, &unclaimed) {
-                Some(mut departure) => {
-                    departure.steps.ready();
-                    found.push(Ready::Claimed(Box::new(departure)));
+        let at = (held.due_at(), held.sequence);
+        present.insert((held.hold.journey, held.sequence));
+        if !held.failed {
+            if let Some(left) = due_in {
+                // Its retry is not due: nothing claims it.
+                waits.wakes_at(asked.saturating_add(nanos(left)));
+            } else {
+                let entry = Entry {
+                    held: &held,
+                    steps: steps.clone(),
+                    due: reading.took(),
+                };
+                let met = (Some((read, began)), false);
+                match offer(runtime, (to, queue), entry, met, found) {
+                    Some(mut ahead) => heads.append(&mut ahead),
+                    // What is due since it was held comes first, in its
+                    // places' order: one stopped at is the first not passed.
+                    None => break Went::Stopped(if at.0 == 0 { at.1 } else { passed }),
                 }
-                None => step.untake(id),
             }
-        } else {
-            // Claimed on a send thread, so a backlog's claims share their
-            // commits rather than wait one by one here.
-            found.push(Ready::Unclaimed(Box::new(unclaimed)));
         }
+        if at.0 == 0 {
+            passed = at.1.saturating_add(1);
+        }
+    };
+    if !heads.is_empty() {
+        step.watch.wait_on(&heads, queue);
     }
+    went
 }
 
-/// `unclaimed`, on a destination naming a Correlation, claimed and its
-/// places taken where it still waits for them and its Stream heads.
-fn placed(runtime: &Runtime<'_>, unclaimed: &Unclaimed) -> Option<Departure> {
-    let mut departure = take(runtime, unclaimed)?;
-    if crate::sequence::waits_for_places(runtime.sends, &departure.work.journey, &departure.to) {
-        // Behind another Stream or not, its pass says: one still waiting
-        // for its places is passed, its claim given back.
-        let _ = crate::sequence::heading(
-            runtime.storage.as_ref(),
-            (runtime.work.cluster(), runtime.sends, runtime.gathering),
-            (
-                &mut departure.work.journey,
-                &departure.work.message,
-                &departure.to,
-            ),
-            (&departure.claim, runtime.send.lease()),
-        );
+/// One entry of a queue to offer: as read, what finding it took, and the
+/// read of its page where one was asked for it.
+pub(super) struct Entry<'a> {
+    pub(super) held: &'a Held,
+    pub(super) steps: Steps,
+    pub(super) due: Option<std::time::Duration>,
+}
+
+/// `entry`, due and not failed, offered to be sent from `queue`, bound for
+/// `to`: passed where this node sends it already, is claiming it, passed it
+/// over, or — where `read` says, the scan's read under way — settled it
+/// since that read began; where its Stream holds a place in a sequence and
+/// it was not `handed` over, met by what the step keeps of its queue's
+/// heads (`crate::sequence::Heads`), kept there where it waits behind one —
+/// each head newly found ahead of it said — and passed; else admitted to a
+/// place in the Send pool and claimed, its claim taken on a send thread or,
+/// on a Destination naming a Correlation, here, so the places it takes
+/// follow its queue's order. `None` where the pool has no place for it.
+pub(super) fn offer(
+    runtime: &Runtime<'_>,
+    (to, queue): (&Subscriber, u128),
+    entry: Entry<'_>,
+    (read, handed): (Option<(&ScanRead<'_>, u64)>, bool),
+    found: &mut Vec<Ready>,
+) -> Option<Positions> {
+    let step = runtime.send;
+    let held = entry.held;
+    let id = held.hold.journey;
+    let at = (held.due_at(), held.sequence);
+    let place = (id, held.sequence);
+    // Its Stream's places in sequences, where it holds any.
+    let queued = Queued::of(held)
+        .ok()
+        .filter(|queued| !queued.places.is_empty());
+    // In a send here — where it is kept as met, so a pass that lets it go
+    // knows its place, and one handed over by the step's heads is ended
+    // with that send — taken, passed over, or settled here since this read
+    // began, which is that pass's past.
+    let (known, kept) = {
+        let mut state = step.lock();
+        match state.owned.get_mut(&id) {
+            Some(owned) => {
+                owned.at = Some(at);
+                let keeps = handed && owned.kept.is_none();
+                if keeps {
+                    owned.kept.clone_from(&queued);
+                }
+                (true, keeps)
+            }
+            None => {
+                let known = state.taking.contains_key(&id)
+                    || state
+                        .passed
+                        .get(&queue)
+                        .is_some_and(|set| set.contains(&place))
+                    || read.is_some_and(|(read, began)| {
+                        let settled = read.settled_since(&state, id);
+                        if settled {
+                            // Its settle asked its queue read again, which
+                            // this read goes on past: read on from it.
+                            state.lower(queue, at);
+                        }
+                        // Known to wait behind a head no Stream of it holds
+                        // — its Send Port's, its Group's — that has not
+                        // moved, or behind the one this read took up first
+                        // (`super::behind`).
+                        settled || !state.behind.takes(id, queue, began)
+                    });
+                (known, false)
+            }
+        }
+    };
+    if known {
+        if handed
+            && !kept
+            && let Some(queued) = &queued
+        {
+            // Handed over, yet being claimed or passed over: let go of.
+            step.ended(queue, queued, TakenUp::Gone);
+        }
+        return Some(Positions::new());
     }
-    Some(departure)
+    // Behind a head its Stream waits on: kept, never claimed or read again
+    // until the head moves.
+    if let Some(queued) = queued.as_ref().filter(|_| !handed) {
+        let met = step
+            .heads
+            .locked()
+            .entry(queue)
+            .or_default()
+            .met(step.storage.as_ref(), queued.clone());
+        match met {
+            Ok((Met::Goes, _)) => {}
+            Ok((Met::Waits, ahead)) => return Some(ahead),
+            Ok((Met::Known | Met::Unkept, _)) => return Some(Positions::new()),
+            // As many as a queue keeps, or Xmip Storage did not answer: read
+            // on from here once it is asked again.
+            Ok((Met::Full, _)) | Err(_) => return None,
+        }
+    }
+    let lane = runtime.sends.lane(to);
+    if step.admit(lane, 1) == 0 {
+        // The pool is full: the rest waits unclaimed, read again once a
+        // place frees, so nothing claimed lapses behind a backlog and
+        // nothing waits in memory.
+        if let Some(queued) = &queued {
+            step.ended(queue, queued, TakenUp::Back);
+        }
+        step.starve(queue, Some((lane, crate::pressure::since(held))));
+        return None;
+    }
+    step.lock().taking.insert(id, lane);
+    let mut unclaimed = Unclaimed {
+        to: to.clone(),
+        lane,
+        spot: Spot {
+            id,
+            queue,
+            at,
+            kept: queued,
+        },
+        body: held.hold.body.clone(),
+        steps: entry.steps,
+    };
+    if let Some(due) = entry.due {
+        unclaimed.steps.set(Step::Due, due);
+    }
+    unclaimed.steps.ready();
+    let sequenced = !crate::sequence::points_of(runtime.sends, to).is_empty()
+        || crate::sequence::grouped(runtime.sends, to);
+    if sequenced {
+        // Claimed here, in the queue's order, so the places a Message
+        // takes once its Stream heads follow the Ledger's order: no
+        // two send threads race for them (`crate::sequence::heading`).
+        match placed(runtime, &unclaimed) {
+            Ok(mut departure) => {
+                departure.steps.ready();
+                found.push(Ready::Claimed(Box::new(departure)));
+            }
+            Err(untaken) => step.untake(&unclaimed.spot, untaken),
+        }
+    } else {
+        // Claimed on a send thread, so a backlog's claims share their
+        // commits rather than wait one by one here.
+        found.push(Ready::Unclaimed(Box::new(unclaimed)));
+    }
+    Some(Positions::new())
 }
 
 /// What a scan found to send.
@@ -208,144 +361,4 @@ pub(super) enum Ready {
     Unclaimed(Box<Unclaimed>),
     /// Claimed already, in the queue's order, its places taken.
     Claimed(Box<Departure>),
-}
-
-/// A Message a scan found that no live claim holds: where it leads, its
-/// queue, its place, what is kept beside it, and what finding it took.
-pub(super) struct Unclaimed {
-    to: Subscriber,
-    /// Its Send Port's lane, the one its place was admitted in.
-    lane: Lane,
-    queue: u128,
-    place: (JourneyId, u64),
-    body: Vec<u8>,
-    steps: Steps,
-}
-
-impl Unclaimed {
-    /// Its Journey's identifier.
-    pub(super) const fn journey(&self) -> JourneyId {
-        self.place.0
-    }
-}
-
-/// `unclaimed` claimed, then read: owned and ready to send, or `None`
-/// where another holds it, it is not to be sent, or Xmip Storage did not
-/// answer — its place then the caller's to give back
-/// ([`super::SendStep::untake`]); a later scan reads it again.
-pub(super) fn take(runtime: &Runtime<'_>, unclaimed: &Unclaimed) -> Option<Departure> {
-    let Unclaimed {
-        to,
-        lane,
-        queue,
-        place,
-        body,
-        steps,
-    } = unclaimed;
-    let mut steps = steps.clone();
-    steps.taken_up();
-    match claimed_first(runtime, (to, *queue), *place, (body, &mut steps)) {
-        Taken::One(one) => Some(owned(runtime.send, (to, *lane), *queue, (*one, steps))),
-        Taken::Passed | Taken::Unanswered => None,
-    }
-}
-
-/// What a claim took, owned by this node in the place admitted for it, as
-/// the departure it is sent as, with what its send took so far: its claim
-/// surely held a lease from when it was asked.
-fn owned(
-    step: &super::SendStep,
-    (to, lane): (&Subscriber, Lane),
-    queue: u128,
-    (one, steps): (Took, Steps),
-) -> Departure {
-    let (work, facts, (claim, durable), asked) = one;
-    let departure = Departure {
-        progress: Progress::of(work.journey.attempts),
-        work,
-        facts,
-        to: to.clone(),
-        lane,
-        queue,
-        claim,
-        until: asked.saturating_add(nanos(step.lease)),
-        durable: Some(durable),
-        handed: false,
-        spent: None,
-        measured: None,
-        steps,
-    };
-    step.own(departure.work.journey.journey_id(), Owned::of(&departure));
-    departure
-}
-
-/// What a claim took: the Journey and its Message, the identity it arrived
-/// with, the claim with when it is durable, and when the claim was asked.
-type Took = (ReceivedWork, IdentityFacts, (Claim, Durable), i128);
-
-impl super::SendStep {
-    /// The Message at `place` in `queue` passed over by every scan after.
-    fn passed(&self, queue: u128, place: (JourneyId, u64)) {
-        self.lock().passed.entry(queue).or_default().insert(place);
-    }
-}
-
-/// What a scan made of one entry.
-enum Taken {
-    One(Box<Took>),
-    Passed,
-    /// Xmip Storage did not answer: the rest of the queue waits for the
-    /// next scan.
-    Unanswered,
-}
-
-/// An entry of a queue, at its `place`, bound for `to`: claimed ahead of
-/// its sync, then read with its place under the readable claim
-/// ([`under_claim`]), each timed in `steps`: the claim's answer, never its
-/// sync, which the send waits on before its far end sees anything (ADR-0018,
-/// amendment 2026-11-12).
-fn claimed_first(
-    runtime: &Runtime<'_>,
-    (to, queue): (&Subscriber, u128),
-    place: (JourneyId, u64),
-    (body, steps): (&[u8], &mut Steps),
-) -> Taken {
-    let step = runtime.send;
-    let id = place.0;
-    let token = runtime.ids.next_u128();
-    let asked = step.clock.monotonic_nanos();
-    let claimed = step.storage.claim_ahead(id, &step.node, token, step.lease);
-    steps.set(Step::Claim, between(asked, step.clock.monotonic_nanos()));
-    let (claim, durable) = match claimed {
-        Ok((Some(claim), durable)) => (claim, durable),
-        Ok((None, _)) => return Taken::Passed,
-        Err(_) => return Taken::Unanswered,
-    };
-    let under = under_claim(runtime, queue, place, (body, steps));
-    if let Under::Waiting(found) = under {
-        let (work, facts) = *found;
-        return Taken::One(Box::new((work, facts, (claim, durable), asked)));
-    }
-    // Given back once durable, so the claim's word is read, never dropped.
-    let _ = durable.wait();
-    let _ = step.storage.release(&claim);
-    match under {
-        Under::Waiting(_) | Under::Moved => Taken::Passed,
-        Under::NotDue(at) => {
-            step.not_due((to.name(), queue), at);
-            Taken::Passed
-        }
-        Under::Not(Found::Unreadable(why)) => {
-            step.passed(queue, place);
-            step.failed(&format!(
-                "the Message of the Journey {id} is not sent: {why}"
-            ));
-            Taken::Passed
-        }
-        Under::Not(_) => {
-            step.passed(queue, place);
-            Taken::Passed
-        }
-        Under::Unanswered => Taken::Unanswered,
-    }
 }

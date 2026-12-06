@@ -75,7 +75,7 @@ pub enum Ended {
 pub fn send(runtime: &Runtime<'_>, departure: &mut Departure) -> Ended {
     let step = runtime.send;
     // One still waiting for its places is passed: only the scan, reading its
-    // queue in order, takes them (`scan::placed`), so they follow the
+    // queue in order, takes them (`claimed::placed`), so they follow the
     // Ledger's order.
     if crate::sequence::waits_for_places(runtime.sends, &departure.work.journey, &departure.to) {
         return Ended::Behind;

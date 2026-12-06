@@ -3,11 +3,9 @@
 //! of its sequence that waited beside it passed on the same thread as soon
 //! as its hand-on is answered (`super::beside`).
 
-use xcore::JourneyId;
-
 use super::beside::Beside;
+use super::claimed::{self, Spot, Unclaimed, Untaken};
 use super::pass::{Ended, abandoned, send};
-use super::scan::{self, Unclaimed};
 use super::{Departure, Settled};
 use crate::message_path::Runtime;
 use crate::pool::Pool;
@@ -38,11 +36,15 @@ pub(super) fn take<'env>(
     pool.run(Box::new(move || {
         let mut taking = Taking {
             runtime,
-            journey: Some(unclaimed.journey()),
+            spot: Some(unclaimed.spot().clone()),
+            untaken: Untaken::Unanswered,
         };
-        if let Some(departure) = scan::take(runtime, &unclaimed) {
-            taking.journey = None;
-            sent(runtime, settled, departure);
+        match claimed::take(runtime, &unclaimed) {
+            Ok(departure) => {
+                taking.spot = None;
+                sent(runtime, settled, departure);
+            }
+            Err(untaken) => taking.untaken = untaken,
         }
     }));
 }
@@ -100,7 +102,7 @@ fn passed<'env>(
     // A Message of a Stream that holds a sequence has ended its Journey: what waits
     // behind it in either step may go on now (`crate::sequence`).
     if closed {
-        runtime.send.rescan();
+        runtime.send.moved(&places);
         runtime.work.moved(&places);
     }
     next
@@ -132,16 +134,18 @@ fn beside_or_behind(runtime: &Runtime<'_>, sending: &mut Sending<'_>) -> Option<
 }
 
 /// A Message a scan found, being claimed on a send thread: its place given
-/// back unless it was claimed and owned, however the claim ended.
+/// back unless it was claimed and owned, however the claim ended — as
+/// unanswered where it panicked.
 struct Taking<'env> {
     runtime: &'env Runtime<'env>,
-    journey: Option<JourneyId>,
+    spot: Option<Spot>,
+    untaken: Untaken,
 }
 
 impl Drop for Taking<'_> {
     fn drop(&mut self) {
-        if let Some(journey) = self.journey.take() {
-            self.runtime.send.untake(journey);
+        if let Some(spot) = self.spot.take() {
+            self.runtime.send.untake(&spot, self.untaken);
         }
     }
 }

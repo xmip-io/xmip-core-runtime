@@ -127,7 +127,7 @@ fn a_node_that_starts_no_receive_location_declares_no_processing_and_publishes_n
     assert!(running.pickup().standing().is_empty(), "it takes none up");
     let refused = running
         .pickup()
-        .act("onward", observe::Act::Pause, "ilian")
+        .act("onward", observe::Act::Pause, "alice")
         .expect_err("it routes by none");
     assert!(
         refused.starts_with("REFUSED") && refused.contains("routes by no Subscription"),
