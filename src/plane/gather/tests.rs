@@ -103,13 +103,24 @@ fn published(place: usize, role: NodeRole, (storage, wrote): (usize, u64)) -> Sa
     }
 }
 
-/// The test cluster's first two nodes, receiving and the one Storage node.
+/// The test cluster's first three nodes, receiving, the one Storage node and
+/// processing: the receiving node hands work over to the processing node.
 fn members() -> Vec<Drawn> {
     let cluster = test_cluster();
     vec![
         Drawn::new(&cluster.node(0).name, &[NodeRole::Receiving], None),
         Drawn::new(&cluster.node(1).name, &[NodeRole::Storage], Some(0)),
+        Drawn::new(&cluster.node(2).name, &[NodeRole::Processing], None),
     ]
+}
+
+/// The id of the hand-over from the node `from` to the node `to`.
+fn hand_over(from: &str, to: &str) -> String {
+    link_id(
+        &format!("node/{from}"),
+        &format!("node/{to}"),
+        Relation::HandsWorkTo,
+    )
 }
 
 #[test]
@@ -236,22 +247,31 @@ fn the_view_is_every_member_merged_rolled_up_and_drawn_by_role() {
     assert_eq!(node(format!("node/{storage}")).place, Some(0));
     let own = node(format!("node/{receiving}/receive/Orders"));
     assert_eq!(own.evidence, "its own", "the member's own drawing merged");
+    let handed = hand_over(receiving, &cluster.node(2).name);
+    let link = view
+        .topology
+        .links
+        .iter()
+        .find(|one| one.id == handed)
+        .expect("related by role");
+    assert_eq!(
+        link.origin,
+        Origin::Both,
+        "configured, and carrying what Storage measured"
+    );
     let writes = link_id(
         &format!("node/{receiving}"),
         &format!("node/{storage}"),
         Relation::WritesInto,
     );
-    let link = view
-        .topology
-        .links
-        .iter()
-        .find(|one| one.id == writes)
-        .expect("related by role");
-    assert_eq!(link.origin, Origin::Both, "configured and observed, joined");
+    assert!(
+        view.topology.links.iter().all(|one| one.id != writes),
+        "no line into Storage"
+    );
 
     // The receiving member silent: it draws nothing of itself, and the
-    // line it is configured to write into Storage by says why. Gathered by
-    // a node, which the source names.
+    // hand-over it is configured to make through Storage says why. Gathered
+    // by a node, which the source names.
     let by = cluster.node_scope(2);
     let silent = Gathered::assembled(
         (&root, Some(by.as_str()), &members),
@@ -274,7 +294,7 @@ fn the_view_is_every_member_merged_rolled_up_and_drawn_by_role() {
         .topology
         .links
         .iter()
-        .find(|one| one.id == writes)
+        .find(|one| one.id == handed)
         .expect("still related");
     assert_eq!(troubled.state, Health::Done, "{}", troubled.evidence);
     assert!(
@@ -288,12 +308,14 @@ fn the_view_is_every_member_merged_rolled_up_and_drawn_by_role() {
 }
 
 /// The owner, 2026-11-10: motion follows traffic. What a member measured
-/// moves at the rate the gatherer's one window states over its views.
+/// moves on its hand-over at the rate the gatherer's one window states over
+/// its views (the owner, 2026-12-05: *Xmip in center and its RX, EX and
+/// TXs*).
 #[test]
 fn what_moved_between_views_is_stated_by_the_gatherers_one_window() {
     let cluster = test_cluster();
     let root = cluster.scope();
-    let (receiving, storage) = (&cluster.node(0).name, &cluster.node(1).name);
+    let (receiving, processing) = (&cluster.node(0).name, &cluster.node(2).name);
     let members = members();
     let mut window = Window::new();
     let mut view = |wrote, at| {
@@ -304,16 +326,12 @@ fn what_moved_between_views_is_stated_by_the_gatherers_one_window() {
         Gathered::assembled((&root, None, &members), heard_all, 1, (at, &mut window))
     };
     let (_, later) = (view(0, 1_000_000_000), view(4, 3_000_000_000));
-    let writes = link_id(
-        &format!("node/{receiving}"),
-        &format!("node/{storage}"),
-        Relation::WritesInto,
-    );
+    let handed = hand_over(receiving, processing);
     let link = later
         .topology
         .links
         .iter()
-        .find(|one| one.id == writes)
+        .find(|one| one.id == handed)
         .expect("drawn");
     assert!((link.rate - 2.0).abs() < f64::EPSILON, "{link:?}");
 }

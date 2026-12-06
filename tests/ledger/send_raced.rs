@@ -48,7 +48,7 @@ fn a_retry_of_a_message_another_writer_moved_after_it_was_read_is_refused_and_wr
                 Box::new(move || sent_elsewhere(elsewhere.as_ref(), queue, id)),
             );
 
-            let acted = runtime.send.act(&id.to_string(), Act::Retry, "ilian");
+            let acted = runtime.send.act(&id.to_string(), Act::Retry, "alice");
 
             let said = acted.expect_err("refused");
             assert!(

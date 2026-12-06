@@ -98,7 +98,7 @@ fn delivered(on_failure: OnFailure, late: bool) -> (Vec<String>, Vec<String>) {
             fixed.store(true, std::sync::atomic::Ordering::Release);
             runtime
                 .send
-                .act(&failed.to_string(), Act::Retry, "ilian")
+                .act(&failed.to_string(), Act::Retry, "alice")
                 .expect("retried");
             told.wait_for(failed, "completed");
             later();

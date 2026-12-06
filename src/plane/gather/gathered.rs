@@ -4,7 +4,8 @@
 //! rollup at `<cluster>/node` (`observe::rollup::nodes`), and the cluster
 //! drawn — its members (`draw::members`), their relations by role
 //! (`relate::relations`), what each drew of itself merged by its name
-//! (`Topology::merge_each`), and what moved stated by the gatherer's one window
+//! (`Topology::merge_each`), what a Storage node measured carried on the
+//! hand-overs (`relate::carried`), and what moved stated by the gatherer's one window
 //! (`observe::topology::window`), so no rate is computed in a second place
 //! (open problem 63).
 
@@ -103,6 +104,7 @@ impl Gathered {
             links: relate::relations(root, members, &snapshot),
         };
         topology.merge_each(drawings);
+        relate::carried(&mut topology);
         window.state(&mut topology, &snapshot);
         let naming = heard.iter().find_map(|one| match &one.said {
             Said::Published { naming, .. } => naming.clone(),

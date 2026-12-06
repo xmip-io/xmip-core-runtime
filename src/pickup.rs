@@ -412,7 +412,7 @@ mod tests {
         let storage = crate::ledger::in_memory();
         let pickup = opened(storage);
         assert_eq!(route(&pickup, storage, "zero"), 0, "active: picked up");
-        pickup.act("orders", Act::Pause, "ilian").expect("paused");
+        pickup.act("orders", Act::Pause, "alice").expect("paused");
         for body in ["one", "two", "three"] {
             assert_eq!(route(&pickup, storage, body), 1, "paused: held");
         }
@@ -424,7 +424,7 @@ mod tests {
             "nothing let go"
         );
 
-        let said = pickup.act("orders", Act::Resume, "ilian").expect("resumed");
+        let said = pickup.act("orders", Act::Resume, "alice").expect("resumed");
         assert!(said.contains("the 3 it held"), "{said}");
         assert_eq!(
             route(&pickup, storage, "four"),
@@ -453,7 +453,7 @@ mod tests {
     fn a_pause_and_what_it_holds_survive_a_restart_of_the_node() {
         let storage = crate::ledger::in_memory();
         let before = opened(storage);
-        before.act("orders", Act::Pause, "ilian").expect("paused");
+        before.act("orders", Act::Pause, "alice").expect("paused");
         route(&before, storage, "one");
         route(&before, storage, "two");
         drop(before);
@@ -461,8 +461,8 @@ mod tests {
         let after = opened(storage);
         let standing = &after.standing()[0];
         assert_eq!(standing.state, observe::PauseState::Paused, "still paused");
-        assert_eq!((standing.held, standing.by.as_str()), (2, "ilian"));
-        after.act("orders", Act::Resume, "ilian").expect("resumed");
+        assert_eq!((standing.held, standing.by.as_str()), (2, "alice"));
+        after.act("orders", Act::Resume, "alice").expect("resumed");
         let released = after.released(Duration::ZERO, 8);
         assert_eq!(bodies(&released), ["one", "two"]);
         deliver(&after, &released[0]);
@@ -492,9 +492,9 @@ mod tests {
             Ceiling::node(&Tuning::default()),
         )
         .expect("opened");
-        pickup.act("orders", Act::Pause, "ilian").expect("paused");
+        pickup.act("orders", Act::Pause, "alice").expect("paused");
         assert_eq!(route(&pickup, &storage, "one"), 1, "paused: held");
-        pickup.act("orders", Act::Resume, "ilian").expect("resumed");
+        pickup.act("orders", Act::Resume, "alice").expect("resumed");
 
         failing.fail(Operation::ReadHeld, 1);
         assert!(pickup.released(Duration::ZERO, 8).is_empty(), "not read");
@@ -515,7 +515,7 @@ mod tests {
         let pickup = opened(&storage);
         failing.fail(Operation::WriteAdministration, 1);
         let refused = pickup
-            .act("orders", Act::Pause, "ilian")
+            .act("orders", Act::Pause, "alice")
             .expect_err("not taken");
         assert!(refused.starts_with("FAILED"), "{refused}");
         assert_eq!(pickup.standing()[0].state, observe::PauseState::Active);
@@ -531,23 +531,23 @@ mod tests {
         let pickup = Pickup::open(&node(), configured, storage, Some(audit)).expect("opened");
 
         let removed = pickup
-            .act("orders", Act::Remove, "ilian")
+            .act("orders", Act::Remove, "alice")
             .expect_err("refused");
         assert!(removed.contains("TOML configuration"), "{removed}");
         let stranger = pickup
-            .act("shipping", Act::Pause, "ilian")
+            .act("shipping", Act::Pause, "alice")
             .expect_err("refused");
         assert!(
             stranger.starts_with("REFUSED: no Subscription 'shipping'"),
             "{stranger}"
         );
-        pickup.act("orders", Act::Pause, "ilian").expect("paused");
-        pickup.act("orders", Act::Resume, "ilian").expect("resumed");
+        pickup.act("orders", Act::Pause, "alice").expect("paused");
+        pickup.act("orders", Act::Resume, "alice").expect("resumed");
 
         xaudit::keeper::settle();
         let text = std::fs::read_to_string(at.join(xaudit::audit_store::FILE_NAME)).expect("kept");
         assert!(text.contains("action = \"subscription.pause\""), "{text}");
         assert!(text.contains("action = \"subscription.resume\""), "{text}");
-        assert!(text.contains("\"by\" = \"ilian\""), "{text}");
+        assert!(text.contains("\"by\" = \"alice\""), "{text}");
     }
 }
