@@ -92,19 +92,23 @@ pub struct ServiceDefinition {
 }
 
 impl ServiceDefinition {
-    /// The Xmip Service for a node: the master, and the only thing the
-    /// operating system starts — `xmip-service --configuration <path>`, the
-    /// estate root's executable (ADR-0018, amendment 2026-09-26).
+    /// The Xmip Service for the node `node` of `cluster`: the master, and
+    /// the only thing the operating system starts — `xmip-service
+    /// --configuration <path>`, the estate root's executable (ADR-0018,
+    /// amendment 2026-09-26). Shown as what the node's process says it is,
+    /// `Xmip node <node>, cluster <cluster>` (`node::executable::node`), so
+    /// the service list, the process list and `Get-XmipProcess` agree
+    /// (ADR-0053, amendment 2026-12-06).
     #[must_use]
     pub fn for_node(
-        node: &str,
+        (cluster, node): (&str, &str),
         executable: &str,
         configuration: &str,
         working_directory: &str,
     ) -> Self {
         Self {
             name: node_service_name(node),
-            display_name: format!("Xmip Service ({node})"),
+            display_name: node::executable::node(node, cluster, node::Purpose::Runtime).description,
             description: format!(
                 "Starts node {node} from its configuration, runs its in-process Host \
                  Service, and drains it when the service manager stops it."
@@ -247,6 +251,12 @@ impl ServiceManager {
 /// directories will be owned by the user and group specified in `User=` and
 /// `Group=`*. A Host Service binds no endpoint and is given no folder.
 ///
+/// `Description=` is the name an operator sees, not the sentence: systemd
+/// shows it as the unit's label, and systemd.unit says *this string should
+/// identify the unit rather than just describe it, despite the name* — so
+/// `systemctl status` says `Xmip node <node>, cluster <cluster>`
+/// (ADR-0053, amendment 2026-12-06). A unit holds no longer description.
+///
 /// # Errors
 ///
 /// An endpoint's name the rule refuses, in its words.
@@ -294,7 +304,7 @@ pub fn systemd_unit(definition: &ServiceDefinition) -> Result<String, String> {
          \n\
          [Install]\n\
          WantedBy=multi-user.target\n",
-        description = definition.description,
+        description = definition.display_name,
         executable = quoted(&definition.executable),
         arguments = arguments,
         working = definition.working_directory,
@@ -336,9 +346,14 @@ mod tests {
         configure::fixture::test_cluster().node(0).name.clone()
     }
 
+    /// The cluster it belongs to: the test cluster.
+    fn cluster() -> String {
+        configure::fixture::test_cluster().name.clone()
+    }
+
     fn node_service() -> ServiceDefinition {
         ServiceDefinition::for_node(
-            &node(),
+            (&cluster(), &node()),
             "/opt/xmip/bin/xmip-service",
             "/opt/xmip/config/node.xmip",
             "/opt/xmip",
@@ -360,14 +375,22 @@ mod tests {
     fn a_node_service_is_named_and_described_from_the_node() {
         let definition = node_service();
 
-        let node = node();
+        let (cluster, node) = (cluster(), node());
         assert_eq!(definition.name, format!("xmip-{node}"));
-        assert!(definition.display_name.contains(&node));
+        assert_eq!(
+            definition.display_name,
+            format!("Xmip node {node}, cluster {cluster}")
+        );
         assert!(definition.description.contains(&format!("node {node}")));
         assert_eq!(
             definition.arguments,
             ["--configuration", "/opt/xmip/config/node.xmip"]
         );
+        // systemd shows Description= as the unit's label: the name, never
+        // the sentence.
+        assert!(unit(&definition).contains(&format!(
+            "Description=Xmip node {node}, cluster {cluster}\n"
+        )));
     }
 
     #[test]
@@ -473,9 +496,13 @@ mod tests {
     #[test]
     fn two_nodes_under_two_accounts_are_given_two_folders() {
         let at = |node: &str, account: &str| {
-            let definition =
-                ServiceDefinition::for_node(node, "/opt/xmip/bin/xmip-service", "c", "/opt/xmip")
-                    .running_as(account);
+            let definition = ServiceDefinition::for_node(
+                (&cluster(), node),
+                "/opt/xmip/bin/xmip-service",
+                "c",
+                "/opt/xmip",
+            )
+            .running_as(account);
             (unit(&definition), run(&definition))
         };
         let (one, one_run) = at("n1", "alice");
@@ -565,7 +592,7 @@ mod tests {
     #[test]
     fn a_path_with_a_space_stays_one_argument() {
         let definition = ServiceDefinition::for_node(
-            &node(),
+            (&cluster(), &node()),
             r"C:\Program Files\Xmip\bin\xmip-service.exe",
             r"C:\ProgramData\Xmip\config\node.xmip",
             r"C:\ProgramData\Xmip",

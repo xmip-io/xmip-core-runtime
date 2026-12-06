@@ -126,11 +126,12 @@ file = { workspace = true, optional = true }
 codec = { workspace = true, optional = true }
 
 # A directory watch (`directory_watch`): a change notification and the
-# event that ends its wait; the room left on a volume (`pressure::room`).
+# event that ends its wait; the room left on a volume (`pressure::room`); an
+# executable's resources stamped and its version read back (`ffi::stamped`).
 # The local operate endpoint's pipe on Windows is
 # `net::pipe`'s (ADR-0014, amendment 2026-10-21).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading"], optional = true }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_Threading"], optional = true }
 # A program under the Windows Service Control Manager
 # (`registration::control_manager`): the dispatcher, the control handler a
 # Stop or a Shutdown arrives on, and the status it reports, for every program
