@@ -32,27 +32,36 @@
 use persist::storage::Claim;
 use xcore::JourneyId;
 
+use super::claimed::{Spot, Untaken};
 use super::{Departure, LinedUp, SendStep, State, renewal};
 use crate::budget::Lane;
+use crate::sequence::{Queued, TakenUp};
 
 /// A Message this node holds claimed, in flight on the Send pool: its Send
-/// Port, the lane its place is in, and where its claim stands.
+/// Port, the lane its place is in, where its claim stands, its due time and
+/// place in its queue where a read met it, and, where the step's heads took
+/// it up, as they keep it — ended as its send settles.
 #[derive(Clone, Debug)]
 pub(super) struct Owned {
     pub(super) claim: Claim,
     pub(super) port: String,
     pub(super) lane: Lane,
     pub(super) standing: renewal::Standing,
+    pub(super) at: Option<(u64, u64)>,
+    pub(super) kept: Option<Queued>,
 }
 
 impl Owned {
-    /// `departure`, owned: its claim confirmed until its `until`.
+    /// `departure`, owned: its claim confirmed until its `until`; where it
+    /// stands in its queue not known yet.
     pub(super) fn of(departure: &Departure) -> Self {
         Self {
             claim: departure.claim.clone(),
             port: departure.to.name().to_string(),
             lane: departure.lane,
             standing: renewal::Standing::confirmed(departure.until),
+            at: None,
+            kept: None,
         }
     }
 }
@@ -225,16 +234,23 @@ impl SendStep {
         state.owned.insert(id, owned);
     }
 
-    /// The Message of the Journey `id`, found by a scan and not claimed by
-    /// this node after all — another holds it, it is not to be sent, or Xmip
-    /// Storage did not answer — and its place given back.
-    pub(super) fn untake(&self, id: JourneyId) {
+    /// The Message standing at `spot`, found by a scan and not claimed by
+    /// this node after all, as `untaken` says, and its place given back: let
+    /// go of by the step's heads where they took it up, and its queue read
+    /// again from it where Xmip Storage did not answer.
+    pub(super) fn untake(&self, spot: &Spot, untaken: Untaken) {
         let mut state = self.lock();
-        if let Some(lane) = state.taking.remove(&id) {
+        if let Some(lane) = state.taking.remove(&spot.id) {
             state.admitted.take(lane, 1);
+        }
+        if untaken == Untaken::Unanswered {
+            state.lower(spot.queue, spot.at);
         }
         state.freed();
         drop(state);
+        if let Some(kept) = &spot.kept {
+            self.ended(spot.queue, kept, TakenUp::Gone);
+        }
         self.wake.notify_all();
     }
 
