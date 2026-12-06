@@ -117,7 +117,6 @@ fn a_stream_behind_another_takes_its_send_place_only_once_the_first_has_ended() 
                 let until = Instant::now() + Duration::from_secs(10);
                 while took(&taken).len() < 2 && Instant::now() < until {
                     let _ = turn_due(runtime, pickup);
-                    runtime.send.rescan();
                     std::thread::sleep(Duration::from_millis(5));
                 }
             });
@@ -128,4 +127,39 @@ fn a_stream_behind_another_takes_its_send_place_only_once_the_first_has_ended() 
         ["first stream", "second stream"],
         "S1, through its Work Process, before S2, and neither waits for ever"
     );
+}
+
+/// A burst of Streams of one Receive Location, each straight to a Send
+/// Port, goes in the order received, each handed over as the one ahead
+/// of it ends: past a page kept behind the head, with the scan of every
+/// queue too far off to carry any (ADR-0018, amendment 2026-12-05).
+#[test]
+fn a_burst_behind_one_sequence_is_handed_over_one_by_one_past_a_page() {
+    const BURST: usize = 300;
+    let storage = memory();
+    let (far, taken) = FarEnd::answering(taking());
+    let mut sending = sender(node(), far, out(|_| {}));
+    sending.tuning.send_scan = Duration::from_secs(600);
+    let sent: Vec<String> = (0..BURST).map(|at| format!("stream {at:03}")).collect();
+    on_working_node(
+        &storage,
+        (CHUNK, &routes()),
+        (sending, Vec::new()),
+        |runtime, pickup, gate| {
+            assert!(!gate.points.is_empty(), "the Location's own sequence");
+            dispatching(runtime, |_| {
+                for text in &sent {
+                    let carried = carry(runtime, pickup, gate, stream(text, "direct"));
+                    assert_eq!(carried.cycle(), ReceiveCycle::Completed, "{text}");
+                }
+                let until = Instant::now() + Duration::from_secs(30);
+                while took(&taken).len() < BURST && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+        },
+    );
+    let took = took(&taken);
+    assert_eq!(took.len(), BURST, "every Stream, none waiting for a scan");
+    assert_eq!(took, sent, "in the order received");
 }

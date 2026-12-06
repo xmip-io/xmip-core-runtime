@@ -32,8 +32,10 @@
 //! sequence that fell behind is carried one beside the other again.
 
 use persist::storage::{Position, Watched};
+use xcore::lock::Locked;
 
 use super::{Departure, SendStep};
+use crate::sequence::TakenUp;
 
 /// What a pass found behind is to do ([`SendStep::wait_beside`]).
 pub(super) enum Beside {
@@ -53,16 +55,29 @@ impl SendStep {
     /// behind it in each taken up from its queue now, to wait beside it.
     pub(super) fn heads_here(&self, departure: &Departure) {
         let id = departure.work.journey.journey_id();
+        let held: Vec<(u128, u128)> = crate::sequence::held_by(&departure.work.journey).collect();
+        // The next of each, where the step's heads keep it: taken up from
+        // there, read by its place (`crate::sequence::Heads::next_of`).
+        let mut next = Vec::new();
+        {
+            let mut heads = self.heads.locked();
+            for (queue, heads) in heads.iter_mut() {
+                for (sequence, _) in &held {
+                    if let Some(queued) = heads.next_of(*sequence) {
+                        next.push((*queue, queued));
+                    }
+                }
+            }
+        }
         let mut state = self.lock();
-        let mut read = Vec::new();
-        for (queue, holder) in crate::sequence::held_by(&departure.work.journey) {
-            state.ahead.insert(queue, (id, holder));
-            read.extend(state.behind.take_up(Watched::Head(queue)));
+        for (sequence, holder) in held {
+            state.ahead.insert(sequence, (id, holder));
+            state.take_up(Watched::Head(sequence));
         }
+        state.hand |= !next.is_empty();
+        state.beside_next.extend(next);
         drop(state);
-        for queue in read {
-            self.ask(queue);
-        }
+        self.wake.notify_all();
     }
 
     /// `departure`, its pass behind `waits`, each read again: kept beside
@@ -156,22 +171,20 @@ impl SendStep {
             !gone
         });
         let Some(mut next) = state.beside.remove(&id) else {
-            let mut read = Vec::new();
             for queue in ended {
-                read.extend(state.behind.take_up(Watched::Head(queue)));
+                state.take_up(Watched::Head(queue));
             }
             drop(state);
-            for queue in read {
-                self.ask(queue);
-            }
+            self.wake.notify_all();
             return None;
         };
         if state.closed {
             let place = (next.work.journey.journey_id(), next.queue);
-            state.let_go(place, self.letting_go());
+            let owned = state.let_go(place, self.letting_go());
             state.freed();
             drop(state);
             let _ = self.storage.release(&next.claim);
+            self.let_go_kept(next.queue, owned.as_ref(), TakenUp::Gone);
             self.wake.notify_all();
             return None;
         }

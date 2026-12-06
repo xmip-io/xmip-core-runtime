@@ -241,7 +241,7 @@ fn a_message_that_failed_before_a_restart_is_its_ports_evidence_until_acted_on()
                 assert_eq!(page.messages[0].journey, id);
                 runtime
                     .send
-                    .act(&id.to_string(), Act::Dismiss, "ilian")
+                    .act(&id.to_string(), Act::Dismiss, "alice")
                     .expect("dismissed");
                 assert_eq!(failing(), Some(0), "acted on, let go of");
             });

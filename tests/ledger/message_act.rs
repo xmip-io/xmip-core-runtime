@@ -70,15 +70,15 @@ fn a_retry_sends_a_failed_message_again_once_its_fault_is_fixed_and_is_audited()
             dispatching(runtime, |told| {
                 let id = carry(runtime, pickup, gate, order(1)).journeys[0].journey_id();
                 told.wait_for(id, "failed");
-                let refused = runtime.send.act(&id.to_string(), Act::Replay, "ilian");
+                let refused = runtime.send.act(&id.to_string(), Act::Replay, "alice");
                 assert!(refused.is_err_and(|said| said.contains("retry, dismiss")));
 
                 fixed.store(true, Ordering::Release);
                 let said = runtime
                     .send
-                    .act(&id.to_string(), Act::Retry, "ilian")
+                    .act(&id.to_string(), Act::Retry, "alice")
                     .expect("retried");
-                assert!(said.contains("retried by ilian"), "{said}");
+                assert!(said.contains("retried by alice"), "{said}");
                 told.wait_for(id, "completed");
                 let sent = journey(storage.as_ref(), id);
                 assert_eq!(sent.state, JourneyState::Completed);
@@ -87,13 +87,13 @@ fn a_retry_sends_a_failed_message_again_once_its_fault_is_fixed_and_is_audited()
                 assert_eq!(took(&taken), ["order 1"]);
                 assert_eq!(waiting(runtime), [] as [JourneyId; 0]);
 
-                let again = runtime.send.act(&id.to_string(), Act::Retry, "ilian");
+                let again = runtime.send.act(&id.to_string(), Act::Retry, "alice");
                 assert!(
                     again.is_err_and(|said| said.starts_with("REFUSED") && said.contains("Failed")),
                     "a Completed Journey is not retried"
                 );
                 let none = JourneyId::new(7).to_string();
-                let unknown = runtime.send.act(&none, Act::Dismiss, "ilian");
+                let unknown = runtime.send.act(&none, Act::Dismiss, "alice");
                 assert!(unknown.is_err_and(|said| said.contains("no Journey")));
             });
         },
@@ -101,7 +101,7 @@ fn a_retry_sends_a_failed_message_again_once_its_fault_is_fixed_and_is_audited()
     xaudit::keeper::settle();
     let text = std::fs::read_to_string(at.join(xaudit::audit_store::FILE_NAME)).expect("kept");
     assert!(text.contains("action = \"message.retry\""), "{text}");
-    assert!(text.contains("\"by\" = \"ilian\""), "{text}");
+    assert!(text.contains("\"by\" = \"alice\""), "{text}");
 }
 
 /// Six orders through a Sequential `Out` that blocks, the third refused
@@ -134,7 +134,7 @@ fn blocked_then(act: Act) -> (Vec<String>, JourneyState, Vec<JourneyId>) {
                 fixed.store(true, Ordering::Release);
                 runtime
                     .send
-                    .act(&ids[2].to_string(), act, "ilian")
+                    .act(&ids[2].to_string(), act, "alice")
                     .expect("acted");
                 // A scan that read it Failed just before the act may say so
                 // once more; the next reads it as the act left it.
@@ -243,9 +243,9 @@ fn a_scan_whose_read_came_before_a_failure_was_settled_takes_nothing_of_it() {
                 armed.store(false, Ordering::Release);
                 drop(release);
                 fixed.store(true, Ordering::Release);
-                let said = runtime.send.act(&id.to_string(), Act::Retry, "ilian");
+                let said = runtime.send.act(&id.to_string(), Act::Retry, "alice");
                 let said = said.expect("retried, not refused");
-                assert!(said.contains("retried by ilian"), "{said}");
+                assert!(said.contains("retried by alice"), "{said}");
                 told.wait_for(id, "completed");
             });
         },

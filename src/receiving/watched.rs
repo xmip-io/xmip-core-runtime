@@ -2,7 +2,11 @@
 //! (`transport::Notice`): its rest after a receive that found nothing ends
 //! the moment the word comes, and lasts its sweep where none does
 //! (`[tuning] receive_sweep`), so a file dropped is listed as it lands
-//! rather than at the next poll (ADR-0024, amendment 2026-10-20). A drop
+//! rather than at the next poll (ADR-0024, amendment 2026-10-20). Where the
+//! system names each file that changed, what it said is told to the
+//! transport before each receive, so a file heard finished is taken by the
+//! listing its word wakes, never the second listing a stability check
+//! waits for (ADR-0024, amendment 2026-12-05; open problem 85). A drop
 //! directory not there yet is watched from the first rest that finds it;
 //! until then the Location polls.
 
@@ -45,7 +49,7 @@ impl Watched {
             && let Some(Notice::Directory(directory)) = &self.notice
         {
             let nudge = self.nudge.clone();
-            self.watch = DirectoryWatch::spawn(directory, move || nudge.tell()).ok();
+            self.watch = DirectoryWatch::spawn_hearing(directory, move || nudge.tell()).ok();
         }
         if self.watch.is_some() {
             Asking::Told
@@ -57,5 +61,19 @@ impl Watched {
     /// The word that ends a rest, while the far end is watched.
     pub(super) fn nudge(&self) -> Option<&Nudge> {
         self.watch.as_ref().map(|_| &self.nudge)
+    }
+
+    /// What the watch heard of each file by name since it was last asked,
+    /// told to `transport` before it receives again: a file heard closed by
+    /// its writer, or renamed in whole, is taken by the listing that follows
+    /// (ADR-0024, amendment 2026-12-05).
+    pub(super) fn tell(&self, transport: &dyn Transport) {
+        let Some(watch) = &self.watch else {
+            return;
+        };
+        let heard = watch.heard();
+        if !heard.is_empty() {
+            transport.heard(&heard);
+        }
     }
 }

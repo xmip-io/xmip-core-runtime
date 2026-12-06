@@ -139,6 +139,12 @@ impl HeadRead {
         self.at.at
     }
 
+    /// Who held its first place as read, where one did.
+    #[must_use]
+    pub const fn first(&self) -> Option<u128> {
+        self.first
+    }
+
     /// Where `member` stands in the sequence `queue`, as this read found
     /// its head.
     ///
@@ -225,6 +231,13 @@ impl Headed {
     fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<(u128, u128)>> {
         self.0.locked()
     }
+}
+
+/// Whether this process saw `member` head the sequence `queue`, the write
+/// that let it head durable: it heads it until it is let go, and nothing
+/// waits on a place let go — as [`stands`] reads it before the Ledger.
+pub(super) fn seen_heading(queue: u128, member: u128) -> bool {
+    headed().contains(&(queue, member))
 }
 
 fn headed() -> &'static Headed {

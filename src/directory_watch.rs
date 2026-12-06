@@ -11,7 +11,12 @@
 //! a folder is made in it or, on Windows, a file is removed from it or
 //! grown, and calls what it was given; a change during the call is kept and
 //! tells it again at once, so none is lost. Dropping the watch ends the
-//! wait and joins the thread. Each operating system's own notification:
+//! wait and joins the thread. A watch that hears keeps, too, what the
+//! system says of each file by name — on Linux and Android, inotify names
+//! each file made, written to, closed after writing or renamed in — for a
+//! drop directory's listing to take a file heard finished at once
+//! ([`DirectoryWatch::heard`]; ADR-0024, amendment 2026-12-05); Windows,
+//! macOS and the BSDs name none. Each operating system's own notification:
 //! Windows a change notification (`ffi/directory_watch.rs`, where the
 //! runtime keeps its unsafe calls), Linux and Android inotify, macOS and
 //! the BSDs kqueue, the last two through `nix`'s safe calls.
@@ -126,9 +131,42 @@ impl DirectoryWatch {
     /// Where the operating system will not watch it, or start the thread.
     pub fn spawn(
         directory: &Path,
+        changed: impl FnMut() + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::watching(directory, false, changed)
+    }
+
+    /// [`DirectoryWatch::spawn`], what the system says of each file by name
+    /// kept as well, a file written to among it, until it is asked
+    /// ([`DirectoryWatch::heard`]): a drop directory's, whose listing takes
+    /// a file heard finished at once (ADR-0024, amendment 2026-12-05).
+    ///
+    /// # Errors
+    ///
+    /// As [`DirectoryWatch::spawn`].
+    pub fn spawn_hearing(
+        directory: &Path,
+        changed: impl FnMut() + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::watching(directory, true, changed)
+    }
+
+    /// What the system said of each file by name since the watch was last
+    /// asked, in its order, what it holds now read first: Linux and Android
+    /// name each file made, written to, closed after writing or renamed in.
+    /// Nothing where the watch does not hear, or the system names no file —
+    /// Windows, macOS and the BSDs.
+    #[must_use]
+    pub fn heard(&self) -> Vec<transport::Heard> {
+        self.changes.heard()
+    }
+
+    fn watching(
+        directory: &Path,
+        hearing: bool,
         mut changed: impl FnMut() + Send + 'static,
     ) -> std::io::Result<Self> {
-        let changes = Arc::new(os::Changes::new(directory)?);
+        let changes = Arc::new(os::Changes::new(directory, hearing)?);
         let watching = Arc::clone(&changes);
         let thread = std::thread::Builder::new()
             .name("xmip-directory-watch".to_string())
@@ -186,6 +224,60 @@ mod tests {
         }
         assert!(last >= left, "told of the rename");
 
+        drop(watch);
+    }
+
+    /// Linux names each file, in order: one written in place heard begun as
+    /// it is made and written, and finished once its writer closes it, which
+    /// is the word; one renamed in, finished; a folder, nothing of a file.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn a_watch_that_hears_names_each_file_begun_and_finished_in_order() {
+        use std::io::Write;
+        use transport::Heard;
+
+        let directory = directory("heard");
+        let staging = Folder::new("runtime-directory-watch-heard-staging");
+        let (told, tells) = mpsc::channel();
+        let watch = DirectoryWatch::spawn_hearing(&directory, move || {
+            let _ = told.send(());
+        })
+        .expect("watched");
+
+        let mut writing = std::fs::File::create(directory.join("order.edi")).expect("made");
+        writing.write_all(b"ISA*00*").expect("written");
+        let begun = watch.heard();
+        assert!(
+            !begun.is_empty()
+                && begun
+                    .iter()
+                    .all(|heard| *heard == Heard::Begun("order.edi".to_string())),
+            "made and written, nothing finished: {begun:?}"
+        );
+        drop(writing);
+        tells
+            .recv_timeout(Duration::from_secs(5))
+            .expect("told as it is closed");
+        assert_eq!(
+            watch.heard(),
+            [Heard::Finished("order.edi".to_string())],
+            "closed by its writer"
+        );
+
+        std::fs::write(staging.join("arrived.edi"), "ISA").expect("written beside");
+        std::fs::rename(staging.join("arrived.edi"), directory.join("arrived.edi"))
+            .expect("renamed in");
+        std::fs::create_dir(directory.join("made")).expect("made");
+        // Told once its event is read and kept, the rename's before the
+        // folder's.
+        tells
+            .recv_timeout(Duration::from_secs(5))
+            .expect("told as it is renamed in");
+        assert_eq!(
+            watch.heard(),
+            [Heard::Finished("arrived.edi".to_string())],
+            "renamed in whole; the folder no file"
+        );
         drop(watch);
     }
 

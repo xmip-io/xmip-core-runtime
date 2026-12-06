@@ -136,12 +136,14 @@ use crate::outcome::Measured;
 use crate::pool::Limits;
 use crate::queue_watch::{QueueWatch, Woken};
 use crate::sending::{Destination, Sends, queue};
+use crate::sequence::{Heads, Queued, TakenUp};
 use crate::stream_share::StreamShare;
 use crate::tuning::Tuning;
 
 mod admission;
 mod behind;
 mod beside;
+mod claimed;
 mod dispatch;
 mod due;
 mod failed;
@@ -149,6 +151,7 @@ mod figures;
 #[cfg(test)]
 mod fixture;
 mod found;
+mod handing;
 mod message_act;
 mod pass;
 mod reading;
@@ -320,6 +323,14 @@ pub struct SendStep {
     /// Its watch on its queues, and on what a Message it passed over waits
     /// on, stopped as it closes (`crate::queue_watch`).
     watch: QueueWatch,
+    /// By queue it sends from, what it knows of the heads of the sequences
+    /// its Messages' Streams hold places in, and of each the Messages kept
+    /// behind its head in their order: each head read once, its successor
+    /// handed over as it moves, never claimed or read before (ADR-0018,
+    /// amendment 2026-12-05; `crate::sequence::Heads`, which the Work
+    /// Process step keeps the same way). Locked apart from its state, since
+    /// a head is read from Xmip Storage under it.
+    heads: Mutex<HashMap<u128, Heads>>,
     /// The node's one Clock, which every decision of the step reads — a
     /// lease, a renewal, a retry due, a scan due, which read came first
     /// (ADR-0068, amendment 2026-11-15); a wait the operating system makes,
@@ -356,9 +367,30 @@ struct State {
     /// moves a Message to a new place, where it is read again. By queue, so
     /// a whole read of one forgets what has left it.
     passed: HashMap<u128, HashSet<(JourneyId, u64)>>,
-    /// Found behind a Stream ahead of it in a sequence, its claim given
-    /// back: taken up again once what it waits on moves ([`behind`]).
+    /// Found behind a head its Stream holds no place in — its Send Port's,
+    /// its Send Location's or its Group's sequence — its claim given back:
+    /// taken up again once what it waits on moves ([`behind`]). One behind
+    /// its Stream's own is kept by the step's heads instead
+    /// ([`SendStep::heads`]).
     behind: behind::Behind,
+    /// By queue, where its reads go on from: the place after the last
+    /// Message due since it was held that a read passed
+    /// (`persist::storage::DueQueue::after`); from the start where none
+    /// (ADR-0018, amendment 2026-12-05).
+    fresh: HashMap<u128, u64>,
+    /// By queue, the earliest place let go of while a read of it was under
+    /// way: where that read's reads go on from at the latest, so what it
+    /// passed while held here is read again.
+    lowered: HashMap<u128, u64>,
+    /// Queues read from their start at their next read: what waits behind a
+    /// head their reads passed moved ([`behind`]).
+    whole: HashSet<u128>,
+    /// Taken up from the step's heads to wait beside the send ahead of it
+    /// ([`beside`]), each with its queue: read by its place and claimed.
+    beside_next: Vec<(u128, Queued)>,
+    /// A head the step keeps Messages behind moved: who heads it now is
+    /// handed over.
+    hand: bool,
     /// By sequence, the Message heading it whose send is under way here,
     /// and who holds its place there ([`beside`]).
     ahead: HashMap<u128, (JourneyId, u128)>,
@@ -385,15 +417,39 @@ struct State {
     /// index of them in the Ledger, so the evidence outlives a restart,
     /// covers what another node failed, and is bounded however many fail.
     failing: BTreeMap<String, figures::Window>,
-    /// Every queue to read now: a Stream ahead in a sequence has ended, so
-    /// what waited behind it may go on (`crate::sequence`).
-    rescan: bool,
-    /// The queues it sends from, read again on a rescan.
-    served: Vec<u128>,
     /// What it let go of while its scans read, so none takes what it
     /// settled after its read began (`settles`).
     settles: settles::Settles,
     closed: bool,
+}
+
+impl State {
+    /// The Message due at `at`, a time and a place in `queue`, let go of:
+    /// where it is due since it was held, the reads of `queue` go on from its
+    /// place at the latest, a read under way among them; a retry is read by
+    /// every read.
+    fn lower(&mut self, queue: u128, (due, place): (u64, u64)) {
+        if due != 0 {
+            return;
+        }
+        if let Some(fresh) = self.fresh.get_mut(&queue) {
+            *fresh = (*fresh).min(place);
+        }
+        let lowered = self.lowered.entry(queue).or_insert(place);
+        *lowered = (*lowered).min(place);
+    }
+
+    /// What waits behind the head `watched` moved, here: the first behind
+    /// it in each queue it waits in taken up by the next read of that queue,
+    /// read from its start, since the reads there passed it.
+    fn take_up(&mut self, watched: persist::storage::Watched) {
+        for queue in self.behind.take_up(watched) {
+            self.whole.insert(queue);
+            if !self.asked.contains(&queue) {
+                self.asked.push(queue);
+            }
+        }
+    }
 }
 
 impl SendStep {
@@ -429,6 +485,7 @@ impl SendStep {
             // Its own: a Publication this node claims every Message of in
             // the same write does not wake it (`persist::storage::Waiter`).
             watch: QueueWatch::of(node),
+            heads: Mutex::default(),
         }
     }
 
@@ -587,13 +644,39 @@ impl SendStep {
     /// is read, what the latest wake brought is read, since the earliest
     /// wake.
     pub(crate) fn woken(&self, queue: u128, woken: Woken) {
+        // A head it keeps Messages behind moved, on any node: who heads it
+        // now handed over, the queue not read for it
+        // (`crate::sequence::Heads`).
+        let kept = woken.moved.is_some_and(|moved| match moved.watched {
+            persist::storage::Watched::Head(sequence) => {
+                let mut heads = self.heads.locked();
+                heads
+                    .get_mut(&queue)
+                    .is_some_and(|heads| heads.moved_to(sequence, moved.at))
+            }
+            _ => false,
+        });
         let mut state = self.lock();
+        state.hand |= kept;
+        // What waits behind it otherwise was passed by the reads since,
+        // which go on from where they went: read from the start.
+        let behind = woken
+            .moved
+            .is_some_and(|moved| state.behind.waits_on(queue, moved.watched));
+        if kept && !behind && woken.due.is_none() {
+            drop(state);
+            self.wake.notify_all();
+            return;
+        }
         let again = woken.moved.filter(|moved| match moved.watched {
             persist::storage::Watched::Head(head) if state.ahead.contains_key(&head) => {
                 state.behind.more_than_one(queue, moved.watched)
             }
             watched => state.behind.moved(queue, watched),
         });
+        if behind {
+            state.whole.insert(queue);
+        }
         match state.woken.iter_mut().find(|(kept, _)| *kept == queue) {
             Some((_, kept)) => kept.due = woken.due,
             None => state.woken.push((queue, woken)),
@@ -605,10 +688,126 @@ impl SendStep {
         self.wake.notify_all();
     }
 
-    /// Read every queue now: a Stream ahead in a sequence has ended.
-    pub fn rescan(&self) {
-        self.lock().rescan = true;
+    /// The Stream holding `places` ended a Journey, here or on another step:
+    /// each of those heads may have moved, and who heads it now is handed
+    /// over in every queue that keeps Messages behind one, no queue read —
+    /// what waits behind one that the step does not keep taken up by a read
+    /// of its queue (ADR-0018, amendment 2026-12-05). Until then every queue
+    /// was read from its start.
+    pub fn moved(&self, places: &[(u128, u128)]) {
+        let mut moved = false;
+        {
+            let mut heads = self.heads.locked();
+            for heads in heads.values_mut() {
+                for (sequence, _) in places {
+                    moved |= heads.moved(*sequence);
+                }
+            }
+        }
+        let mut state = self.lock();
+        for (sequence, _) in places {
+            state.take_up(persist::storage::Watched::Head(*sequence));
+        }
+        state.hand |= moved;
+        drop(state);
         self.wake.notify_all();
+    }
+
+    /// A head the step keeps Messages behind moved: who heads it now is
+    /// handed over by the dispatching.
+    fn heads_moved(&self) {
+        self.lock().hand = true;
+        self.wake.notify_all();
+    }
+
+    /// `queued`, of `queue`, taken up from the step's heads, ended as `how`
+    /// says ([`Heads::ended`]): what it held handed over again at the next
+    /// hand-over.
+    fn ended(&self, queue: u128, queued: &Queued, how: TakenUp) {
+        if let Some(heads) = self.heads.locked().get_mut(&queue) {
+            heads.ended(queued, how);
+        }
+    }
+
+    /// `owned`, of `queue`, let go of: where the step's heads took it up,
+    /// ended as `how` says, and who heads what it held handed over.
+    fn let_go_kept(&self, queue: u128, owned: Option<&Owned>, how: TakenUp) {
+        if let Some(kept) = owned.and_then(|owned| owned.kept.as_ref()) {
+            self.ended(queue, kept, how);
+            self.heads_moved();
+        }
+    }
+
+    /// Those of `queue` taken up to wait beside the send ahead of them
+    /// ([`beside`]), each to be read by its place and claimed.
+    fn beside_next(&self, queue: u128) -> Vec<Queued> {
+        let mut state = self.lock();
+        let mut next = Vec::new();
+        state.beside_next.retain(|(of, queued)| {
+            let here = *of == queue;
+            if here {
+                next.push(queued.clone());
+            }
+            !here
+        });
+        next
+    }
+
+    /// Whether `queue` has a Message to hand over from the step's heads:
+    /// one taken up to wait beside a send here, a head moved, or a sequence
+    /// cut whose kept Messages are all gone.
+    fn hands(&self, queue: u128) -> bool {
+        let beside = self.lock().beside_next.iter().any(|(of, _)| *of == queue);
+        if beside {
+            return true;
+        }
+        let heads = self.heads.locked();
+        heads
+            .get(&queue)
+            .is_some_and(|heads| heads.to_hand() || heads.refill().is_some())
+    }
+
+    /// The bound on a wake that never came, at every scan of every queue:
+    /// each head the step keeps Messages behind read again, what waits
+    /// behind another forgotten ([`behind`]), and every queue read from its
+    /// start.
+    fn every(&self) {
+        for heads in self.heads.locked().values_mut() {
+            heads.moved_every();
+        }
+        let mut state = self.lock();
+        state.behind.forget();
+        state.fresh.clear();
+    }
+
+    /// Where a read of `queue` begins now: from its start where `whole`
+    /// says or none went before, else on from where its reads went
+    /// (`persist::storage::DueQueue::after`).
+    fn reads_from(&self, queue: u128, whole: bool) -> (u64, u64) {
+        let mut state = self.lock();
+        state.lowered.remove(&queue);
+        let whole = state.whole.remove(&queue) || whole;
+        if whole {
+            return (0, 0);
+        }
+        (0, state.fresh.get(&queue).copied().unwrap_or(0))
+    }
+
+    /// A read of `queue` ended, its reads gone on to `fresh` — `None` where
+    /// Xmip Storage did not answer — at the latest to what was let go of
+    /// while it read.
+    fn went(&self, queue: u128, fresh: Option<u64>) {
+        let mut state = self.lock();
+        let lowered = state.lowered.remove(&queue);
+        let was = state.fresh.get(&queue).copied().unwrap_or(0);
+        let now = fresh.unwrap_or(was).min(lowered.unwrap_or(u64::MAX));
+        state.fresh.insert(queue, now);
+    }
+
+    /// The Message due at `at` in `queue`, passed by a read, let go of: read
+    /// again by the next read of its queue ([`State::lower`]).
+    fn lower(&self, queue: u128, at: (u64, u64)) {
+        self.lock().lower(queue, at);
     }
 
     /// Stop taking work: what is handed is sent, once the step's

@@ -40,8 +40,10 @@ impl Changes {
     /// removed, or written and closed is a change — the last so a file a
     /// producer wrote in place tells as it is finished — and so is a folder
     /// made in it, as inotify and kqueue tell one, or taken away, as kqueue
-    /// does.
-    pub(crate) fn new(directory: &Path) -> std::io::Result<Self> {
+    /// does. A watch that would hear hears nothing here
+    /// ([`Changes::heard`]): a dropped file's turn asks Windows itself
+    /// whether a writer holds it.
+    pub(crate) fn new(directory: &Path, _hearing: bool) -> std::io::Result<Self> {
         let wide = codec::wide::terminated(directory.as_os_str().encode_wide())
             .map_err(std::io::Error::other)?;
         let filter = FILE_NOTIFY_CHANGE_FILE_NAME
@@ -83,6 +85,13 @@ impl Changes {
         // SAFETY: `change` is the open change notification.
         woke == WAIT_OBJECT_0 + 1
             && unsafe { FindNextChangeNotification(self.change as HANDLE) } != 0
+    }
+
+    /// Nothing: the change notification says the directory changed, never
+    /// which file.
+    #[allow(clippy::unused_self)]
+    pub(crate) const fn heard(&self) -> Vec<transport::Heard> {
+        Vec::new()
     }
 
     /// End the wait, and every later one.
