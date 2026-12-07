@@ -144,9 +144,40 @@ impl SendStep {
         self.give_back(given);
     }
 
-    /// The places `lined` was admitted, given back: its Publication was not
-    /// written, or nothing it claimed is to be sent here.
+    /// What `lined` claims, this node's from before its Publication's write
+    /// is readable until it is handed here ([`SendStep::handed`]) or given
+    /// up: a read of its queue between the two passes it, its place kept
+    /// for its pass (`super::scan::offer`). Until 2026-12-07 such a read
+    /// took it up as no one's, and gave it back once its claim was refused
+    /// as another's; its pass, ended behind its Stream's head, found the
+    /// reads gone past it, and it waited for the scan of every queue (open
+    /// problem 443).
+    pub(super) fn publishing(&self, lined: &LinedUp) {
+        if lined.claimed.is_empty() {
+            return;
+        }
+        let mut state = self.lock();
+        for (id, ..) in &lined.claimed {
+            state.publishing.insert(*id, None);
+        }
+    }
+
+    /// What `lined` claims, no longer this node's to be handed.
+    fn unpublished(&self, lined: &LinedUp) {
+        if lined.claimed.is_empty() {
+            return;
+        }
+        let mut state = self.lock();
+        for (id, ..) in &lined.claimed {
+            state.publishing.remove(id);
+        }
+    }
+
+    /// The places `lined` was admitted, given back, and what it claims no
+    /// longer this node's: its Publication was not written, or nothing it
+    /// claimed is to be sent here.
     pub(crate) fn withdrawn(&self, lined: &LinedUp) {
+        self.unpublished(lined);
         self.give_back(lined.admitted);
     }
 
@@ -166,7 +197,8 @@ impl SendStep {
     /// Storage says this node `holds` are sent from here, and the place of
     /// every other is given back. A Publication asked again after a lost
     /// answer holds none another node has taken up since, so a Message sent
-    /// meanwhile is never sent a second time from here.
+    /// meanwhile is never sent a second time from here, nor known here as
+    /// this node's.
     pub(crate) fn confirmed(&self, lined: &mut LinedUp, holds: &[Claim]) {
         // Each claim as Xmip Storage holds it: with the fence it set.
         let held = |claim: &Claim| {
@@ -176,16 +208,24 @@ impl SendStep {
                 .cloned()
         };
         let mut gone = Places::default();
+        let mut others = Vec::new();
         lined.claimed = std::mem::take(&mut lined.claimed)
             .into_iter()
             .filter_map(|(id, to, queue, claim, lane)| {
                 let Some(kept) = held(&claim) else {
                     gone.add(lane, 1);
+                    others.push(id);
                     return None;
                 };
                 Some((id, to, queue, kept, lane))
             })
             .collect();
+        if !others.is_empty() {
+            let mut state = self.lock();
+            for id in &others {
+                state.publishing.remove(id);
+            }
+        }
         lined.admitted.less(gone);
         self.give_back(gone);
     }

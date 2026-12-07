@@ -14,11 +14,9 @@
 //! (`fixture::Failing`): a Publication's own claims are its write's, not a
 //! claim.
 
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::{Duration, Instant};
-use xcore::lock::Locked;
+use std::sync::Arc;
+use std::time::Duration;
 
-use transport::TransportError;
 use xcore::JourneyId;
 use xmip_core_runtime::fixture::{FarEnd, Operation};
 use xmip_core_runtime::ledger::CHUNK;
@@ -26,64 +24,9 @@ use xmip_core_runtime::message_path::{Runtime, carry};
 use xmip_core_runtime::pickup::Pickup;
 use xmip_core_runtime::receiving::ReceiveGate;
 
+use super::holding::Holding;
 use super::receive_cycle::{node, on_working_node};
-use super::sending::{PATIENCE, Told, dispatching, interleaving, onward, order, out, sender, took};
-
-/// A far end holding each send until the test lets it go: how many reached
-/// it, and how many it let go.
-#[derive(Default)]
-struct Holding {
-    counts: Mutex<(u32, u32)>,
-    moved: Condvar,
-}
-
-impl Holding {
-    /// One send reached it: held until the test lets it go, at most the
-    /// tests' patience.
-    fn hold(&self) -> transport::Result<()> {
-        let deadline = Instant::now() + PATIENCE;
-        let mut counts = self.counts.locked();
-        counts.0 += 1;
-        let this = counts.0;
-        self.moved.notify_all();
-        while counts.1 < this {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(TransportError {
-                    message: "never let go".to_string(),
-                    retryable: false,
-                });
-            }
-            counts = self
-                .moved
-                .wait_timeout(counts, left)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
-        }
-        Ok(())
-    }
-
-    /// Wait, bounded, until `sends` reached it.
-    fn reached(&self, sends: u32) {
-        let deadline = Instant::now() + PATIENCE;
-        let mut counts = self.counts.locked();
-        while counts.0 < sends {
-            let left = deadline.saturating_duration_since(Instant::now());
-            assert!(!left.is_zero(), "never reached: {sends}");
-            counts = self
-                .moved
-                .wait_timeout(counts, left)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
-        }
-    }
-
-    /// The next send held let go.
-    fn let_go(&self) {
-        self.counts.locked().1 += 1;
-        self.moved.notify_all();
-    }
-}
+use super::sending::{Told, dispatching, interleaving, onward, order, out, sender, took};
 
 /// `streams` Streams of the Location's one sequence carried through a node
 /// sending `Out` to a far end that holds each send: the first carried, then

@@ -46,7 +46,12 @@
 //! `send_claim.rs` a claim found another's, or unconfirmed past its lease,
 //! stopping a send's further attempts; `send_beside.rs` the next of a
 //! sequence waiting beside the send ahead of it, never claimed again, and
-//! one further behind given back and taken up once; `send_after_durable.rs`
+//! one further behind given back and taken up once, sent to `holding.rs`'s
+//! far end, which holds each send until the test lets it go;
+//! `stream_order.rs` the Streams of one Receive Location reaching an
+//! in-order Send Port in the order received, a burst handed over one by
+//! one, and one read before its Publication is handed to the send step
+//! handed over all the same; `send_after_durable.rs`
 //! the next of a sequence let out to its far end only once the hand-on
 //! ahead of it, another node's, is durable; `send_waiting.rs` retries that wait
 //! in the Ledger holding no claim and no place, a healthy Port sent past
@@ -116,6 +121,7 @@ mod group_correlation;
 mod halts_at_publication;
 mod held;
 mod held_whole;
+mod holding;
 mod killed;
 mod large;
 mod loopback;

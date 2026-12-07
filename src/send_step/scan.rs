@@ -215,7 +215,8 @@ pub(super) struct Entry<'a> {
 }
 
 /// `entry`, due and not failed, offered to be sent from `queue`, bound for
-/// `to`: passed where this node sends it already, is claiming it, passed it
+/// `to`: passed where this node sends it already or claimed it in a
+/// Publication not yet handed to its send step, is claiming it, passed it
 /// over, or — where `read` says, the scan's read under way — settled it
 /// since that read began; where its Stream holds a place in a sequence and
 /// it was not `handed` over, met by what the step keeps of its queue's
@@ -240,10 +241,10 @@ pub(super) fn offer(
     let queued = Queued::of(held)
         .ok()
         .filter(|queued| !queued.places.is_empty());
-    // In a send here — where it is kept as met, so a pass that lets it go
-    // knows its place, and one handed over by the step's heads is ended
-    // with that send — taken, passed over, or settled here since this read
-    // began, which is that pass's past.
+    // In a send here, or to be handed to one — where it is kept as met, so
+    // a pass that lets it go knows its place, and one handed over by the
+    // step's heads is ended with that send — taken, passed over, or settled
+    // here since this read began, which is that pass's past.
     let (known, kept) = {
         let mut state = step.lock();
         match state.owned.get_mut(&id) {
@@ -256,7 +257,12 @@ pub(super) fn offer(
                 (true, keeps)
             }
             None => {
-                let known = state.taking.contains_key(&id)
+                // Claimed in a Publication not yet handed here: this node's,
+                // its place kept for the pass it is handed to (open problem
+                // 443).
+                let publishing = state.publishing.get_mut(&id).map(|met| *met = Some(at));
+                let known = publishing.is_some()
+                    || state.taking.contains_key(&id)
                     || state
                         .passed
                         .get(&queue)

@@ -353,6 +353,12 @@ struct State {
     /// Found unclaimed by a scan, each under a place admitted in its lane,
     /// being claimed on a send thread.
     taking: HashMap<JourneyId, Lane>,
+    /// Claimed by this node in a Publication not yet handed to it, by
+    /// Journey, each with its due time and place where a read met it: its
+    /// place is readable once the write is, before [`SendStep::handed`],
+    /// and a read passes it as one owned here, its place kept for the pass
+    /// it is handed to ([`admission`]).
+    publishing: HashMap<JourneyId, Option<(u64, u64)>>,
     /// Queues holding Messages the pool had no room for, read again once a
     /// place frees.
     starved: Vec<u128>,
@@ -515,7 +521,9 @@ impl SendStep {
     /// ([`LinedUp::holds`]); and those this node sends, on a Send Port that
     /// is not Sequential, claimed by it in the same write, minted by `ids` —
     /// as many as the Send pool admits in each one's lane; the rest wait
-    /// unclaimed for room.
+    /// unclaimed for room. Each it claims is this node's from now, before
+    /// its write is readable: a read of its queue meeting it before it is
+    /// handed here passes it and keeps its place (open problem 443).
     #[must_use]
     pub fn line_up(
         &self,
@@ -556,6 +564,7 @@ impl SendStep {
                     .push((journey, (*to).clone(), queue, claim, lane));
             }
         }
+        self.publishing(&lined);
         lined
     }
 
@@ -564,8 +573,10 @@ impl SendStep {
     /// identity it arrived with, `facts`, each in the place admitted for
     /// it, and let out to its far end once `durable` says the Publication
     /// is; the Message's time goes with each, the account the calling
-    /// thread works for (`xcore::spent::current`). A queue holding a Message this node sends and did not claim is
-    /// read at once, or once a place frees.
+    /// thread works for (`xcore::spent::current`), each owned with the place
+    /// a read met it at before it was handed, where one did. A queue holding
+    /// a Message this node sends and did not claim is read at once, or once
+    /// a place frees.
     pub fn handed(
         &self,
         lined: LinedUp,
@@ -581,6 +592,8 @@ impl SendStep {
         let mut state = self.lock();
         state.admitted.less(lined.admitted);
         for (id, to, queue, claim, lane) in lined.claimed {
+            // Where a read met it before it was handed here.
+            let met = state.publishing.remove(&id).flatten();
             let Some(journey) = journeys.iter().find(|j| j.journey_id() == id) else {
                 continue;
             };
@@ -603,7 +616,9 @@ impl SendStep {
                 steps: Steps::default(),
             };
             departure.steps.ready();
-            state.owned.insert(id, Owned::of(&departure));
+            let mut owned = Owned::of(&departure);
+            owned.at = met;
+            state.owned.insert(id, owned);
             state.handed.push_back(departure);
         }
         for &(journey, queue) in &lined.queued {

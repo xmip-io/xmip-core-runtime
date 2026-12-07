@@ -9,9 +9,14 @@
 //! being processed while S1 heads the Location's sequence, so its Message
 //! takes no place at `Out` until S1 has ended: S1's Message goes first, and
 //! S2's follows (`xmip_core_runtime::sequence::take_late`).
+//!
+//! Straight to `Out`, each Stream's Message is claimed in its Publication
+//! and handed to the send step in memory; one behind the Stream ahead is
+//! handed over as that one ends, however its queue was read meanwhile.
 
 use std::io::Cursor;
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use configure::OnFailure;
@@ -21,13 +26,17 @@ use process_bpmn::Bpmn;
 use receive::ReceivedStream;
 use route::{Subscriber, Subscription};
 use xcore::ScalarValue;
-use xmip_core_runtime::fixture::FarEnd;
+use xmip_core_runtime::fixture::{Failing, FarEnd, Operation};
 use xmip_core_runtime::ledger::CHUNK;
-use xmip_core_runtime::message_path::{ReceiveCycle, carry};
+use xmip_core_runtime::message_path::{ReceiveCycle, Runtime, carry};
 use xmip_core_runtime::work_step::{NoUnits, Running, turn_due};
 
+use super::holding::Holding;
 use super::receive_cycle::{node, on_working_node};
-use super::sending::{dispatching, in_order, memory, out, sender, taking, took};
+use super::sending::{
+    PATIENCE, dispatching, in_order, interleaving, memory, out, sender, taking, took, until,
+    waiting,
+};
 
 /// The Work Process: a Message marked and published back.
 const ENRICH: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -162,4 +171,96 @@ fn a_burst_behind_one_sequence_is_handed_over_one_by_one_past_a_page() {
     let took = took(&taken);
     assert_eq!(took.len(), BURST, "every Stream, none waiting for a scan");
     assert_eq!(took, sent, "in the order received");
+}
+
+/// A Stream whose Message a read of `Out`'s queue meets between its
+/// Publication's write, which claimed it, and its hand to the send step is
+/// handed over all the same as the Streams ahead of it end: the read passes
+/// it as the node's own and keeps its place, and its pass, ended behind,
+/// reads the queue again from there. Until 2026-12-07 such a read took it
+/// up as no one's and gave it back once its claim was refused as
+/// another's, and its pass found the reads gone past it, so it and every
+/// Stream behind it waited for the scan of every queue; a loaded machine
+/// opened that gap (open problem 443). The far end holds the first
+/// Stream's send, so the third is behind two; the scan is ten minutes off.
+#[test]
+fn a_stream_read_before_its_publication_is_handed_on_is_handed_over_all_the_same() {
+    let (failing, storage) = interleaving();
+    let holding = Arc::new(Holding::default());
+    let held = Arc::clone(&holding);
+    let (far, taken) = FarEnd::answering(Box::new(move |_| held.hold()));
+    let mut sending = sender(node(), far, out(|_| {}));
+    sending.tuning.send_scan = Duration::from_secs(600);
+    let sent = ["stream 0", "stream 1", "stream 2"];
+    on_working_node(
+        &storage,
+        (CHUNK, &routes()),
+        (sending, Vec::new()),
+        |runtime, pickup, gate| {
+            let carried = |text: &str| {
+                let carried = carry(runtime, pickup, gate, stream(text, "direct"));
+                assert_eq!(carried.cycle(), ReceiveCycle::Completed, "{text}");
+            };
+            let reads: &Failing = &failing;
+            dispatching(runtime, |_| {
+                until(
+                    || reads.asked_times(Operation::ReadDue) > 0,
+                    "the first scan",
+                );
+                carried(sent[0]);
+                holding.reached(1);
+                carried(sent[1]);
+                std::thread::scope(|scope| {
+                    let (written, told_written) = channel();
+                    let (read, told_read) = channel();
+                    scope.spawn(move || read_between(runtime, reads, (told_written, read)));
+                    reads.after(
+                        Operation::Publish,
+                        Box::new(move || {
+                            let _ = written.send(());
+                            let _ = told_read.recv();
+                        }),
+                    );
+                    carried(sent[2]);
+                });
+                for _ in &sent {
+                    holding.let_go();
+                }
+                until(
+                    || took(&taken).len() == sent.len(),
+                    "every Stream, none waiting for a scan",
+                );
+            });
+        },
+    );
+    assert_eq!(took(&taken), sent, "in the order received");
+}
+
+/// Once the Publication of the last Stream carried is `written`, and before
+/// its Message is handed to the send step: `Out`'s queue read to its end,
+/// and a claim that read began answered — then `read` told.
+fn read_between(
+    runtime: &Runtime<'_>,
+    reads: &Failing,
+    (written, read): (Receiver<()>, Sender<()>),
+) {
+    if written.recv_timeout(PATIENCE).is_err() {
+        return;
+    }
+    let queue = runtime.send.queue(&Subscriber::SendPort("Out".into()));
+    let last = *waiting(runtime).last().expect("its Message in the queue");
+    // A read asked again begins only once the one before it has ended.
+    for _ in 0..2 {
+        let before = reads.asked_times(Operation::ReadDue);
+        runtime.send.ask(queue);
+        until(
+            || reads.asked_times(Operation::ReadDue) > before,
+            "a read of the queue",
+        );
+    }
+    until(
+        || !runtime.send.takes(last),
+        "a claim the read began answered",
+    );
+    let _ = read.send(());
 }
