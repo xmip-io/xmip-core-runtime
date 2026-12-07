@@ -19,7 +19,9 @@ pub fn over_the_wire(
     let authority = Authority::new();
     let listener = TcpListener::bind("127.0.0.1:0").expect("bound");
     let identity = authority.identity("storage");
-    let server = StorageServer::start(Arc::clone(beneath), listener, &identity).expect("served");
+    let nodes = ["storage".to_string(), "node".to_string()];
+    let server =
+        StorageServer::start(Arc::clone(beneath), listener, &identity, &nodes).expect("served");
     let at = [server.address().to_string()];
     let identity = authority.identity("node");
     let reached = StorageClient::new(&at, &identity, timeout, client::PASS_OVER);

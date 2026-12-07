@@ -106,13 +106,16 @@ pub enum Planned {
     },
 }
 
-/// Where a Storage node serves Xmip Storage, what it presents, and every
+/// Where a Storage node serves Xmip Storage, what it presents, every
 /// Storage node of the cluster, itself among them — none where it is the
-/// only one.
+/// only one — and every node of the cluster, the only callers it admits as
+/// nodes (`configure::ServiceConfiguration::cluster_nodes`; ADR-0034,
+/// amendment 2026-12-06).
 pub struct Serving {
     pub listen: String,
     pub identity: tls::Identity,
     pub listed: Vec<String>,
+    pub nodes: Vec<String>,
 }
 
 /// Where a data domain's records are kept, as the node's configuration says.
@@ -250,6 +253,7 @@ pub fn plan(
             listen: listen.clone(),
             identity: presented().map_err(refused_all)?,
             listed,
+            nodes: document.service.cluster_nodes(),
         }),
     };
     own(document, file, &kept, linked, serving)
@@ -685,7 +689,9 @@ mod tests {
 
     /// A node of the test cluster at `place` in `directory`, declaring
     /// `roles`, reaching the Storage nodes `listed`, serving at `listen`
-    /// where it names one, presenting what `directory`'s `tls` holds.
+    /// where it names one, presenting what `directory`'s `tls` holds; its
+    /// `[service] nodes` every node of the test cluster, as its slice would
+    /// list them.
     fn reaching_node(
         directory: &Path,
         (place, roles): (usize, &str),
@@ -695,12 +701,18 @@ mod tests {
         let cluster = configure::fixture::test_cluster();
         let node = &cluster.node(place).name;
         let nodes: Vec<String> = listed.iter().map(|at| format!("\"{at}\"")).collect();
+        let every: Vec<String> = cluster
+            .nodes
+            .iter()
+            .map(|one| format!("\"{}\"", one.name))
+            .collect();
+        let every = every.join(", ");
         let listen = listen
             .map(|at| format!("listen = \"{at}\"\n"))
             .unwrap_or_default();
         let text = format!(
             "roles = \"{roles}\"\n[service]\nname = \"xmip-{node}\"\ncluster_name = \"{}\"\n\
-             node_name = \"{node}\"\ndata = \"state-{place}\"\n\
+             node_name = \"{node}\"\nnodes = [{every}]\ndata = \"state-{place}\"\n\
              [store]\nkey_store = \"xmip-core-secret-memory\"\n\
              [tuning]\nstorage_silence = \"300ms\"\nstorage_beat = \"20ms\"\n\
              storage_wait = \"20ms\"\n\

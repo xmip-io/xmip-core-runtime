@@ -62,8 +62,10 @@ fn a_stop_with_its_storage_gone_adds_no_more_than_a_millisecond() {
 /// how long the stop took.
 fn stopped_with_storage_gone(authority: &Authority, behind: &Arc<dyn XmipStorage>) -> Duration {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bound");
-    let server = StorageServer::start(Arc::clone(behind), listener, &authority.identity("storage"))
-        .expect("served");
+    let nodes = ["storage".to_string(), "node".to_string()];
+    let presented = authority.identity("storage");
+    let server =
+        StorageServer::start(Arc::clone(behind), listener, &presented, &nodes).expect("served");
     let planned = Planned::Reaching {
         listed: vec![server.address().to_string()],
         identity: authority.identity("node"),
