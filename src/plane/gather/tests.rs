@@ -104,13 +104,14 @@ fn published(place: usize, role: NodeRole, (storage, wrote): (usize, u64)) -> Sa
 }
 
 /// The test cluster's first three nodes, receiving, the one Storage node and
-/// processing: the receiving node hands work over to the processing node.
+/// work processing: the receiving node hands work over to the work processing
+/// node.
 fn members() -> Vec<Drawn> {
     let cluster = test_cluster();
     vec![
         Drawn::new(&cluster.node(0).name, &[NodeRole::Receiving], None),
         Drawn::new(&cluster.node(1).name, &[NodeRole::Storage], Some(0)),
-        Drawn::new(&cluster.node(2).name, &[NodeRole::Processing], None),
+        Drawn::new(&cluster.node(2).name, &[NodeRole::WorkProcessing], None),
     ]
 }
 

@@ -93,22 +93,23 @@ fn named(place: usize, roles: &[NodeRole], storage_place: Option<u32>) -> Drawn 
     Drawn::new(&name, roles, storage_place)
 }
 
-/// The member at `place` of a cluster related by role: executing, the
-/// first also the Storage node `[storage] nodes` lists and the second
-/// operational and monitoring, so every member relates to the others.
+/// The member at `place` of a cluster related by role: each serving every
+/// stage, the first also the Storage node `[storage] nodes` lists and the
+/// second operational and monitoring, so every member relates to the others.
 fn related(place: usize) -> Drawn {
+    let whole = [
+        NodeRole::Receiving,
+        NodeRole::WorkProcessing,
+        NodeRole::Sending,
+    ];
     match place {
-        0 => named(place, &[NodeRole::Executing, NodeRole::Storage], Some(0)),
+        0 => named(place, &[&whole[..], &[NodeRole::Storage]].concat(), Some(0)),
         1 => named(
             place,
-            &[
-                NodeRole::Executing,
-                NodeRole::Operational,
-                NodeRole::Monitoring,
-            ],
+            &[&whole[..], &[NodeRole::Operational, NodeRole::Monitoring]].concat(),
             None,
         ),
-        _ => named(place, &[NodeRole::Executing], None),
+        _ => named(place, &whole, None),
     }
 }
 
@@ -138,7 +139,7 @@ fn heard(member: &Drawn, primary: Option<&str>, round: u64) -> Arc<Heard> {
         NodeKind::Node,
         scope.clone(),
     )];
-    let staged = member.declares(NodeRole::Executing);
+    let staged = member.serves_every_stage();
     for stage in ["receive", "process", "send"]
         .into_iter()
         .filter(|_| staged)
