@@ -275,6 +275,15 @@ pub fn described(running: &Running, record: &InstanceRecord) -> Option<WorkProce
         State::Failed { .. } if record.ended => DISMISSED,
         _ => state.word(),
     };
+    // Completed, failed or dismissed, it runs no more: it stopped at the last
+    // Message it handled.
+    let stopped = match &state {
+        State::Failed { .. } | State::Completed => instance
+            .history
+            .last()
+            .map(|entry| saturated(entry.at_unix_nanos)),
+        State::Running | State::Waiting { .. } => None,
+    };
     Some(WorkProcessInstance {
         instance: JourneyId::new(record.instance).to_string(),
         state: word.to_string(),
@@ -306,6 +315,8 @@ pub fn described(running: &Running, record: &InstanceRecord) -> Option<WorkProce
         earlier: instance.earlier,
         turns: record.turns,
         updated_unix_nanos: i64::try_from(record.updated_unix_nanos).unwrap_or(i64::MAX),
+        started_unix_nanos: saturated(instance.started_unix_nanos),
+        stopped_unix_nanos: stopped,
     })
 }
 
