@@ -7,14 +7,11 @@
 //! things the capability cannot know (ADR-0068). When each Quest last
 //! probed is read back from the audit its probe was recorded in, through
 //! the audit capability's one reader and query ([`AuditProbes`]); no second
-//! store keeps it. What a Quest probes is composed here ([`Composed`]): a
-//! node's configuration read from a path — a node's own, or a cluster's
-//! `cluster.xmip` sliced for one node by `configure::slice`, the two told
-//! apart by what each holds and never by the file's name — each Location's
-//! wire as its technology declares it, which no transport does yet
-//! (ADR-0072 Open 1), and each data domain kept where
-//! [`storage::keeping`] decides, the one decision a node starts by. A
-//! module adds a Report or a Quest with [`carry`]. The export is
+//! store keeps it. What a Quest probes is composed beside it
+//! (`composed.rs`): a node's configuration read from a path, a node's own
+//! or a cluster's sliced for one node, and, of a cluster's file, every
+//! crossing the node makes behind the firewall the file names. A module
+//! adds a Report or a Quest with [`carry`]. The export is
 //! xmip-core-operate's `ffi/report.rs`, which hands in the audit a probe is
 //! recorded in ([`Audited`]): the sink is the program's, never the
 //! runtime's (ADR-0062, amendment 2026-11-16).
@@ -24,17 +21,15 @@ use std::path::Path;
 use std::sync::RwLock;
 use std::time::Duration;
 
-use configure::{ConfiguredLocation, DocumentKind, XmipConfigurationDocument};
-use report::{AtRest, Installation, LastProbes, Report, Reports, Wire, answer};
+use report::{LastProbes, Report, Reports, answer};
 use serde::Deserialize;
 use xaudit::audit_query::AuditQuery;
 use xaudit::audit_store;
 use xaudit::program_audit::ProgramAudit;
 use xcore::lock::ReadWriteLocked;
-use xcore::settings::Applies;
 use xcore::{ExecutionPhase, Severity};
 
-use crate::storage::{self, Keeping};
+use composed::{Composed, configuration};
 
 /// The action a probe is audited under, and its last one read back by.
 pub const PROBED: &str = "quest.probe";
@@ -238,7 +233,9 @@ fn open(asked: &Opening, room: usize, audited: Audited<'_>) -> Result<String, Un
     })?;
     let configuration = configuration(&text, asked.node.as_deref())
         .map_err(|said| refused(format!("{}: {said}", path.display())))?;
-    let installation = Composed::of(configuration).map_err(refused)?;
+    let installation = Composed::of(configuration)
+        .map(|composed| composed.crossed(&text, path))
+        .map_err(|said| refused(format!("{}: {said}", path.display())))?;
     let (answer, took) = listed(|reports| {
         answer::opened(
             reports,
@@ -253,31 +250,6 @@ fn open(asked: &Opening, room: usize, audited: Audited<'_>) -> Result<String, Un
         record(asked, &installation, took, audited)?;
     }
     Ok(answer)
-}
-
-/// The node's configuration `text` holds: its own, or, of a cluster's,
-/// the slice for `node`.
-fn configuration(text: &str, node: Option<&str>) -> Result<XmipConfigurationDocument, String> {
-    let node = node.map(str::trim).filter(|node| !node.is_empty());
-    match (configure::document_kind(text), node) {
-        (DocumentKind::Cluster, Some(node)) => {
-            configure::parse_toml(&configure::slice(text, node)?)
-        }
-        (DocumentKind::Cluster, None) => Err(format!(
-            "a cluster's cluster.xmip is probed for one of its nodes; name one of {}",
-            configure::cluster::nodes(text)?.join(", ")
-        )),
-        (DocumentKind::Node, node) => {
-            let document = configure::parse_toml(text)?;
-            match node {
-                Some(node) if node != document.service.node_name => Err(format!(
-                    "this is the configuration of node {}, not of {node}",
-                    document.service.node_name
-                )),
-                _ => Ok(document),
-            }
-        }
-    }
 }
 
 /// One probe audited: the program's record of it, finished, in the audit
@@ -320,57 +292,7 @@ fn record(
         })
 }
 
-/// What a Quest probes, as the runtime composes it from a node's
-/// configuration.
-struct Composed {
-    configuration: XmipConfigurationDocument,
-    kept: [(&'static str, Keeping); 3],
-}
-
-impl Composed {
-    /// The installation `configuration` describes; refused where it does
-    /// not say where its data domains are kept, or a domain's table names
-    /// none its database may be kept on, in the words a node starting by it
-    /// is refused in.
-    fn of(configuration: XmipConfigurationDocument) -> Result<Self, String> {
-        let mut problems = Vec::new();
-        let kept = storage::keeping(&configuration)?.map(|(word, kept)| {
-            let kept = kept.unwrap_or_else(|problem| {
-                problems.push(problem);
-                Keeping::Listed
-            });
-            (word, kept)
-        });
-        if !problems.is_empty() {
-            return Err(problems.join("; "));
-        }
-        Ok(Self {
-            configuration,
-            kept,
-        })
-    }
-}
-
-impl Installation for Composed {
-    fn configuration(&self) -> &XmipConfigurationDocument {
-        &self.configuration
-    }
-
-    /// Undeclared: no transport declares its wire yet (ADR-0072 Open 1).
-    fn wire(&self, _: &ConfiguredLocation, _: Applies) -> Wire {
-        Wire::Undeclared
-    }
-
-    fn at_rest(&self, domain: &str) -> AtRest {
-        let kept = self.kept.iter().find(|(word, _)| *word == domain);
-        // A word that names no data domain is kept on no node of its own.
-        kept.map_or(AtRest::StorageNodes, |(_, kept)| match kept {
-            Keeping::Own => AtRest::Sealed,
-            Keeping::Server(server) => AtRest::Server(server.word()),
-            Keeping::Listed => AtRest::StorageNodes,
-        })
-    }
-}
+mod composed;
 
 #[cfg(test)]
 mod tests;

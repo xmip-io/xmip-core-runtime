@@ -10,6 +10,8 @@ use xaudit::program_audit::ProgramAudit;
 
 use super::{Composed, PROBED, Unanswered, act, carry, configuration};
 
+mod firewall;
+
 /// A folder of the test's own under the system's temporary directory.
 fn folder(name: &str) -> Folder {
     Folder::new(&format!("runtime-report-{name}"))
@@ -199,9 +201,9 @@ fn a_report_that_cannot_be_opened_is_refused_before_its_configuration_is_read() 
             "the Parties Report is not yet available",
         ),
         (
-            "Firewall",
+            "Security",
             &cluster,
-            "the Firewall Report is not yet available",
+            "the Security Report is not yet available",
         ),
         ("Nowhere", &missing, "no Report is named 'Nowhere'"),
     ] {

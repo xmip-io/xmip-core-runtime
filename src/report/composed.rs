@@ -1,0 +1,132 @@
+//! What a Quest probes, as the runtime composes it from the file a Report
+//! is opened over (ADR-0068): a node's configuration — its own, or a
+//! cluster's `cluster.xmip` sliced for one node by `configure::slice`, the
+//! two told apart by what each holds and never by the file's name — each
+//! Location's wire as its technology declares it, which no transport does
+//! yet (ADR-0072 Open 1), each data domain kept where [`storage::keeping`]
+//! decides, the one decision a node starts by, and, of a cluster's file,
+//! every crossing the node makes behind the firewall the file names beside
+//! it (`configure::firewall`; ADR-0072, amendment 2026-12-08).
+
+use std::path::Path;
+
+use configure::firewall::{self, Crossing, Firewall};
+use configure::{ConfiguredLocation, DocumentKind, XmipConfigurationDocument};
+use report::{AtRest, Installation, Wire};
+use xcore::settings::Applies;
+
+use crate::storage::{self, Keeping};
+
+/// The node's configuration `text` holds: its own, or, of a cluster's,
+/// the slice for `node`.
+pub(super) fn configuration(
+    text: &str,
+    node: Option<&str>,
+) -> Result<XmipConfigurationDocument, String> {
+    let node = node.map(str::trim).filter(|node| !node.is_empty());
+    match (configure::document_kind(text), node) {
+        (DocumentKind::Cluster, Some(node)) => {
+            configure::parse_toml(&configure::slice(text, node)?)
+        }
+        (DocumentKind::Cluster, None) => Err(format!(
+            "a cluster's cluster.xmip is probed for one of its nodes; name one of {}",
+            configure::cluster::nodes(text)?.join(", ")
+        )),
+        (DocumentKind::Node, node) => {
+            let document = configure::parse_toml(text)?;
+            match node {
+                Some(node) if node != document.service.node_name => Err(format!(
+                    "this is the configuration of node {}, not of {node}",
+                    document.service.node_name
+                )),
+                _ => Ok(document),
+            }
+        }
+    }
+}
+
+/// What a Quest probes, as the runtime composes it from a node's
+/// configuration.
+pub(super) struct Composed {
+    pub(super) configuration: XmipConfigurationDocument,
+    kept: [(&'static str, Keeping); 3],
+    crossings: Result<Vec<Crossing>, String>,
+    firewall: Option<Firewall>,
+}
+
+impl Composed {
+    /// The installation `configuration` describes; refused where it does
+    /// not say where its data domains are kept, or a domain's table names
+    /// none its database may be kept on, in the words a node starting by it
+    /// is refused in.
+    pub(super) fn of(configuration: XmipConfigurationDocument) -> Result<Self, String> {
+        let mut problems = Vec::new();
+        let kept = storage::keeping(&configuration)?.map(|(word, kept)| {
+            let kept = kept.unwrap_or_else(|problem| {
+                problems.push(problem);
+                Keeping::Listed
+            });
+            (word, kept)
+        });
+        if !problems.is_empty() {
+            return Err(problems.join("; "));
+        }
+        Ok(Self {
+            configuration,
+            kept,
+            crossings: Ok(Vec::new()),
+            firewall: None,
+        })
+    }
+
+    /// The same, with every crossing its node makes where `text`, read
+    /// from `path`, is a cluster's file: behind the firewall the file names
+    /// in `[environment]`, read from beside it, where it names one. A node's
+    /// own file names no far end, and makes none. Where the firewall's file
+    /// cannot be read or does not read, or the cluster's work is not placed,
+    /// the crossings say why, which the Firewall Quest alone refuses over: a
+    /// copy of a cluster's file without its firewall beside it is probed by
+    /// every other Quest all the same.
+    pub(super) fn crossed(mut self, text: &str, path: &Path) -> Self {
+        if !matches!(configure::document_kind(text), DocumentKind::Cluster) {
+            return self;
+        }
+        let node = self.configuration.service.node_name.clone();
+        let read = firewall::beside(text, path);
+        self.crossings = read.and_then(|firewall| {
+            let crossings = firewall::crossings(text, &node, firewall.as_ref())?;
+            self.firewall = firewall;
+            Ok(crossings)
+        });
+        self
+    }
+}
+
+impl Installation for Composed {
+    fn configuration(&self) -> &XmipConfigurationDocument {
+        &self.configuration
+    }
+
+    /// Undeclared: no transport declares its wire yet (ADR-0072 Open 1).
+    fn wire(&self, _: &ConfiguredLocation, _: Applies) -> Wire {
+        Wire::Undeclared
+    }
+
+    fn at_rest(&self, domain: &str) -> AtRest {
+        let kept = self.kept.iter().find(|(word, _)| *word == domain);
+        // A word that names no data domain is kept on no node of its own.
+        kept.map_or(AtRest::StorageNodes, |(_, kept)| match kept {
+            Keeping::Own => AtRest::Sealed,
+            Keeping::Server(server) => AtRest::Server(server.word()),
+            Keeping::Listed => AtRest::StorageNodes,
+        })
+    }
+
+    fn crossings(&self) -> Result<&[Crossing], &str> {
+        self.crossings.as_deref().map_err(String::as_str)
+    }
+
+    fn firewall(&self) -> Option<&Firewall> {
+        self.firewall.as_ref()
+    }
+}
