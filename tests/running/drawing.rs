@@ -148,8 +148,13 @@ fn a_nodes_capability_record_says_the_roles_its_slice_declares_never_the_stages_
     let configuration = node(&unheld().to_string(), &unheld().to_string());
     for (roles, declares) in [
         (
-            "roles = \"executing, storage\"\n",
-            vec![NodeRole::Executing, NodeRole::Storage],
+            "roles = \"receiving, work-processing, sending, storage\"\n",
+            vec![
+                NodeRole::Receiving,
+                NodeRole::WorkProcessing,
+                NodeRole::Sending,
+                NodeRole::Storage,
+            ],
         ),
         ("", Vec::new()),
     ] {

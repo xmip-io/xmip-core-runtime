@@ -383,7 +383,7 @@ mod tests {
     }
 
     /// What a node keeping Xmip Storage itself declares.
-    const STORAGE: &str = "roles = \"executing, storage\"\n";
+    const STORAGE: &str = "roles = \"receiving, work-processing, sending, storage\"\n";
 
     fn memory(_: &Path) -> Result<Box<dyn Engine>, PersistError> {
         Ok(Box::new(persist::fixture::Memory::default()))
@@ -509,7 +509,10 @@ mod tests {
     #[test]
     fn only_a_node_with_the_storage_role_stores() {
         let (head, file) = service();
-        for roles in ["", "roles = \"executing, monitoring\"\n"] {
+        for roles in [
+            "",
+            "roles = \"receiving, work-processing, sending, monitoring\"\n",
+        ] {
             let text = format!("{head}[store]\nkey_store = \"xmip-core-secret-memory\"\n")
                 .replace(STORAGE, roles);
             let refused = plan(&document(&text), &file, &linked())
@@ -1008,7 +1011,7 @@ mod tests {
         let directory = authority.directory.to_path_buf();
         certified(&authority, 1);
         let listen = net::fixture::unheld().to_string();
-        let roles = (0, "executing, storage");
+        let roles = (0, "receiving, work-processing, sending, storage");
         let (mut document, path) = reaching_node(&directory, roles, &[], Some(&listen));
         let one = configure::LocationSettings("storage_connections = 1".parse().expect("TOML"));
         document.tuning.0.extend(one.0);

@@ -138,7 +138,7 @@ fn starting_alone_writes_nothing_and_only_activation_replaces_the_active_configu
 fn a_candidate_refused_at_accept_work_lets_go_so_the_active_one_starts_over_its_storage_node() {
     let folder = Folder::new("runtime-running-let-go");
     let stored = format!(
-        "roles = \"executing, storage\"\n{}",
+        "roles = \"receiving, work-processing, sending, storage\"\n{}",
         node(&unheld().to_string(), &unheld().to_string())
     );
     let path = written(&folder, &stored);
