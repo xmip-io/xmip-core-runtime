@@ -1,9 +1,7 @@
 //! The runtime's C boundary facing in, in one folder (ADR-0050, refined
 //! 2026-09-25): the loader that opens a module's library and calls through
 //! its table (ADR-0057), and the Windows calls a directory watch makes
-//! (`directory_watch`; ADR-0018, amendment 2026-10-17) and an executable's
-//! resources are stamped and read with (`stamped`; ADR-0053, amendment
-//! 2026-12-06). The boundary facing
+//! (`directory_watch`; ADR-0018, amendment 2026-10-17). The boundary facing
 //! out, the operator's table and the exports a surface calls
 //! (`xmip_operate.h`), is xmip-core-operate's (ADR-0050, amendment
 //! 2026-11-16). Unsafe code is allowed in these files and nowhere else in the
@@ -42,11 +40,6 @@ pub mod probed;
 /// (`crate::pressure::room`; ADR-0076 clause 1).
 #[cfg(all(windows, feature = "node"))]
 pub(crate) mod room;
-/// An executable not running given resources of its own, and its version
-/// resource read back: what the System Tests stamp an image copied for one
-/// instance with (ADR-0053, amendment 2026-12-06).
-#[cfg(all(windows, feature = "node"))]
-pub mod stamped;
 /// A module the tests link, which holds its host to the lifecycle every
 /// table begins with and records each call (header section 8).
 #[cfg(all(test, feature = "dynamic-loading"))]
