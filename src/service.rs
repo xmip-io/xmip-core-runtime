@@ -56,23 +56,3 @@ impl fmt::Display for StartupPhase {
         f.write_str(self.id())
     }
 }
-
-#[must_use]
-pub fn startup_phases() -> Vec<StartupPhase> {
-    vec![
-        StartupPhase::ReadConfiguration,
-        StartupPhase::BuildExecutionTree,
-        StartupPhase::ValidateStartup,
-        StartupPhase::PlanHostServices,
-        StartupPhase::StartHostServices,
-        StartupPhase::LoadModules,
-        StartupPhase::RegisterCapabilities,
-        StartupPhase::VerifyExtensions,
-        StartupPhase::AcceptWork,
-    ]
-}
-
-#[must_use]
-pub fn startup_sequence() -> Vec<&'static str> {
-    startup_phases().iter().map(StartupPhase::id).collect()
-}
