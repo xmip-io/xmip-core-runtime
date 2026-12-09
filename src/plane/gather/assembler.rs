@@ -8,21 +8,23 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use observe::topology::window::Window;
+use xcore::told::told;
 
 use super::Gathering;
 
 /// The assembler's thread, from the members heard by revision `built`, the
-/// first view's, stating what moved by `window`, the gatherer's one.
+/// first view's, stating what moved by `window`, the gatherer's one; none,
+/// told, where it does not start, and the first view stays.
 pub(super) fn started(
     gathering: &Arc<Gathering>,
     built: u64,
     window: Window,
 ) -> Option<JoinHandle<()>> {
     let shared = Arc::clone(gathering);
-    std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("xmip-gather-assemble".to_string())
-        .spawn(move || assemble(&shared, built, window))
-        .ok()
+        .spawn(move || assemble(&shared, built, window));
+    told(spawned, "a gatherer's assembler did not start")
 }
 
 /// Assemble a view each time a member is heard after `built`, until the

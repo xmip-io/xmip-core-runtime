@@ -4,6 +4,7 @@
 //! authority's `authority.crl` beside the configuration revokes, and lets
 //! its neighbor through.
 
+use std::assert_matches;
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::Duration;
@@ -67,7 +68,7 @@ fn an_operator_the_authority_revoked_is_refused_and_its_neighbor_reads() {
     assert_eq!(kept.expect("not revoked").1, "source = \"one\"\n");
 
     let unread = presented::revocation(&base.join("elsewhere").join("node.xmip"), "operate");
-    assert!(unread.expect("nothing kept").is_none(), "no list: none");
+    assert_matches!(unread, Ok(None), "no list: none");
     std::fs::write(&list, b"").expect("emptied");
     let refused = presented::revocation(&configuration, "operate").expect_err("no list");
     assert!(refused.starts_with("[operate] "), "{refused}");

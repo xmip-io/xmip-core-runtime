@@ -8,6 +8,7 @@
 //! that reads it, and the active configuration runs, or, with none, the
 //! start is refused at read-configuration (amendment 2026-11-19).
 
+use std::assert_matches;
 use std::path::{Path, PathBuf};
 
 use configure::signed::{Pin, active_at, pin_at};
@@ -114,21 +115,18 @@ fn starting_alone_writes_nothing_and_only_activation_replaces_the_active_configu
         tried: Tried::Candidate { replacing: None },
     };
     let mut running = Running::start(path_text(&path), attempt, linked(&path)).expect("starts");
-    assert!(!active_at(&path).exists(), "started, not activated");
+    let active = active_at(&path).try_exists().expect("its folder read");
+    assert!(!active, "started, not activated");
     assert_eq!(running.standing(), None);
 
     running.activate();
     assert_eq!(kept(&active_at(&path)), file);
-    assert!(
-        matches!(
-            running.standing(),
-            Some(Standing::Activated {
-                replacing: None,
-                ..
-            })
-        ),
-        "{:?}",
-        running.standing()
+    assert_matches!(
+        running.standing(),
+        Some(Standing::Activated {
+            replacing: None,
+            ..
+        })
     );
     assert_eq!(standing(&running).0, Health::Fine);
     running.stop();
@@ -197,11 +195,7 @@ fn ran_once(test: &str) -> (PathBuf, Folder, String, Pin) {
 /// both its files as they were.
 fn runs_the_active_one(path: &Path, active: &str, pin: &Pin) {
     let running = started(path_text(path), || linked(path)).expect("the active one runs");
-    assert!(
-        matches!(running.attempt().tried, Tried::Fallback { again: true, .. }),
-        "{:?}",
-        running.attempt().tried
-    );
+    assert_matches!(running.attempt().tried, Tried::Fallback { again: true, .. });
     let (health, evidence) = standing(&running);
     assert_eq!(health, Health::Stressed, "{evidence}");
     for words in [
@@ -240,9 +234,7 @@ fn no_active_plus_missing_candidate_is_refused_at_read_configuration() {
     let made = Folder::new("runtime-running-none");
     let path = written(&made, &node(&unheld().to_string(), &unheld().to_string()));
     std::fs::remove_file(&path).expect("the candidate taken away");
-    let refused = started(path_text(&path), || linked(&path))
-        .err()
-        .expect("refused");
+    let refused = started(path_text(&path), || linked(&path)).expect_err("refused");
     assert_eq!(refused.phase, StartupPhase::ReadConfiguration);
     assert!(
         refused.problems[0].contains("node.xmip is refused: it cannot be read"),
@@ -253,7 +245,8 @@ fn no_active_plus_missing_candidate_is_refused_at_read_configuration() {
         Some("and the node has no active configuration to run"),
         "{refused}"
     );
-    assert!(!active_at(&path).exists() && !pin_at(&path).exists());
+    let there = |kept: PathBuf| kept.try_exists().expect("its folder read");
+    assert!(!there(active_at(&path)) && !there(pin_at(&path)));
 }
 
 /// What the tests' program links, keeping Xmip Storage itself as a node

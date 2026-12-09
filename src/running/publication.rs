@@ -120,6 +120,7 @@ pub(crate) fn location(cluster: &str, node: &str) -> String {
 }
 
 /// The location of the cluster `cluster`: `xmip:///<cluster>`.
+#[must_use]
 pub fn cluster_location(cluster: &str) -> String {
     format!("xmip:///{cluster}")
 }

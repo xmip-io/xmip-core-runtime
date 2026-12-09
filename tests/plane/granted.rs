@@ -4,6 +4,7 @@
 //! is listed apart, and a browser a relay vouches for acts by the role its
 //! own certificate is listed with, never one the whole node holds.
 
+use std::assert_matches;
 use std::sync::Arc;
 
 use action::{JOURNEY, SUBSCRIPTION};
@@ -41,7 +42,7 @@ fn a_second_certificate_from_the_same_anchors_reads_and_acts_on_nothing() {
     assert_eq!(outcome, Outcome::Refused, "admitted, no such node: {said}");
 
     let watcher = remote_as(&authority, &listener, "watcher");
-    assert!(watcher.publication().is_ok(), "an Observer reads");
+    assert_matches!(watcher.publication(), Ok(_), "an Observer reads");
     let (outcome, said) = watcher
         .act(0, &absent_node(), pause, &orders)
         .expect("it answers")
@@ -116,12 +117,7 @@ fn a_browser_a_relay_vouches_for_acts_by_its_own_listed_role_and_never_the_relay
     let grants = listed(&[&account], &["CN=alice"]);
     let (operating, _, called) = endpoint::node(&board, grants, &audited);
     operating.relay(Arc::new(
-        Relaying::new(
-            vec![account.clone()],
-            &anchors,
-            Arc::new(xcore::SystemClock),
-        )
-        .expect("anchors"),
+        Relaying::new(vec![account], &anchors, Arc::new(xcore::SystemClock)).expect("anchors"),
     ));
     let surface = reached(&called);
     let listener = listening(&authority);

@@ -64,6 +64,11 @@ impl Deadline {
     /// a call whose deadline passed, and again until its call has ended;
     /// when the thread looks next for this one, none while nothing is
     /// armed.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "a passed deadline's cancel is made under its lock, so the next call cannot \
+                  arm before the cancel has reached the read it was meant for"
+    )]
     fn kept(&self, now: Instant, cancel: impl Fn()) -> Option<Instant> {
         let mut armed = self.armed.locked();
         match (armed.fired, armed.until) {
@@ -94,13 +99,14 @@ pub const DECLARED: &str = "local_timeout_ms";
 /// serving it declared, else [`LOCAL_TIMEOUT`].
 #[must_use]
 pub fn declared(path: &Path) -> Duration {
-    let at = path.display().to_string();
-    let said = |standing: &node::Standing, key: &str| {
+    /// What `standing` says under `key`.
+    fn said<'a>(standing: &'a node::Standing, key: &str) -> Option<&'a str> {
         let said = &standing.declaration.said;
         said.iter()
             .find(|(named, _)| named == key)
-            .map(|(_, value)| value.clone())
-    };
+            .map(|(_, value)| value.as_str())
+    }
+    let at = path.display().to_string();
     crate::declared::standing(&crate::declared::directory())
         .iter()
         .filter(|standing| {
@@ -194,7 +200,7 @@ const AGAIN: Duration = Duration::from_millis(1);
 /// then waited for good — the runtime's deadline test hung beside eight
 /// processor-bound jobs (2026-10-21). Until then a passed deadline
 /// cancelled once.
-fn watch(watcher: &Watcher) {
+fn watch(watcher: &Watcher) -> ! {
     let mut kept = watcher.kept.locked();
     loop {
         let now = Instant::now();
@@ -231,6 +237,7 @@ fn watch(watcher: &Watcher) {
 /// built; a test's, never a node's — the module's timing program's
 /// (`tests/measured`) and this file's tests.
 #[cfg(all(feature = "node", any(test, feature = "test-support")))]
+#[derive(Debug)]
 pub struct Hung {
     path: std::path::PathBuf,
     held: Option<std::thread::JoinHandle<HungAccept>>,
@@ -249,6 +256,10 @@ impl Hung {
     ///
     /// Where `name` is no endpoint's name, or the endpoint does not bind.
     #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "test support: a hung node a test stands up, whose failed bind is the test failing"
+    )]
     pub fn at(name: &str) -> Self {
         use crate::plane::local::{Acceptor, Admitting, place};
         let path = place(name).expect("a name");
@@ -307,6 +318,7 @@ mod tests {
     #[cfg(all(windows, feature = "node"))]
     #[test]
     fn a_read_begun_after_its_deadline_passed_is_cancelled_still() {
+        use std::assert_matches;
         use std::io::Read;
         use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -344,7 +356,7 @@ mod tests {
         *shared.asking.lock().expect("the slot") = Some(stream.cancel());
         let read = stream.read(&mut [0u8; 1]);
 
-        assert!(read.is_err(), "cancelled, not answered: {read:?}");
+        assert_matches!(read, Err(_), "cancelled, not answered");
         assert!(shared.deadline.disarm(), "the deadline passed first");
         shared.ending.store(true, Ordering::SeqCst);
         drop(stream);

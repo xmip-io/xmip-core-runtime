@@ -23,6 +23,7 @@ use net::http::{Request, Response};
 use net::http2::{Boxed, BoxedServer};
 use net::watched::Watched;
 use serde_json::json;
+use xcore::told::told;
 use xcore::{ExecutionPhase, Severity};
 
 use acts::{acted, outcome, record, secret_set};
@@ -301,13 +302,14 @@ const METHODS: [&str; 10] = [
 /// A connection refused, in the node's audit.
 pub(crate) fn noted(serve: &Serve, peer: &str, message: &str) {
     let properties = BTreeMap::from([("peer".to_string(), peer.to_string())]);
-    let _ = serve.audit.record(
+    let recorded = serve.audit.record(
         "operate.connection",
         ExecutionPhase::Failure,
         Severity::Warning,
         Some(message),
         properties,
     );
+    told(recorded, "the audit record of a connection refused");
 }
 
 #[cfg(test)]

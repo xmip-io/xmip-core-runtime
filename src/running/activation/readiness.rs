@@ -65,9 +65,19 @@ pub fn awaited(path: &str, within: Duration, clock: &dyn Clock) -> Result<String
     let began = clock.monotonic_nanos();
     let node = Node::read(path)?;
     let (told, tells) = sync_channel::<()>(1);
+    #[expect(
+        clippy::redundant_clone,
+        reason = "`told` is kept to the end on purpose, as said at the wait"
+    )]
     let watching = told.clone();
+    // A folder the operating system will not watch is looked at again
+    // each UNWATCHED instead.
     let watch = node.directory().and_then(|directory| {
         DirectoryWatch::spawn(directory, move || {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a full channel was told already, and one told is enough"
+            )]
             let _ = watching.try_send(());
         })
         .ok()
@@ -90,6 +100,10 @@ pub fn awaited(path: &str, within: Duration, clock: &dyn Clock) -> Result<String
         };
         // `told` lives to the end, so the wait times out where nothing
         // tells it, never ends at once for a sender gone.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "told or timed out, the publication is read again alike"
+        )]
         let _ = tells.recv_timeout(waited);
     }
 }

@@ -30,6 +30,8 @@ use crate::plane::shared::Shared;
 use crate::plane::workers::Workers;
 #[cfg(feature = "node")]
 use xcore::spent::Spent;
+#[cfg(feature = "node")]
+use xcore::told::told;
 
 impl Remote {
     /// `method` with `message`, for the caller the handle `held` holds in
@@ -108,6 +110,10 @@ pub(crate) fn vouched_everywhere(
             let own = spent.entered();
             vouched_by(&proof_kept, &kept, &handed);
             drop(own);
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the start counts each node's end and stops counting only when every sender is gone: no send is ever unheard"
+            )]
             let _ = done.send(());
         })) {
             asked += 1;
@@ -146,7 +152,8 @@ fn vouched_by(proof: &Proof, shared: &Arc<Shared>, message: &Value) {
 
 /// Tell the node a caller it vouched for is let go, on a thread of its own
 /// so the holder letting go waits for no node, through the surface's own
-/// bounded line; nothing where the surface has ended.
+/// bounded line; nothing where the surface has ended. A node that did not
+/// hear, and a thread that did not start, are told (`xcore::told`).
 #[cfg(feature = "node")]
 fn unvouch(shared: &Weak<Shared>, node: u64) {
     let Some(shared) = shared.upgrade() else {
@@ -155,11 +162,16 @@ fn unvouch(shared: &Weak<Shared>, node: u64) {
     if shared.ending() {
         return;
     }
-    let _ = std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("xmip-operate-unvouch".to_string())
         .spawn(move || {
-            let _ = shared.called(UNVOUCH, &json!({ "caller": node }), None);
+            let unvouched = shared.called(UNVOUCH, &json!({ "caller": node }), None);
+            told(
+                unvouched.map_err(|(_, why)| why),
+                "a node told a caller it vouched for is let go",
+            );
         });
+    told(spawned, "a node's telling of a caller let go did not start");
 }
 
 /// The key a surface's vouches are kept under on a proof: what it shares,

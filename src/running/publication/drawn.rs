@@ -490,7 +490,7 @@ mod tests {
             vec![("In".into(), "onward".into(), 3)],
         );
         snapshot.record_subscription(observe::Subscription {
-            node: scope.clone(),
+            node: scope,
             name: "onward".into(),
             ..observe::Subscription::default()
         });

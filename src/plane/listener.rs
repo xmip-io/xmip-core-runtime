@@ -24,16 +24,18 @@
 mod accepting;
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::net::{SocketAddr, TcpListener};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
-use xcore::lock::Locked;
 
 use net::accepting::Limits;
 use xaudit::program_audit::ProgramAudit;
+use xcore::lock::Locked;
+use xcore::told::{said, told};
 use xcore::{Clock, ExecutionPhase, Severity};
 
 use crate::act_watch::Door;
@@ -86,6 +88,7 @@ impl Serve {
 }
 
 /// Where a listener listens.
+#[derive(Debug)]
 enum Place {
     Network(SocketAddr),
     Local(PathBuf),
@@ -97,6 +100,15 @@ pub struct Listener {
     serve: Arc<Serve>,
     accepting: Option<JoinHandle<()>>,
     served: Connections,
+}
+
+impl fmt::Debug for Listener {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Listener")
+            .field("place", &self.place)
+            .field("stopped", &self.serve.stopped())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Listener {
@@ -128,6 +140,7 @@ impl Listener {
         Self::begin(Place::Network(address), serve, move |serve, served| {
             accept(&listener, serve, served);
         })
+        .map_err(|error| error.to_string())
     }
 
     /// Serve the same on the node's local endpoint called `endpoint` — a
@@ -156,31 +169,36 @@ impl Listener {
         let path = local::place(endpoint)?;
         let acceptor = Acceptor::bind(&path, admitting)?;
         let where_ = path.display().to_string();
-        let _ = audit.record(
-            "operate.local",
-            ExecutionPhase::Begin,
-            Severity::Information,
-            Some("the local operate endpoint carries gRPC without TLS; the system proves who"),
-            BTreeMap::from([("endpoint".to_string(), where_)]),
+        told(
+            audit.record(
+                "operate.local",
+                ExecutionPhase::Begin,
+                Severity::Information,
+                Some("the local operate endpoint carries gRPC without TLS; the system proves who"),
+                BTreeMap::from([("endpoint".to_string(), where_)]),
+            ),
+            "the audit record of the local operate endpoint's start",
         );
         let serve = serving(None, published, grants, (audit, clock));
         Self::begin(Place::Local(path), serve, move |serve, served| {
             accept_local(&acceptor, serve, served);
         })
+        .map_err(|error| error.to_string())
     }
 
+    /// Serving begun at `place`: its connections accepted on a thread of
+    /// their own as `accepting` takes them.
     fn begin(
         place: Place,
         serve: Arc<Serve>,
         accepting: impl FnOnce(&Arc<Serve>, &Connections) + Send + 'static,
-    ) -> Result<Self, String> {
+    ) -> std::io::Result<Self> {
         let served: Connections = Arc::default();
         let thread = {
             let (serve, served) = (Arc::clone(&serve), Arc::clone(&served));
             std::thread::Builder::new()
                 .name("xmip-operate-accept".to_string())
-                .spawn(move || accepting(&serve, &served))
-                .map_err(|error| error.to_string())?
+                .spawn(move || accepting(&serve, &served))?
         };
         Ok(Self {
             place,
@@ -195,6 +213,10 @@ impl Listener {
     /// caller's own role (`plane::vouched`). Set once, as the node starts;
     /// until then no one is relayed.
     pub fn relay(&self, relaying: Arc<Relaying>) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "set once, as the node starts: a second is let go, as said above"
+        )]
         let _ = self.serve.relaying.set(relaying);
     }
 
@@ -206,6 +228,10 @@ impl Listener {
     /// refused in words naming the role (ADR-0027 decision 8, amendment
     /// 2026-11-13).
     pub fn gathers(&self, gathered: Arc<dyn Published>) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "set once: a second is let go, as said above"
+        )]
         let _ = self.serve.gathered.set(gathered);
     }
 
@@ -213,6 +239,10 @@ impl Listener {
     /// Set once, as the node starts; until then an act is asked through the
     /// door of no node.
     pub fn door(&self, door: Arc<Door>) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "set once, as the node starts: a second is let go, as said above"
+        )]
         let _ = self.serve.door.set(door);
     }
 
@@ -243,10 +273,14 @@ impl Listener {
         }
         // Knocked until it has heard (`net::accepting`).
         if let Some(accepting) = self.accepting.take() {
-            let _ = net::accepting::woken(accepting, WAKE, || match &self.place {
+            let woken = net::accepting::woken(accepting, WAKE, || match &self.place {
                 Place::Network(address) => net::accepting::knock(*address, WAKE),
                 Place::Local(path) => local::wake(path),
             });
+            told(
+                woken.map_err(|thrown| said(thrown.as_ref())),
+                "the operate listener's accepting thread",
+            );
         }
         let connections = std::mem::take(&mut *self.served.connections.locked());
         for connection in &connections {

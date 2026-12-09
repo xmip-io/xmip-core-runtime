@@ -17,6 +17,7 @@
 //! under the lock it takes anyway, so its node reads them without one.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::mem::DropGuard;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -49,7 +50,7 @@ pub const RECEIVE_THREADS_PER_HARDWARE_THREAD: usize = 2;
 /// How long a receive thread with nothing to do waits before it ends, where
 /// the node's `[tuning] receive_idle` does not say: a minute — the
 /// assistant's drafting, 2026-10-02, for the owner to overrule.
-pub const RECEIVE_IDLE: Duration = Duration::from_secs(60);
+pub const RECEIVE_IDLE: Duration = Duration::from_mins(1);
 
 impl Limits {
     /// An I/O-bound step's pool — a Receive Location's, the Send pool —
@@ -175,6 +176,16 @@ impl<'scope, 'env> Pool<'scope, 'env> {
     }
 }
 
+impl fmt::Debug for Pool<'_, '_> {
+    /// Its most and the threads it has now, without the work queued.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Pool")
+            .field("most", &self.most)
+            .field("threads", &self.threads())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Drop for Pool<'_, '_> {
     fn drop(&mut self) {
         self.shared.lock().closed = true;
@@ -195,6 +206,12 @@ impl Drop for Pool<'_, '_> {
 /// believes in a thread it no longer has and starts one when work waits: a
 /// thread that returns counts itself out, and one that unwinds is counted
 /// out by its guard. Until 2026-10-03 a thread that unwound stayed counted.
+#[expect(
+    clippy::significant_drop_tightening,
+    reason = "the state is held but while a piece runs and while the thread waits, so what \
+              it decides it decides under the lock, and a count and its gauge's reading of it \
+              change together"
+)]
 fn serve(shared: &Shared<'_>) {
     let counted = DropGuard::new(shared, |shared| {
         let mut state = shared.lock();
@@ -245,7 +262,7 @@ mod tests {
                 scope,
                 Limits {
                     most: 4,
-                    idle: Duration::from_secs(60),
+                    idle: Duration::from_mins(1),
                 },
                 &Arc::default(),
             );
@@ -273,7 +290,7 @@ mod tests {
         std::thread::scope(|scope| {
             let limits = Limits {
                 most: 2,
-                idle: Duration::from_secs(60),
+                idle: Duration::from_mins(1),
             };
             let pool = Pool::new(scope, limits, &gauge);
             for _ in 0..2 {
@@ -325,7 +342,7 @@ mod tests {
                 scope,
                 Limits {
                     most: 1,
-                    idle: Duration::from_secs(60),
+                    idle: Duration::from_mins(1),
                 },
                 &Arc::default(),
             );

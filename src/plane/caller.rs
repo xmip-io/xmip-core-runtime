@@ -25,7 +25,7 @@
 
 use authenticate::mechanism;
 use authenticate::x509::Name;
-use authenticate::{Acceptance, Authenticator, Handshake, PeerCredentials};
+use authenticate::{Acceptance, Authenticator, Handshake, PeerCredentials, Refusal};
 use context::AuthenticatedIdentity;
 use context::property::{TLS_HANDSHAKE_VERIFIED as VERIFIED, TLS_PEER_ISSUER};
 use identify::Presented;
@@ -53,11 +53,12 @@ pub fn certificate(leaf: &[u8]) -> Result<AuthenticatedIdentity, String> {
         claim = claim.with_evidence(TLS_PEER_ISSUER, issuer.to_string());
     }
     gate(
-        mechanism::mutual_tls(),
+        &mechanism::mutual_tls(),
         &Handshake,
         &claim,
         &Parties::default(),
     )
+    .map_err(|refused| refused.to_string())
 }
 
 /// The caller the operating system names on the node's local endpoint:
@@ -82,11 +83,12 @@ pub fn local_of(account: &str, parties: &Parties) -> Result<AuthenticatedIdentit
     let claim = Presented::detected(mechanism::peer_credentials(), account)
         .with_proof(PEER_CREDENTIALS_SYSTEM, VERIFIED);
     gate(
-        mechanism::peer_credentials(),
+        &mechanism::peer_credentials(),
         &PeerCredentials,
         &claim,
         parties,
     )
+    .map_err(|refused| refused.to_string())
 }
 
 /// The Event subscriber a program in this process is among `parties`: the
@@ -170,14 +172,13 @@ fn refused(
 /// `claim` through the authentication gate, the plane accepting `taken`
 /// alone, verifying it by `by` and resolving it through `parties`.
 fn gate(
-    taken: Mechanism,
+    taken: &Mechanism,
     by: &dyn Authenticator,
     claim: &Presented,
     parties: &Parties,
-) -> Result<AuthenticatedIdentity, String> {
-    let acceptance = Acceptance::closed().accepting(&taken);
+) -> Result<AuthenticatedIdentity, Refusal> {
+    let acceptance = Acceptance::closed().accepting(taken);
     authenticate::authenticate(&acceptance, &[by], parties, claim)
-        .map_err(|refused| refused.to_string())
 }
 
 #[cfg(test)]
@@ -185,6 +186,7 @@ mod tests {
     use super::*;
     use audit_file::FileSink;
     use context::Verified;
+    use std::assert_matches;
 
     /// The mechanism a caller in this process is resolved by, the one a
     /// program serving here declares.
@@ -199,7 +201,7 @@ mod tests {
         assert_eq!(caller.value, r"CORP\jane");
         assert_eq!(caller.mechanism.name(), "peer-credentials");
         assert_eq!(caller.party_id, None, "an operator is no Party");
-        assert!(local(" ").is_err());
+        assert_matches!(local(" "), Err(_));
     }
 
     #[test]
@@ -260,6 +262,6 @@ mod tests {
         assert_eq!(caller.verified, Verified::Proven);
         assert_eq!(caller.mechanism.name(), "mutual-tls");
         assert!(caller.value.contains("CN="), "{}", caller.value);
-        assert!(certificate(b"not a certificate").is_err());
+        assert_matches!(certificate(b"not a certificate"), Err(_));
     }
 }

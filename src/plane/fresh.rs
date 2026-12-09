@@ -9,14 +9,15 @@
 //! (ADR-0068, amendment 2026-11-15).
 
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use xcore::Clock;
-use xcore::clock::nanos;
-use xcore::lock::Locked;
 
 use context::AuthenticatedIdentity;
 use serde_json::{Value, json};
+use xcore::Clock;
+use xcore::clock::nanos;
+use xcore::lock::Locked;
 
 /// How long a nonce is fresh.
 pub const WITHIN: Duration = Duration::from_secs(30);
@@ -47,6 +48,15 @@ pub struct Fresh {
     clock: Arc<dyn Clock>,
 }
 
+/// Without the nonces outstanding, each a proof until it is spent.
+impl fmt::Debug for Fresh {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Fresh")
+            .field("within", &WITHIN)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Fresh {
     /// None issued, each fresh for [`WITHIN`] on `clock`, the node's.
     #[must_use]
@@ -71,7 +81,7 @@ impl Fresh {
             held.retain(|_, one| one.until > now);
         }
         let room = MOST.saturating_sub(held.len());
-        (0..count.min(AT_ONCE).min(room))
+        let issued = (0..count.min(AT_ONCE).min(room))
             .map(|_| {
                 let nonce = loop {
                     let drawn: [u8; LENGTH] = codec::random::array();
@@ -89,7 +99,9 @@ impl Fresh {
                 );
                 nonce
             })
-            .collect()
+            .collect();
+        drop(held);
+        issued
     }
 
     /// Spend the one nonce among `nonces` this node issued to `through` and
@@ -102,10 +114,10 @@ impl Fresh {
         let mut held = self.issued();
         let mut found = None;
         for nonce in nonces {
-            let Ok(key) = <[u8; LENGTH]>::try_from(nonce.as_slice()) else {
+            let Some(key) = nonce.as_array::<LENGTH>() else {
                 continue;
             };
-            if let Some(one) = held.remove(&key)
+            if let Some(one) = held.remove(key)
                 && one.through == through
                 && one.until > now
             {
@@ -132,8 +144,8 @@ impl Fresh {
     ) -> Value {
         let through = connection.value.as_str();
         if connection.mechanism.name() == authenticate::mechanism::mutual_tls().name()
-            && crate::plane::caller::certificate(listener).map(|named| named.value)
-                != Ok(connection.value.clone())
+            && !crate::plane::caller::certificate(listener)
+                .is_ok_and(|named| named.value == connection.value)
         {
             return json!({
                 "refused": format!(

@@ -122,21 +122,27 @@ impl Held {
     /// The certificate's validity and serial, read again where the file
     /// changed since it was read last.
     fn current(&self) -> Read {
+        // A file whose time the system does not say is read again each
+        // time, and its failure, if any, said by the read.
         let modified = std::fs::metadata(&self.path)
             .and_then(|metadata| metadata.modified())
             .ok();
-        let mut read = self.read.locked();
-        if let Some((when, what)) = read.as_ref()
-            && *when == modified
-            && modified.is_some()
-        {
-            return what.clone();
+        // The lock is let go while the file is read, so no reader waits on
+        // another's file.
+        let kept = self
+            .read
+            .locked()
+            .as_ref()
+            .filter(|(when, _)| *when == modified && modified.is_some())
+            .map(|(_, what)| what.clone());
+        if let Some(what) = kept {
+            return what;
         }
         let what = std::fs::read_to_string(&self.path)
             .map_err(|failure| format!("{}: {failure}", self.path.display()))
             .and_then(|text| Certificate::first(&text).map_err(|failure| failure.message))
             .map(|leaf| (leaf.not_before, leaf.not_after, leaf.serial_hex()));
-        *read = Some((modified, what.clone()));
+        *self.read.locked() = Some((modified, what.clone()));
         what
     }
 }

@@ -36,7 +36,7 @@ pub trait Published: Send + Sync {
 }
 
 /// A publication posted by the program running the node.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Board {
     /// The text, held while its revision is raised, so a read sees the two
     /// together.
@@ -49,8 +49,12 @@ impl Board {
         self.text.locked()
     }
 
-    /// Post the node's publication as `text`: a new revision where it
+    /// Post the node's publication as `text`, kept: a new revision where it
     /// differs from the last, and every wait told.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the text is held while its revision is raised, so a read sees the two together"
+    )]
     pub fn post(&self, text: String) {
         let mut held = self.text();
         if self.revision.now() != 0 && *held == text {

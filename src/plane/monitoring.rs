@@ -22,6 +22,7 @@
 //! heard, each within its own surface's patience; that runs on the
 //! membership's thread here, never on the node's start.
 
+use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -56,6 +57,17 @@ pub type Reaching = Box<dyn Fn(&Member) -> Reach + Send + Sync>;
 pub struct Monitoring {
     shared: Arc<Shared>,
     threads: Mutex<Vec<Ends<()>>>,
+}
+
+impl fmt::Debug for Monitoring {
+    /// Whether it stops and how many threads gather, without the members
+    /// followed.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Monitoring")
+            .field("stopping", &self.shared.stopping())
+            .field("threads", &self.threads.locked().len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// What the gathering's threads share.
@@ -94,6 +106,10 @@ impl Monitoring {
     /// # Errors
     ///
     /// A thread that does not start, in words.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "held from the once-check to the last push, so a stop meanwhile takes both threads"
+    )]
     pub fn begin(
         &self,
         (root, by): (String, String),
@@ -203,7 +219,9 @@ fn posted(shared: &Shared) {
             last = (replaced, view.revision);
         }
         let moved = || shared.stopping() || shared.replaced.now() != replaced;
-        let _ = gatherer.wait_unless(view.revision, Duration::MAX, &moved);
+        // Waited for alone: the next round reads the view anew from the
+        // gatherer current then.
+        drop(gatherer.wait_unless(view.revision, Duration::MAX, &moved));
     }
 }
 

@@ -18,8 +18,74 @@
 //! account's or the superuser's, and neither may be written by anyone else,
 //! or a stranger could put a socket of their own where a surface looks.
 
+use std::fmt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// Why a folder holds no node's local endpoint, in words naming it.
+#[derive(Debug)]
+pub(super) enum Unfit {
+    /// It could not be made, or given its mode, and what the system said.
+    Unmade(PathBuf, std::io::Error),
+    /// It could not be read, and what the system said: absent, most often.
+    Unread(PathBuf, std::io::Error),
+    /// It is a file of another kind.
+    NoFolder(PathBuf),
+    /// It belongs to this account, not the node's, whose folder it is.
+    NotTheNodes(PathBuf, u32),
+    /// It belongs to this account, neither the node's nor the superuser's.
+    NotTheNodesNorTheSuperusers(PathBuf, u32),
+    /// Others may write it, as its mode says.
+    Written(PathBuf, u32),
+}
+
+impl fmt::Display for Unfit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let variable = super::DIRECTORY_VARIABLE;
+        match self {
+            Self::Unmade(folder, error) => write!(
+                f,
+                "{}: {error}; {variable} names where this node makes it",
+                folder.display()
+            ),
+            Self::Unread(folder, error) => write!(
+                f,
+                "{}: {error}; the service manager makes it for the node's account, and \
+                 {variable} names another for a node no service manager starts",
+                folder.display()
+            ),
+            Self::NoFolder(folder) => write!(f, "{} is no folder", folder.display()),
+            Self::NotTheNodes(folder, whose) => write!(
+                f,
+                "{} belongs to uid {whose}, not the node's account, whose folder it is",
+                folder.display()
+            ),
+            Self::NotTheNodesNorTheSuperusers(folder, whose) => write!(
+                f,
+                "{} belongs to uid {whose}, not the node's account or the superuser",
+                folder.display()
+            ),
+            Self::Written(folder, mode) => write!(
+                f,
+                "{} may be written by others (mode {mode:o}); a local endpoint is made only \
+                 in folders only their owners write",
+                folder.display()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Unfit {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Unmade(_, error) | Self::Unread(_, error) => Some(error),
+            Self::NoFolder(_)
+            | Self::NotTheNodes(..)
+            | Self::NotTheNodesNorTheSuperusers(..)
+            | Self::Written(..) => None,
+        }
+    }
+}
 
 /// Whose a folder must be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,8 +103,8 @@ pub(super) enum Owner {
 ///
 /// # Errors
 ///
-/// A folder that cannot be made, or one unfit ([`guarded`]), in words.
-pub(super) fn readied(socket: &Path) -> Result<(), String> {
+/// A folder that cannot be made, or one unfit ([`guarded`]).
+pub(super) fn readied(socket: &Path) -> Result<(), Unfit> {
     let own = socket.parent().unwrap_or_else(|| Path::new("/"));
     let endpoints = own.parent().unwrap_or_else(|| Path::new("/"));
     if named(endpoints) {
@@ -60,20 +126,15 @@ fn named(endpoints: &Path) -> bool {
 /// # Errors
 ///
 /// What the system said, naming the folder and the variable.
-pub(super) fn made(folder: &Path) -> Result<(), String> {
-    let said = |error: &std::io::Error| {
-        format!(
-            "{}: {error}; {} names where this node makes it",
-            folder.display(),
-            super::DIRECTORY_VARIABLE
-        )
-    };
+pub(super) fn made(folder: &Path) -> Result<(), Unfit> {
+    let unmade = |error| Unfit::Unmade(folder.to_path_buf(), error);
     match std::fs::DirBuilder::new().mode(0o755).create(folder) {
         // The mode exactly, whatever the process's umask took off it.
-        Ok(()) => std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755))
-            .map_err(|error| said(&error)),
+        Ok(()) => {
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).map_err(unmade)
+        }
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(said(&error)),
+        Err(error) => Err(unmade(error)),
     }
 }
 
@@ -82,40 +143,26 @@ pub(super) fn made(folder: &Path) -> Result<(), String> {
 ///
 /// # Errors
 ///
-/// What makes it unfit, in words.
-pub(super) fn guarded(folder: &Path, owner: Owner) -> Result<(), String> {
-    let shown = folder.display();
-    let found = std::fs::metadata(folder).map_err(|error| {
-        format!(
-            "{shown}: {error}; the service manager makes it for the node's account, and {} \
-             names another for a node no service manager starts",
-            super::DIRECTORY_VARIABLE
-        )
-    })?;
+/// What makes it unfit.
+pub(super) fn guarded(folder: &Path, owner: Owner) -> Result<(), Unfit> {
+    let named = || folder.to_path_buf();
+    let found = std::fs::metadata(folder).map_err(|error| Unfit::Unread(named(), error))?;
     if !found.is_dir() {
-        return Err(format!("{shown} is no folder"));
+        return Err(Unfit::NoFolder(named()));
     }
     let node = nix::unistd::geteuid().as_raw();
     let whose = found.uid();
     match owner {
         Owner::Node if whose != node => {
-            return Err(format!(
-                "{shown} belongs to uid {whose}, not the node's account, whose folder it is"
-            ));
+            return Err(Unfit::NotTheNodes(named(), whose));
         }
         Owner::NodeOrSuperuser if whose != node && whose != 0 => {
-            return Err(format!(
-                "{shown} belongs to uid {whose}, not the node's account or the superuser"
-            ));
+            return Err(Unfit::NotTheNodesNorTheSuperusers(named(), whose));
         }
         _ => {}
     }
     if found.mode() & 0o022 != 0 {
-        return Err(format!(
-            "{shown} may be written by others (mode {:o}); a local endpoint is made only in \
-             folders only their owners write",
-            found.mode() & 0o7777
-        ));
+        return Err(Unfit::Written(named(), found.mode() & 0o7777));
     }
     Ok(())
 }
@@ -124,6 +171,7 @@ pub(super) fn guarded(folder: &Path, owner: Owner) -> Result<(), String> {
 mod tests {
     use super::*;
     use file::temporary::Folder;
+    use std::assert_matches;
 
     /// A folder of its own for `test`, mode `mode`.
     fn folder(test: &str, mode: u32) -> Folder {
@@ -136,12 +184,12 @@ mod tests {
     fn a_folder_others_may_write_is_unfit_at_either_level() {
         let open = folder("unfit", 0o777);
         for owner in [Owner::Node, Owner::NodeOrSuperuser] {
-            let unfit = guarded(&open, owner).expect_err("open");
+            let unfit = guarded(&open, owner).expect_err("open").to_string();
             assert!(unfit.contains("may be written by others"), "{unfit}");
         }
         std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).expect("shut");
-        assert_eq!(guarded(&open, Owner::Node), Ok(()));
-        assert_eq!(guarded(&open, Owner::NodeOrSuperuser), Ok(()));
+        assert_matches!(guarded(&open, Owner::Node), Ok(()));
+        assert_matches!(guarded(&open, Owner::NodeOrSuperuser), Ok(()));
     }
 
     /// Both levels held as the node binds: a node's folder fit in a folder
@@ -153,10 +201,12 @@ mod tests {
         let own = endpoints.join("xmip-n1");
         made(&own).expect("made");
         let socket = own.join("xmip-n1.sock");
-        assert_eq!(readied(&socket), Ok(()));
+        assert_matches!(readied(&socket), Ok(()));
 
         std::fs::set_permissions(&endpoints, std::fs::Permissions::from_mode(0o777)).expect("open");
-        let above = readied(&socket).expect_err("the folder above is open");
+        let above = readied(&socket)
+            .expect_err("the folder above is open")
+            .to_string();
         assert!(
             above.starts_with(&endpoints.display().to_string()),
             "{above}"
@@ -164,10 +214,14 @@ mod tests {
         std::fs::set_permissions(&endpoints, std::fs::Permissions::from_mode(0o755)).expect("shut");
 
         std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o775)).expect("open");
-        let below = readied(&socket).expect_err("the node's folder is open");
+        let below = readied(&socket)
+            .expect_err("the node's folder is open")
+            .to_string();
         assert!(below.starts_with(&own.display().to_string()), "{below}");
 
-        let missing = readied(&endpoints.join("xmip-n2").join("xmip-n2.sock")).expect_err("absent");
+        let missing = readied(&endpoints.join("xmip-n2").join("xmip-n2.sock"))
+            .expect_err("absent")
+            .to_string();
         assert!(
             missing.contains(super::super::DIRECTORY_VARIABLE),
             "{missing}"
@@ -185,7 +239,9 @@ mod tests {
         let found = std::fs::metadata(&own).expect("there");
         assert_eq!(found.uid(), nix::unistd::geteuid().as_raw());
         assert_eq!(found.mode() & 0o7777, 0o755);
-        let deep = made(&endpoints.join("a").join("b")).expect_err("no folder above");
+        let deep = made(&endpoints.join("a").join("b"))
+            .expect_err("no folder above")
+            .to_string();
         assert!(deep.contains(super::super::DIRECTORY_VARIABLE), "{deep}");
     }
 }

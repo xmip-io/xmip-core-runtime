@@ -25,12 +25,12 @@ thread_local! {
 /// The node each transport this test's thread built was given, since
 /// [`count_anew`]: one entry a transport built.
 pub(crate) fn given() -> Vec<String> {
-    GIVEN.with(|nodes| nodes.borrow().clone())
+    GIVEN.with_borrow(Clone::clone)
 }
 
 /// What this test's thread built forgotten.
 pub(crate) fn count_anew() {
-    GIVEN.with(|nodes| nodes.borrow_mut().clear());
+    GIVEN.with_borrow_mut(Vec::clear);
 }
 
 fn counted<T: Configured + Send + Sync + 'static>(
@@ -39,7 +39,7 @@ fn counted<T: Configured + Send + Sync + 'static>(
     given: &[(String, Given)],
     on: OnNode<'_>,
 ) -> Opened {
-    GIVEN.with(|nodes| nodes.borrow_mut().push(on.0.location().to_string()));
+    GIVEN.with_borrow_mut(|nodes| nodes.push(on.0.location().to_string()));
     xmip_core_runtime::linked::open::<T>(address, side, given, on)
 }
 

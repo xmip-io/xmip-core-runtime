@@ -7,6 +7,7 @@
 //! stopped in order said so; and a gatherer that ends at once. What an
 //! assembly costs is the timing program's (`tests/measured`).
 
+use std::assert_matches;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -161,7 +162,7 @@ fn a_gatherer_hears_every_member_at_once_and_again_as_each_publishes() {
         (1, "receive/Invoices"),
         (2, "receive/Claims"),
     ] {
-        assert!(leaf(&view, place, published).is_some(), "{place}");
+        assert_matches!(leaf(&view, place, published), Some(_), "{place}");
         let reached = leaf(&view, place, "reached").expect("its reach said");
         assert_eq!(
             (reached.health, reached.evidence.as_str()),
@@ -182,12 +183,14 @@ fn a_gatherer_hears_every_member_at_once_and_again_as_each_publishes() {
     let told = until(&gatherer, view, |one| {
         leaf(one, 0, "receive/Returns").is_some() && leaf(one, 2, "receive/Refunds").is_some()
     });
-    assert!(
-        leaf(&told, 0, "receive/Returns").is_some(),
+    assert_matches!(
+        leaf(&told, 0, "receive/Returns"),
+        Some(_),
         "heard as it published, told and never asked"
     );
-    assert!(
-        leaf(&told, 2, "receive/Refunds").is_some(),
+    assert_matches!(
+        leaf(&told, 2, "receive/Refunds"),
+        Some(_),
         "its own publication heard in process as it posted"
     );
     assert!(
@@ -241,8 +244,9 @@ fn a_member_lost_or_out_of_reach_does_not_answer_and_one_stopped_in_order_says_s
         "{}",
         reached.evidence
     );
-    assert!(
-        leaf(&lost, 0, "receive/Orders").is_none(),
+    assert_matches!(
+        leaf(&lost, 0, "receive/Orders"),
+        None,
         "nothing else of a member that does not answer"
     );
 }
@@ -258,9 +262,8 @@ fn a_membership_that_cannot_be_read_follows_nothing_and_says_why() {
         }
     }
     let reach = reaching(Vec::new());
-    let refused = Gatherer::start(&test_cluster().scope(), None, &Unread, &reach)
-        .err()
-        .expect("refused");
+    let refused =
+        Gatherer::start(&test_cluster().scope(), None, &Unread, &reach).expect_err("refused");
     assert_eq!(
         refused.message,
         "the administration database did not answer"
@@ -276,8 +279,8 @@ fn a_gatherer_ends_at_once_and_leaves_the_surface_it_shared_working() {
     let shared = Arc::clone(&surface) as Arc<dyn Follow>;
     let reach = reaching(vec![(only.clone(), shared)]);
     let gatherer = Gatherer::start(&root, None, &Listed(vec![only]), &reach).expect("listed");
-    // Its follower waiting on the surface's follow.
-    let _ = gatherer.wait(0, Duration::from_millis(100));
+    // Its follower waiting on the surface's follow; the view is not read.
+    drop(gatherer.wait(0, Duration::from_millis(100)));
 
     let dropped = Instant::now();
     drop(gatherer);
@@ -286,7 +289,7 @@ fn a_gatherer_ends_at_once_and_leaves_the_surface_it_shared_working() {
         "{:?}",
         dropped.elapsed()
     );
-    assert!(surface.publication().is_ok(), "the surface is not ended");
+    assert_matches!(surface.publication(), Ok(_), "the surface is not ended");
 }
 
 /// A publisher waiting on a gatherer's views is let go at once when what

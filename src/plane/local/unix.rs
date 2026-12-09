@@ -49,22 +49,49 @@ pub(crate) struct Admitted {
     groups: Vec<u32>,
 }
 
+/// A name `[operate]` gives that the system knows nobody by, in words
+/// naming it.
+#[cfg(feature = "node")]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Unknown {
+    /// `[operate] admit` names no user and no group the system knows.
+    Account(String),
+    /// `[operate] group` names no group the system knows.
+    Group(String),
+}
+
+#[cfg(feature = "node")]
+impl std::fmt::Display for Unknown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Account(name) => {
+                write!(f, "the system knows no user or group called \"{name}\"")
+            }
+            Self::Group(name) => write!(
+                f,
+                "[operate] group: the system knows no group called \"{name}\""
+            ),
+        }
+    }
+}
+
+#[cfg(feature = "node")]
+impl std::error::Error for Unknown {}
+
 #[cfg(feature = "node")]
 impl Admitted {
     /// The users and groups `names` name; a name that is both is both.
     ///
     /// # Errors
     ///
-    /// A name the system knows no user or group by, in words.
-    pub(crate) fn named(names: &[String]) -> Result<Self, String> {
+    /// A name the system knows no user or group by.
+    pub(crate) fn named(names: &[String]) -> Result<Self, Unknown> {
         let mut admitted = Self::default();
         for name in names {
             let user = User::from_name(name).ok().flatten();
             let group = Group::from_name(name).ok().flatten();
             if user.is_none() && group.is_none() {
-                return Err(format!(
-                    "the system knows no user or group called \"{name}\""
-                ));
+                return Err(Unknown::Account(name.clone()));
             }
             admitted.users.extend(user.map(|user| user.uid.as_raw()));
             admitted
@@ -105,9 +132,9 @@ fn member(uid: u32, gid: u32) -> bool {
 ///
 /// # Errors
 ///
-/// A group the system does not know, in words.
+/// A group the system does not know.
 #[cfg(feature = "node")]
-fn socket_group(named: Option<&str>) -> Result<(Gid, String), String> {
+fn socket_group(named: Option<&str>) -> Result<(Gid, String), Unknown> {
     let Some(name) = named else {
         let own = nix::unistd::getegid();
         let name = Group::from_gid(own)
@@ -120,7 +147,7 @@ fn socket_group(named: Option<&str>) -> Result<(Gid, String), String> {
         .ok()
         .flatten()
         .map(|group| (group.gid, group.name))
-        .ok_or_else(|| format!("[operate] group: the system knows no group called \"{name}\""))
+        .ok_or_else(|| Unknown::Group(name.to_string()))
 }
 
 /// The made end, waiting for a connection; its socket file, its own and
@@ -147,14 +174,15 @@ impl Acceptor {
     /// answers on, or a file of another kind there.
     pub(crate) fn bind(path: &Path, admitting: super::Admitting<'_>) -> Result<Self, String> {
         let said = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
-        let admitted = Arc::new(Admitted::named(admitting.admit)?);
+        let unknown = |unknown: Unknown| unknown.to_string();
+        let admitted = Arc::new(Admitted::named(admitting.admit).map_err(unknown)?);
         let shared = *admitted != Admitted::default();
         let group = if shared {
-            Some(socket_group(admitting.group)?)
+            Some(socket_group(admitting.group).map_err(unknown)?)
         } else {
             None
         };
-        super::folders::readied(path)?;
+        super::folders::readied(path).map_err(|unfit| unfit.to_string())?;
         // Its refusals name the path.
         let socket = SocketFile::bind(path).map_err(|error| error.to_string())?;
         if let Some((gid, name)) = group {
@@ -211,7 +239,10 @@ fn named(uid: u32) -> String {
 ///
 /// None on Unix: the kernel always says.
 #[cfg(feature = "node")]
-#[allow(clippy::unnecessary_wraps)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "one signature with Windows, where the token may not say"
+)]
 pub fn running_as() -> Result<String, String> {
     Ok(named(nix::unistd::geteuid().as_raw()))
 }
@@ -225,6 +256,10 @@ impl Stream {
     ///
     /// Where the kernel does not say, or the account is not admitted.
     #[cfg(feature = "node")]
+    #[expect(
+        clippy::needless_pass_by_ref_mut,
+        reason = "one signature with Windows, where the pipe's client is read from the pipe"
+    )]
     pub(crate) fn caller(&mut self) -> Result<String, String> {
         let (uid, gid) =
             peer(&self.socket).map_err(|error| format!("the caller is not known: {error}"))?;
@@ -254,7 +289,10 @@ impl Stream {
     }
 
     /// What ends a read waiting on this connection: nothing to do here.
-    #[allow(clippy::unused_self)]
+    #[expect(
+        clippy::unused_self,
+        reason = "one signature with Windows, where the pipe's own I/O is cancelled"
+    )]
     pub(crate) fn cancel(&self) -> Cancel {
         Cancel
     }
@@ -293,7 +331,11 @@ impl Write for Stream {
 pub(crate) struct Cancel;
 
 impl Cancel {
-    #[allow(clippy::unused_self)]
+    /// Nothing: a socket's read ends by its timeout.
+    #[expect(
+        clippy::unused_self,
+        reason = "one signature with Windows, where the cancel ends the pipe's read"
+    )]
     pub(crate) const fn cancel(&self) {}
 }
 
@@ -345,7 +387,9 @@ mod tests {
 
     #[test]
     fn a_name_nobody_has_is_refused() {
-        let nobody = Admitted::named(&["xmip-no-such-account".to_string()]).unwrap_err();
+        let nobody = Admitted::named(&["xmip-no-such-account".to_string()])
+            .expect_err("nobody has it")
+            .to_string();
         assert!(nobody.contains("knows no user or group"), "{nobody}");
         assert_eq!(
             Admitted::named(&["root".to_string()]).map(|a| a.users),
@@ -435,6 +479,7 @@ mod tests {
         assert_eq!(byte, *b"x");
         assert!(refused.contains("another listener holds"), "{refused}");
         drop(first);
-        assert!(!path.exists(), "its socket goes with the first");
+        let left = path.try_exists().expect("its folder read");
+        assert!(!left, "its socket goes with the first");
     }
 }

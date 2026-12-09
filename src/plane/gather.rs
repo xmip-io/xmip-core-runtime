@@ -35,6 +35,7 @@ pub use follow::own;
 pub use gathered::{Gathered, Heard, Said};
 pub use reached::reached;
 
+use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -46,6 +47,7 @@ use observe::topology::relate;
 use observe::topology::window::Window;
 use xcluster::{ClusterError, Member, Membership};
 use xcore::lock::Locked;
+use xcore::told::joined;
 use xcore::wake::Revision;
 
 /// How this process reaches one member: where, as its `<node>/reached`
@@ -58,12 +60,30 @@ pub struct Reach {
     pub through: Result<Arc<dyn Follow>, String>,
 }
 
+impl fmt::Debug for Reach {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Reach")
+            .field("at", &self.at)
+            .field("through", &self.through.as_ref().map(|_| "followed"))
+            .finish()
+    }
+}
+
 /// A cluster's members followed, and the view assembled from what each
 /// published.
 pub struct Gatherer {
     gathering: Arc<Gathering>,
     assembler: Option<JoinHandle<()>>,
     followers: Vec<JoinHandle<()>>,
+}
+
+impl fmt::Debug for Gatherer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Gatherer")
+            .field("root", &self.gathering.root)
+            .field("members", &self.gathering.members.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// One member as this gatherer follows it: or, stopped in order at a time,
@@ -254,12 +274,13 @@ impl Drop for Gatherer {
         {
             through.wake();
         }
+        // A thread that panicked is told by `joined`; each answers nothing.
         if let Some(assembler) = self.assembler.take() {
-            let _ = assembler.join();
+            joined(assembler, "a gatherer's assembler").unwrap_or_default();
         }
         for follower in self.followers.drain(..) {
             if follower.is_finished() {
-                let _ = follower.join();
+                joined(follower, "a gatherer's follower").unwrap_or_default();
             }
         }
     }

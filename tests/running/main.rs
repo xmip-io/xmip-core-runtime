@@ -17,6 +17,11 @@
 //! a scope an operator paused takes no new work until it is resumed is
 //! `paused.rs`'s (ADR-0014, amendment 2026-12-09). How long a node takes to
 //! carry a Message is the module's timing program's (`tests/measured`).
+#![expect(
+    clippy::expect_used,
+    reason = "a test's helper: a failed expect is the test failing"
+)]
+#![expect(clippy::panic, reason = "a test's helper: a panic is the test failing")]
 
 mod activated;
 mod drawing;
@@ -27,6 +32,7 @@ mod paused;
 mod ready;
 mod sharing;
 
+use std::assert_matches;
 use std::time::{Duration, Instant};
 
 use file::temporary::Folder;
@@ -50,9 +56,7 @@ fn a_location_is_held_to_its_technologys_declaration_as_the_node_starts() {
     );
     let path = written(&declared, &unsound);
 
-    let refused = started(path_text(&path), || linked(&path))
-        .err()
-        .expect("refused");
+    let refused = started(path_text(&path), || linked(&path)).expect_err("refused");
 
     assert_eq!(refused.phase, StartupPhase::ValidateStartup);
     // Both settings, and that nothing else ran: no slice ever activated here.
@@ -148,8 +152,9 @@ fn a_node_stops_cleanly_and_lets_its_listener_go() {
     // the runtime's.
     assert!(took < Duration::from_secs(2), "stopping took {took:?}");
     let address: std::net::SocketAddr = receive.parse().expect("an address");
-    assert!(
-        std::net::TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_err(),
+    assert_matches!(
+        std::net::TcpStream::connect_timeout(&address, Duration::from_millis(500)),
+        Err(_),
         "the listener is let go"
     );
 
@@ -161,7 +166,10 @@ fn a_node_stops_cleanly_and_lets_its_listener_go() {
         .taken()
         .expect("read whole");
     drop(again);
-    assert!(std::net::TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_err());
+    assert_matches!(
+        std::net::TcpStream::connect_timeout(&address, Duration::from_millis(500)),
+        Err(_)
+    );
 }
 
 #[test]
@@ -198,9 +206,7 @@ fn what_the_program_was_not_built_with_refuses_the_node_at_start() {
     for (configuration, reason) in cases {
         let folder = Folder::new("runtime-running-unlinked");
         let path = written(&folder, &configuration);
-        let refused = started(path_text(&path), || linked(&path))
-            .err()
-            .expect("refused");
+        let refused = started(path_text(&path), || linked(&path)).expect_err("refused");
         assert_eq!(refused.phase, StartupPhase::ValidateStartup);
         assert!(
             refused.problems.iter().any(|p| p.contains(reason)),
@@ -216,9 +222,7 @@ fn what_the_program_was_not_built_with_refuses_the_node_at_start() {
         &unread,
         &base.replace("xmip.transport.mechanism", "party:sender"),
     );
-    let refused = started(path_text(&directory), || linked(&directory))
-        .err()
-        .expect("refused");
+    let refused = started(path_text(&directory), || linked(&directory)).expect_err("refused");
     assert_eq!(refused.phase, StartupPhase::ValidateStartup);
     assert!(
         refused.problems[0].contains("no route technology"),
@@ -243,9 +247,7 @@ fn a_library_module_is_refused_where_the_runtime_opens_none() {
     let folder = Folder::new("runtime-running-library");
     let path = written(&folder, &configuration);
 
-    let refused = started(path_text(&path), || linked(&path))
-        .err()
-        .expect("refused");
+    let refused = started(path_text(&path), || linked(&path)).expect_err("refused");
 
     assert_eq!(refused.phase, StartupPhase::LoadModules);
     assert!(refused.problems[0].contains("dynamic-loading"), "{refused}");
@@ -276,7 +278,7 @@ fn a_library_module_is_opened_once_and_let_go_at_the_stop() {
         PathBuf::from,
     );
     assert!(
-        library.exists(),
+        library.try_exists().expect("its folder read"),
         "build the module first: {}",
         library.display()
     );
@@ -297,7 +299,7 @@ fn a_library_module_is_opened_once_and_let_go_at_the_stop() {
     assert_eq!(contract.module, "xmip-core-test-module");
     assert_eq!(
         contract.load,
-        xmip_core_runtime::capability_registry::Load::Library(library.clone())
+        xmip_core_runtime::capability_registry::Load::Library(library)
     );
     assert!(running.host_services().iter().all(HostService::in_process));
     running.stop();

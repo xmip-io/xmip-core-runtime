@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use action::{ActionId, Order};
 use net::http::Response;
 use serde_json::{Value, json};
+use xcore::told::told;
 use xcore::{ExecutionPhase, Severity};
 
 use super::AUDIT_ACTION;
@@ -97,7 +98,7 @@ pub(super) fn record(
     refused: Option<&String>,
 ) {
     let who = asker.who;
-    let asked = match asker.through {
+    let sentence = match asker.through {
         Some(through) => format!("{who} asked through {through} to {act} {target}"),
         None => format!("{who} asked to {act} {target}"),
     };
@@ -105,7 +106,7 @@ pub(super) fn record(
         None => (
             ExecutionPhase::Execute,
             Severity::Information,
-            asked.as_str(),
+            sentence.as_str(),
         ),
         Some(refused) => (ExecutionPhase::Failure, Severity::Warning, refused.as_str()),
     };
@@ -121,7 +122,8 @@ pub(super) fn record(
     if let Some(through) = asker.through {
         properties.insert("through".to_string(), through.to_string());
     }
-    let _ = serve
+    let recorded = serve
         .audit
         .record(AUDIT_ACTION, phase, severity, Some(message), properties);
+    told(recorded, "the gate's audit record of an act");
 }

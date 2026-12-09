@@ -76,10 +76,11 @@ impl RevocationList {
 fn current(configuration: &Path, now: i64) -> Result<bool, String> {
     let list = crate::presented::list_at(configuration);
     let place = list.parent().unwrap_or_else(|| Path::new("."));
-    if !list.exists() || !place.join(provision::issuer::KEY).exists() {
+    let said = |why: String| format!("the revocation list {}: {why}", list.display());
+    let there = |path: &Path| path.try_exists().map_err(|error| said(error.to_string()));
+    if !there(&list)? || !there(&place.join(provision::issuer::KEY))? {
         return Ok(false);
     }
-    let said = |why: String| format!("the revocation list {}: {why}", list.display());
     let authority = Issuer::kept(place).map_err(|error| said(error.to_string()))?;
     authority
         .revocation_list(now)
@@ -103,7 +104,7 @@ mod tests {
             Issuer::kept_or_made(&place, "test authority", now, 30 * DAY).expect("an authority");
         assert!(!current(&configuration, now).expect("read"), "no list yet");
         let list = crate::presented::list_at(&configuration);
-        assert!(!list.exists());
+        assert!(!list.try_exists().expect("its folder read"));
 
         let first = authority.revocation_list(now).expect("a list");
         assert!(current(&configuration, now + 3600).expect("kept"));

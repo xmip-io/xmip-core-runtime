@@ -7,6 +7,8 @@
 //! and the deploy went on to the next Storage node while this one was not
 //! following.
 
+use std::assert_matches;
+
 use configure::start::{Start, start_at};
 use file::temporary::Folder;
 use net::fixture::unheld;
@@ -35,8 +37,7 @@ fn a_publication_of_an_earlier_start_never_says_the_node_is_ready() {
     let configuration = path_text(&path);
     let running = started(configuration, || linked(&path)).expect("the node starts");
     published(&running);
-    let ready = readiness(configuration);
-    assert!(ready.is_ok(), "{ready:?}");
+    assert_matches!(readiness(configuration), Ok(_));
 
     // Killed, never stopped in order: its last publication still says its
     // Storage stands Fine. Its next process numbers its start as its first
@@ -50,7 +51,6 @@ fn a_publication_of_an_earlier_start_never_says_the_node_is_ready() {
 
     // Its first publication since says it.
     published(&running);
-    let ready = readiness(configuration);
-    assert!(ready.is_ok(), "{ready:?}");
+    assert_matches!(readiness(configuration), Ok(_));
     running.stop();
 }
