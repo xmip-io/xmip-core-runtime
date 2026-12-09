@@ -21,21 +21,30 @@
 //!                            Xmip Storage, Stressed where its save is not
 //!                            its peers' (`crate::membership`)
 //! <node>/certificate/<use>  each certificate it presents: renewal due, Stressed
-//! <node>/receive/<Location>  each Receive Location: Fine while it serves,
-//! <node>/send/<Location>     Done with the reason once it stopped, and
-//!                            Done saying `configure::NOT_STARTED` where its
-//!                            configuration does not say `start = true`
-//! <node>/send/<Port>         each Send Port this node sends, apart from its
+//! <node>/ReceivePort/<Port>/ReceiveLocation/<Location>
+//!                            each Receive Location, beneath its Receive Port,
+//! <node>/SendPort/<Port>/SendLocation/<Location>
+//!                            and each Send Location, beneath the Send Port it
+//!                            leaves by — a Location of no Port at
+//!                            `<node>/ReceiveLocation/<Location>` or
+//!                            `<node>/SendLocation/<Location>`: Fine while it
+//!                            serves, Done with the reason once it stopped,
+//!                            and Done saying `configure::NOT_STARTED` where
+//!                            its configuration does not say `start = true`
+//! <node>/SendPort/<Port>     each Send Port this node sends, apart from its
 //!                            Send Locations: what it sent, what failed — the
 //!                            last Message that did, and why — what waits,
 //!                            and how many failed wait in its queue: Done
 //!                            while any does, Fine once none does
-//! <node>/process/<name>      each Subscription: Fine, or Paused by whom
+//! <node>/Subscription/<name> each Subscription: Fine, or Paused by whom
 //! <node>/pressure/<resource> each resource it bounds: Fine while nothing
 //!                            waits for room in it, Working while work
 //!                            waits and it keeps up, Stressed or Exhausted
 //!                            from pressure sustained (`crate::pressure`)
 //! ```
+//!
+//! Each artifact by kind and name, each name percent-encoded
+//! (`node::artifact`; ADR-0027, amendment 2026-12-09).
 //!
 //! **The Messages that failed** at every Send Port the node sends are
 //! published beside the records (`observe::FailedMessages`): how many wait
@@ -53,13 +62,16 @@
 //! Dismiss on each (`crate::work_step::WorkStep::published`). The rest are
 //! read from the Ledger (`xmip_instances_v1`).
 //!
-//! **The figures** are what [`crate::outcome::Tally`] counted, at the stage
-//! that counts each kind (`observe::Counted::at`): Streams received at
-//! `receive`, Journeys opened at `process`, Messages sent at `send`, and at
-//! the node what failed — refused at a gate, or a Message written Failed.
-//! At each Send Port, `send/<Port>`, what the send step counted there
+//! **The figures** are what [`crate::outcome::Tally`] counted, on the stage
+//! that counts each kind (`observe::Counted::at`; `drawn::counts`): Streams
+//! received at each Receive Location, Journeys opened at each Subscription,
+//! Messages sent at each Send Port, and at the node what failed — refused
+//! at a gate, or a Message written Failed. At each Send Port,
+//! `SendPort/<Port>`, what the send step counted there
 //! (`crate::send_step::PortFigures`): Messages sent, Messages failed, and
-//! those retrying; the stage and the node keep only what no Port counted.
+//! those retrying; the kind each stage configures — `ReceiveLocation`,
+//! `Subscription`, `SendPort` — and the node keep only what none of them
+//! counted.
 //! At each resource it bounds, its pressure as four levels, and at
 //! `<node>/storage` the Ledger's sync time and the room left where its
 //! Storage files are kept (ADR-0076 clause 1; `pressed`).
@@ -85,7 +97,7 @@
 //! publisher keeps (`observe::topology::window`; ADR-0018, amendment
 //! 2026-11-10); a stopped node is drawn still.
 
-use node::Stage;
+use node::artifact::{self, ArtifactKind};
 use observe::topology::draw;
 use observe::topology::window::Window;
 use observe::{
@@ -212,7 +224,7 @@ impl Running {
         // (`Pickup::routing_none`; ADR-0018, amendment 2026-11-11).
         let subscriptions = self.pickup.standing();
         for subscription in &subscriptions {
-            let scope = format!("{node}/{}/{}", Stage::Process.name(), subscription.name);
+            let scope = artifact::beneath(&node, ArtifactKind::Subscription, &subscription.name);
             match subscription.state {
                 PauseState::Paused => record(
                     scope,
@@ -277,14 +289,17 @@ impl Running {
         let peers = self.storage.peers();
         let copied = self.storage.followers();
         // Each Location by the endpoint it is drawn as — a Send Location
-        // beneath its Port, as its Port — and the transport its address
-        // chose: what its Party's link says it runs over.
+        // beneath its Port, as its Port (`draw::endpoint`) — and the
+        // transport its address chose: what its Party's link says it runs
+        // over.
+        let node = self.location();
         let transports: Vec<(String, String)> = self
             .locations
             .iter()
-            .map(|(_, beneath, configured, _)| {
-                let endpoint = beneath.split('/').next().unwrap_or(beneath);
-                (endpoint.to_string(), configured.scheme())
+            .filter_map(|(_, beneath, configured, _)| {
+                let scope = format!("{node}/{beneath}");
+                let (_, endpoint) = draw::endpoint(&scope)?;
+                Some((endpoint.name(), configured.scheme()))
             })
             .collect();
         let seen = Seen {
@@ -307,7 +322,8 @@ impl Running {
     fn count(&self, snapshot: &mut Snapshot, node: &str, now: i64) {
         let figures = self.send.figures();
         let placed = self.tally.placed_counts();
-        for (scope, counted, value) in counts(node, self.tally.outcomes(), figures, &placed) {
+        let tally = self.tally.outcomes();
+        for (scope, counted, value) in counts(node, tally, figures, &placed, &self.locations) {
             snapshot.record_count(Count {
                 scope,
                 counted,
@@ -335,6 +351,7 @@ mod tests {
     use super::*;
     use crate::budget::Lane;
     use crate::outcome::Outcomes;
+    use node::Stage;
     use observe::topology::link_id;
     use observe::{Counted, FailedMessage, Relation, Topology};
 
@@ -359,6 +376,7 @@ mod tests {
             outcomes,
             [("Out".into(), figures)].into(),
             &Default::default(),
+            &[],
         ) {
             snapshot.record_count(Count {
                 scope,
@@ -380,10 +398,45 @@ mod tests {
         }
     }
 
-    /// A Location started at `stage`, published beneath it by its name, in
-    /// the small lane.
+    /// ADR-0027, amendment 2026-12-09: what a Receive Location took is
+    /// counted where it is published, beneath its Receive Port, and what no
+    /// Location took at the kind the Receive stage configures.
+    #[test]
+    fn a_location_beneath_its_port_is_counted_where_it_is_published() {
+        let node = configure::fixture::test_cluster().node_scope(0);
+        let mut ported = at(Stage::Receive, "In");
+        ported.1 = format!("ReceivePort/Orders/{}", ported.1);
+        let outcomes = Outcomes {
+            received: 5,
+            ..Outcomes::default()
+        };
+        let placed = (vec![("In".to_string(), 3)], Vec::new());
+        let counted = counts(&node, outcomes, BTreeMap::new(), &placed, &[ported]);
+        let streams = |scope: String| {
+            counted
+                .iter()
+                .find(|(at, counted, _)| *at == scope && *counted == Counted::Streams)
+                .map(|(_, _, value)| *value)
+        };
+        let beneath = format!("{node}/ReceivePort/Orders/ReceiveLocation/In");
+        assert_eq!(streams(beneath), Some(3));
+        assert_eq!(
+            streams(format!("{node}/ReceiveLocation")),
+            Some(2),
+            "the rest"
+        );
+    }
+
+    /// A Location of no Port started at `stage`, published beneath its node
+    /// by kind and name, in the small lane.
     fn at(stage: Stage, name: &str) -> Started {
-        (stage, name.to_string(), configured(name), Lane::Small)
+        let kind = if stage == Stage::Send {
+            ArtifactKind::SendLocation
+        } else {
+            ArtifactKind::ReceiveLocation
+        };
+        let scoped = artifact::relative(kind, name);
+        (stage, scoped, configured(name), Lane::Small)
     }
 
     /// A Location that takes large Messages says so beside where it
@@ -404,10 +457,10 @@ mod tests {
                 .expect("published")
         };
         assert_eq!(
-            evidence("receive/Files"),
+            evidence("ReceiveLocation/Files"),
             "started at out; takes large Messages"
         );
-        assert_eq!(evidence("send/Out"), "started at out");
+        assert_eq!(evidence("SendLocation/Out"), "started at out");
     }
 
     fn configured(name: &str) -> configure::ConfiguredLocation {
@@ -435,7 +488,7 @@ mod tests {
     fn out_standing(figures: PortFigures) -> ((Health, u8), String) {
         let node = configure::fixture::test_cluster().node_scope(0);
         let figures = BTreeMap::from([("Out".to_string(), figures)]);
-        let port = format!("{node}/send/Out");
+        let port = format!("{node}/SendPort/Out");
         stage_records(&node, &[], &[], &figures)
             .into_iter()
             .find(|(scope, _, _)| *scope == port)
@@ -562,7 +615,13 @@ mod tests {
     fn a_send_port_of_several_locations_publishes_its_figures_at_its_own_scope() {
         let cluster = configure::fixture::test_cluster();
         let node = cluster.node_scope(0);
-        let locations = [at(Stage::Send, "Primary"), at(Stage::Send, "Backup")];
+        // Each Send Location beneath the Port it leaves by.
+        let beneath = |name: &str| {
+            let mut location = at(Stage::Send, name);
+            location.1 = format!("SendPort/Out/{}", location.1);
+            location
+        };
+        let locations = [beneath("Primary"), beneath("Backup")];
         let figures = BTreeMap::from([(
             "Out".to_string(),
             PortFigures {
@@ -575,7 +634,7 @@ mod tests {
 
         let records = stage_records(&node, &locations, &[], &figures);
 
-        let port = format!("{node}/send/Out");
+        let port = format!("{node}/SendPort/Out");
         let (_, standing, evidence) = records
             .iter()
             .find(|(scope, _, _)| *scope == port)
@@ -599,12 +658,12 @@ mod tests {
     }
 
     /// A Location the configuration does not say `true` to is published
-    /// at its stage, saying so, apart from what started.
+    /// by its kind and name, saying so, apart from what started.
     #[test]
     fn a_location_not_started_is_published_saying_the_configuration_does_not_say_true() {
         let node = configure::fixture::test_cluster().node_scope(0);
         let locations = [at(Stage::Receive, "In")];
-        let not_started = [("receive", "Off".to_string()), ("send", "Out".to_string())];
+        let not_started = ["ReceiveLocation/Off", "SendLocation/Out"].map(String::from);
 
         let records = not_started_records(&node, &not_started)
             .into_iter()
@@ -612,9 +671,9 @@ mod tests {
             .collect::<Vec<_>>();
 
         for (scope, ended) in [
-            ("receive/Off", true),
-            ("send/Out", true),
-            ("receive/In", false),
+            ("ReceiveLocation/Off", true),
+            ("SendLocation/Out", true),
+            ("ReceiveLocation/In", false),
         ] {
             let scope = format!("{node}/{scope}");
             let (_, standing, evidence) = records
@@ -663,6 +722,7 @@ mod tests {
             outcomes,
             [("Out".into(), figures)].into(),
             &Default::default(),
+            &[],
         ) {
             snapshot.record_count(Count {
                 scope,

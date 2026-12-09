@@ -5,20 +5,23 @@
 use std::collections::BTreeMap;
 
 use node::Stage;
+use node::artifact::{self, ArtifactKind};
 use observe::Health;
 
 use crate::budget::Lane;
 use crate::send_step::PortFigures;
 
-/// The record of each Location the node started, at
-/// `<node>/<stage>/<Location>` — Fine while it serves, Done with why once
-/// it stopped, as `failures` says — and of each Send Port it sends, at
-/// `<node>/send/<Port>`, with what `figures` counted there. A Send Port is
-/// named apart from its Send Locations, so its figures are published at its
-/// own scope however many Locations it has; one that shares its name with
-/// a Send Location adds to that Location's record. Until 2026-10-05 the
+/// The record of each Location the node started, at its scope by kind and
+/// name beneath its Port, `<node>/ReceivePort/<Port>/ReceiveLocation/<Location>`
+/// (`ExecutionTree::scoped`; ADR-0027, amendment 2026-12-09) — Fine while
+/// it serves, Done with why once it stopped, as `failures` says — and of
+/// each Send Port it sends, at `<node>/SendPort/<Port>`, with what `figures`
+/// counted there. A Send Port is its own artifact, its Send Locations
+/// beneath it, so its figures are published at its own scope however many
+/// Locations it has, one sharing its name among them. Until 2026-10-05 the
 /// figures were looked up by each Send Location's name, so a Port of
-/// several Locations had none published.
+/// several Locations had none published; until 2026-12-09 a Port sharing
+/// its name with a Send Location added to that Location's record.
 ///
 /// **A Port with failed Messages waiting in its queue now is Done** —
 /// blocked or failed, the pain an operator's Retry or Dismiss solves — and
@@ -45,10 +48,9 @@ pub(super) fn stage_records(
     let fine = (Health::Fine, Health::Fine.severity());
     let mut records: Vec<StageRecord> = locations
         .iter()
-        .map(|(stage, beneath, location, lane)| {
-            // A Send Location tried for a Port named apart from it is
-            // beneath that Port (`ExecutionTree::beneath`).
-            let scope = format!("{node}/{}/{beneath}", stage.name());
+        .map(|(_, scoped, location, lane)| {
+            // A Location beneath its Port (`ExecutionTree::scoped`).
+            let scope = format!("{node}/{scoped}");
             match failures.iter().find(|(name, _)| name == &location.name) {
                 Some((_, why)) => (scope, (Health::Done, Health::Done.severity()), why.clone()),
                 None => (scope, fine, started(location, *lane)),
@@ -56,7 +58,7 @@ pub(super) fn stage_records(
         })
         .collect();
     for (port, sent) in figures {
-        let scope = format!("{node}/{}/{port}", Stage::Send.name());
+        let scope = artifact::beneath(node, ArtifactKind::SendPort, port);
         let unread = sent.unread.is_some();
         let mood = match (sent.failing, sent.blocked, sent.unconfirmed) {
             (0, _, 0) if !unread => fine,
@@ -75,21 +77,12 @@ pub(super) fn stage_records(
     records
 }
 
-/// The record of each Location the node knows and did not start, at
-/// `<node>/<stage>/<Location>`: Done, as a stopped one is, with no
-/// severity, saying [`configure::NOT_STARTED`] (the owner, 2026-10-13).
-pub(super) fn not_started_records(
-    node: &str,
-    known: &[(&'static str, String)],
-) -> Vec<StageRecord> {
+/// The record of each Location the node knows and did not start, at its
+/// scope by kind and name beneath its node: Done, as a stopped one is, with
+/// no severity, saying [`configure::NOT_STARTED`] (the owner, 2026-10-13).
+pub(super) fn not_started_records(node: &str, known: &[String]) -> Vec<StageRecord> {
     let said = configure::NOT_STARTED.to_string();
-    let record = |(stage, name): &(&str, String)| {
-        (
-            format!("{node}/{stage}/{name}"),
-            (Health::Done, 0),
-            said.clone(),
-        )
-    };
+    let record = |scoped: &String| (format!("{node}/{scoped}"), (Health::Done, 0), said.clone());
     known.iter().map(record).collect()
 }
 
@@ -102,8 +95,8 @@ pub(super) const BLOCKED_SEVERITY: u8 = 95;
 pub(super) type StageRecord = (String, (Health, u8), String);
 
 /// A Location the node started: its stage, where it is published beneath
-/// that stage (`ExecutionTree::beneath`), its configuration and its lane
-/// (`ExecutionTree::lane`).
+/// its node by kind and name (`ExecutionTree::scoped`), its configuration
+/// and its lane (`ExecutionTree::lane`).
 pub(crate) type Started = (Stage, String, configure::ConfiguredLocation, Lane);
 
 /// The evidence of a Location serving: where it started, and whether it

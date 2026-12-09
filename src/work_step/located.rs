@@ -20,6 +20,7 @@ use std::sync::Mutex;
 
 use configure::ConfiguredLocation;
 use journey::JourneyState;
+use node::Stage;
 use observe::work_process_instance::InstanceKind;
 use observe::{WorkProcessInstance, WorkProcessInstances};
 use persist::storage::{Ask, HopRecord, Query, Span, Step};
@@ -30,33 +31,38 @@ use xcore::{JourneyId, MessageId};
 use super::WorkStep;
 use super::instances::{INSTANCE_PAGE, INSTANCE_WINDOW};
 use super::path::settling;
+use crate::execution_tree::ExecutionTree;
 
 /// The Receive Locations and Send Locations a node lists Instances of, and
 /// what it last published of each.
 #[derive(Default)]
 pub(super) struct Located {
-    /// Each, by kind and configured name.
-    definitions: Vec<(InstanceKind, String)>,
+    /// Each, by kind, configured name and the Port it belongs to.
+    definitions: Vec<(InstanceKind, String, String)>,
     /// What it published of each, by its place in `definitions`, and when
     /// it read it, on the step's clock.
     windows: Mutex<Vec<Option<(i128, WorkProcessInstances)>>>,
 }
 
 impl WorkStep {
-    /// This step, listing the Instances of the Receive Locations `received`
-    /// and the Send Locations `sent` too: the ones its node starts.
+    /// This step, listing the Instances of the Receive Locations and the
+    /// Send Locations `tree` starts too, each with the Port it belongs to
+    /// ([`ExecutionTree::port`]).
     #[must_use]
-    pub fn locating(
-        mut self,
-        received: &[ConfiguredLocation],
-        sent: &[ConfiguredLocation],
-    ) -> Self {
-        let named = |kind: InstanceKind, locations: &[ConfiguredLocation]| {
-            let names = locations.iter().map(|location| location.name.clone());
-            names.map(move |name| (kind, name)).collect::<Vec<_>>()
+    pub fn locating(mut self, tree: &ExecutionTree) -> Self {
+        let named = |kind: InstanceKind, stage: Stage, locations: &[ConfiguredLocation]| {
+            locations
+                .iter()
+                .map(|location| {
+                    let port = tree.port(stage, &location.name).unwrap_or_default();
+                    (kind, location.name.clone(), port.to_string())
+                })
+                .collect::<Vec<_>>()
         };
-        let mut definitions = named(InstanceKind::ReceiveLocation, received);
-        definitions.extend(named(InstanceKind::SendLocation, sent));
+        let received = &tree.receive_locations_to_start;
+        let mut definitions = named(InstanceKind::ReceiveLocation, Stage::Receive, received);
+        let sent = &tree.send_locations_to_start;
+        definitions.extend(named(InstanceKind::SendLocation, Stage::Send, sent));
         let windows = definitions.iter().map(|_| None).collect();
         self.located = Located {
             definitions,
@@ -65,9 +71,10 @@ impl WorkStep {
         self
     }
 
-    /// The Receive Locations and Send Locations this node lists Instances of.
+    /// The Receive Locations and Send Locations this node lists Instances
+    /// of, each by kind, configured name and the Port it belongs to.
     #[must_use]
-    pub fn located(&self) -> &[(InstanceKind, String)] {
+    pub fn located(&self) -> &[(InstanceKind, String, String)] {
         &self.located.definitions
     }
 
@@ -83,21 +90,21 @@ impl WorkStep {
         name: &str,
         most: u32,
     ) -> Result<WorkProcessInstances, String> {
-        if !self
+        let Some(definition) = self
             .located
             .definitions
             .iter()
-            .any(|(one, named)| *one == kind && named == name)
-        {
+            .find(|(one, named, _)| *one == kind && named == name)
+        else {
             return Err(format!(
                 "REFUSED: {} runs no {} {name}",
                 self.node,
                 kind.word()
             ));
-        }
+        };
         let most = if most == 0 { INSTANCE_PAGE } else { most };
         let instances = self.read_located(kind, name, most, &BTreeMap::new())?;
-        Ok(self.listed(kind, name, instances))
+        Ok(self.listed(definition, instances))
     }
 
     /// What this node publishes of each Receive Location and Send Location it
@@ -107,7 +114,8 @@ impl WorkStep {
         let now = self.clock.monotonic_nanos();
         let most = INSTANCE_WINDOW.try_into().unwrap_or(u32::MAX);
         let mut published = Vec::with_capacity(self.located.definitions.len());
-        for (at, (kind, name)) in self.located.definitions.iter().enumerate() {
+        for (at, definition) in self.located.definitions.iter().enumerate() {
+            let (kind, name, _) = definition;
             let kept = self.located.windows.locked()[at].clone();
             let fresh = kept
                 .as_ref()
@@ -123,11 +131,11 @@ impl WorkStep {
                         .collect();
                     match self.read_located(*kind, name, most, &known) {
                         Ok(instances) => {
-                            let list = self.listed(*kind, name, instances);
+                            let list = self.listed(definition, instances);
                             self.located.windows.locked()[at] = Some((now, list.clone()));
                             list
                         }
-                        Err(_) => self.listed(*kind, name, known.into_values().collect()),
+                        Err(_) => self.listed(definition, known.into_values().collect()),
                     }
                 }
             };
@@ -136,16 +144,18 @@ impl WorkStep {
         published
     }
 
+    /// The list of `instances` of `definition`: its kind, its name and its
+    /// Port.
     fn listed(
         &self,
-        kind: InstanceKind,
-        name: &str,
+        (kind, name, port): &(InstanceKind, String, String),
         instances: Vec<WorkProcessInstance>,
     ) -> WorkProcessInstances {
         WorkProcessInstances {
             node: self.node.clone(),
-            kind,
-            work_process: name.to_string(),
+            kind: *kind,
+            work_process: name.clone(),
+            port: port.clone(),
             instances,
             ..WorkProcessInstances::default()
         }

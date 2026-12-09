@@ -321,12 +321,9 @@ fn steps(
         running,
     );
     // Its Receive Locations' and Send Locations' Instances are listed beside
-    // its Work Processes' (open problem 445).
+    // its Work Processes' (open problem 445), each with its Port.
     let work = work.timed_by(Arc::clone(clock));
-    let work = Arc::new(work.locating(
-        &tree.receive_locations_to_start,
-        &tree.send_locations_to_start,
-    ));
+    let work = Arc::new(work.locating(tree));
     WorkStep::register(&work);
     (send, work)
 }
@@ -374,7 +371,7 @@ fn locations(receiving: &[Receiving], sends: &Sends, tree: &ExecutionTree) -> Ve
     let at = |stage: Stage, configured: &ConfiguredLocation| {
         (
             stage,
-            tree.beneath(stage, &configured.name),
+            tree.scoped(stage, &configured.name),
             configured.clone(),
             tree.lane(stage, &configured.name),
         )

@@ -94,11 +94,12 @@ pub struct Running {
     capabilities: CapabilityRegistry,
     host_services: Vec<HostService>,
     /// Each Location it started: its stage, where it is published beneath
-    /// that stage (`ExecutionTree::beneath`), its configuration and its
-    /// lane (`ExecutionTree::lane`).
+    /// its node by kind and name (`ExecutionTree::scoped`), its
+    /// configuration and its lane (`ExecutionTree::lane`).
     locations: Vec<publication::Started>,
-    /// Each Location it knows and did not start, by stage and name.
-    not_started: Vec<(&'static str, String)>,
+    /// Each Location it knows and did not start, where it is published
+    /// beneath its node.
+    not_started: Vec<String>,
     stopping: Arc<Stopping>,
     /// What the serving thread owns, held from the start to the activation.
     served: Option<serving::Served>,

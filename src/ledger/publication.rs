@@ -217,12 +217,12 @@ pub fn publish(
         claims: lined.claims(),
         lease_nanos: u64::try_from(publisher.send.lease().as_nanos()).unwrap_or(u64::MAX),
         // Received here: the first step its Message took, kept as its hop
-        // (open problem 445).
+        // with the Receive Port the Location is at (open problem 445).
         hop: Some(Hop {
             step: Step::Received,
             node: pickup.node().to_string(),
             definition: location.to_string(),
-            port: String::new(),
+            port: received.port.clone(),
         }),
     };
     let (holds, durable) = publisher.storage.publish(publication).map_err(|why| {
