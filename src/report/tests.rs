@@ -2,13 +2,13 @@ use std::path::Path;
 
 use audit_file::FileSink;
 use file::temporary::Folder;
-use report::{AtRest, Data, Installation, Report, Reports, answer};
+use report::{AtRest, Data, Installation, Report, answer};
 use serde_json::{Value, json};
 use xaudit::audit_query::AuditQuery;
 use xaudit::audit_store;
 use xaudit::program_audit::ProgramAudit;
 
-use super::{Composed, PROBED, Unanswered, act, carry, configuration};
+use super::{Composed, PROBED, Unanswered, act, carry, configuration, own};
 
 /// A folder of the test's own under the system's temporary directory.
 fn folder(name: &str) -> Folder {
@@ -138,11 +138,18 @@ fn each_data_domain_is_kept_as_the_one_storage_decision_says() {
     assert!(refused.contains("[storage] nodes"), "{refused}");
 }
 
-/// The Reports reading a cluster's file whole open on it for any node of
-/// it, each answering a row per thing it presents and probed as a Quest;
-/// on a node's own file each is refused, naming the cluster's.
+/// The Reports reading a cluster's file whole, each a module of its own,
+/// are listed after the Firewall Report and open on it for any node of it,
+/// each answering a row per thing it presents and probed as a Quest; on a
+/// node's own file each is refused, naming the cluster's.
 #[test]
 fn the_reports_reading_a_clusters_file_whole_open_on_it_and_refuse_a_nodes_own() {
+    let xmips = own();
+    let listed: Vec<&str> = xmips.iter().map(Report::name).collect();
+    assert_eq!(
+        listed[listed.len() - 4..],
+        ["Firewall", "Security", "Resilience", "Dependency"]
+    );
     let cluster = configure::fixture::test_cluster();
     let folder = folder("whole");
     let directory = folder.display().to_string();
@@ -289,7 +296,7 @@ fn an_audit_that_cannot_be_read_leaves_every_report_listed_and_says_why() {
     std::fs::create_dir_all(&file).expect("a folder in its place");
     let list = listing(&json!({ "directory": folder.display().to_string() })).expect("listed");
     drop(folder);
-    let standard = Reports::standard();
+    let standard = own();
     let every: Vec<&str> = standard.iter().map(Report::name).collect();
     // Xmip's own, in order; a test carrying one of its own may add it after.
     assert_eq!(names(&list)[..every.len()], every[..]);
@@ -374,7 +381,7 @@ fn a_carried_report_is_listed_after_xmips_and_a_second_of_its_name_refused() {
     let list = listing(&json!({ "directory": folder.display().to_string() })).expect("listed");
     drop(folder);
     let names = names(&list);
-    let standard = Reports::standard();
+    let standard = own();
     let own: Vec<&str> = standard.iter().map(Report::name).collect();
     assert_eq!(names.last(), Some(&"Carried by a module"), "{names:?}");
     assert_eq!(

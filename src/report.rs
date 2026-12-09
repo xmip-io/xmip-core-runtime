@@ -14,8 +14,10 @@
 //! apart by what each holds and never by the file's name — each Location's
 //! wire as its technology declares it, which no transport does yet
 //! (ADR-0072 Open 1), and each data domain kept where
-//! [`storage::keeping`] decides, the one decision a node starts by. A
-//! module adds a Report or a Quest with [`carry`]. The export is
+//! [`crate::storage::keeping`] decides, the one decision a node starts by.
+//! Xmip's own are the standard list and the Report modules reading a
+//! cluster's file whole ([`own`]); a module adds a Report or a Quest with
+//! [`carry`]. The export is
 //! xmip-core-operate's `ffi/report.rs`, which hands in the audit a probe is
 //! recorded in ([`Audited`]): the sink is the program's, never the
 //! runtime's (ADR-0062, amendment 2026-11-16).
@@ -25,17 +27,18 @@ use std::path::Path;
 use std::sync::RwLock;
 use std::time::Duration;
 
-use configure::{ConfiguredLocation, DocumentKind, XmipConfigurationDocument};
-use report::{AtRest, Installation, Kind, LastProbes, Report, Reports, Wire, answer};
+use configure::{DocumentKind, XmipConfigurationDocument};
+use report::{Kind, LastProbes, Report, Reports, answer};
 use serde::Deserialize;
 use xaudit::audit_query::AuditQuery;
 use xaudit::audit_store;
 use xaudit::program_audit::ProgramAudit;
 use xcore::lock::ReadWriteLocked;
-use xcore::settings::Applies;
-use xcore::{ExecutionPhase, Mechanism, Mechanisms, Severity};
+use xcore::{ExecutionPhase, Severity};
 
-use crate::storage::{self, Keeping};
+mod composed;
+
+use composed::Composed;
 
 /// The action a probe is audited under, and its last one read back by.
 pub const PROBED: &str = "quest.probe";
@@ -70,10 +73,25 @@ pub enum Unanswered {
 /// # Errors
 /// Where a Report of its name is listed already, saying so.
 pub fn carry(report: Box<dyn Report>) -> Result<(), String> {
-    CARRIED
-        .write_locked()
-        .get_or_insert_with(Reports::standard)
-        .hold(report)
+    CARRIED.write_locked().get_or_insert_with(own).hold(report)
+}
+
+/// Xmip's own Reports: the standard list, then the Security, Resilience
+/// and Dependency Reports, each reading a cluster's file whole and each a
+/// module of its own (ADR-0072, amendment 2026-12-09).
+fn own() -> Reports {
+    let mut own = Reports::standard();
+    for whole in [
+        report_security::REPORT,
+        report_resilience::REPORT,
+        report_application_dependency::REPORT,
+    ] {
+        // Each name is its own and none of the standard list's, so none is
+        // refused; a test lists them.
+        let held = own.hold(Box::new(whole));
+        debug_assert!(held.is_ok(), "{held:?}");
+    }
+    own
 }
 
 /// `read` over every Report this runtime lists.
@@ -81,7 +99,7 @@ fn listed<Read>(read: impl FnOnce(&Reports) -> Read) -> Read {
     let carried = CARRIED.read_locked();
     match carried.as_ref() {
         Some(reports) => read(reports),
-        None => read(&Reports::standard()),
+        None => read(&own()),
     }
 }
 
@@ -340,76 +358,6 @@ fn record(
                 "FAILED: the probe was answered and its record was kept nowhere: {failure}."
             ))
         })
-}
-
-/// What a Quest probes, as the runtime composes it from a node's
-/// configuration: and, where it was sliced from a cluster's file, that
-/// file, with the mechanisms the authenticate capability declares, the
-/// ones this program names a mechanism by (ADR-0022, amendment 2026-12-09).
-struct Composed {
-    configuration: XmipConfigurationDocument,
-    kept: [(&'static str, Keeping); 3],
-    cluster: Option<String>,
-    mechanisms: Vec<Mechanism>,
-}
-
-impl Composed {
-    /// The installation `configuration` describes, sliced from the
-    /// cluster's file `cluster` where one is; refused where it does not say
-    /// where its data domains are kept, or a domain's table names none its
-    /// database may be kept on, in the words a node starting by it is
-    /// refused in.
-    fn of(
-        configuration: XmipConfigurationDocument,
-        cluster: Option<String>,
-    ) -> Result<Self, String> {
-        let mut problems = Vec::new();
-        let kept = storage::keeping(&configuration)?.map(|(word, kept)| {
-            let kept = kept.unwrap_or_else(|problem| {
-                problems.push(problem);
-                Keeping::Listed
-            });
-            (word, kept)
-        });
-        if !problems.is_empty() {
-            return Err(problems.join("; "));
-        }
-        Ok(Self {
-            configuration,
-            kept,
-            cluster,
-            mechanisms: authenticate::mechanism::declared(),
-        })
-    }
-}
-
-impl Installation for Composed {
-    fn configuration(&self) -> &XmipConfigurationDocument {
-        &self.configuration
-    }
-
-    /// Undeclared: no transport declares its wire yet (ADR-0072 Open 1).
-    fn wire(&self, _: &ConfiguredLocation, _: Applies) -> Wire {
-        Wire::Undeclared
-    }
-
-    fn at_rest(&self, domain: &str) -> AtRest {
-        let kept = self.kept.iter().find(|(word, _)| *word == domain);
-        // A word that names no data domain is kept on no node of its own.
-        kept.map_or(AtRest::StorageNodes, |(_, kept)| match kept {
-            Keeping::Own => AtRest::Sealed,
-            Keeping::Server(server) => AtRest::Server(server.word()),
-            Keeping::Listed => AtRest::StorageNodes,
-        })
-    }
-
-    fn cluster(&self) -> Option<&str> {
-        self.cluster.as_deref()
-    }
-
-    fn mechanisms(&self) -> &dyn Mechanisms {
-        &self.mechanisms
-    }
 }
 
 #[cfg(test)]

@@ -76,6 +76,11 @@ configure = { workspace = true, optional = true }
 # list and its answers are the capability's; the runtime hands in the
 # installation and the audit each Quest's last probe is read from.
 report = { workspace = true, optional = true }
+# Xmip's own Reports reading a cluster's file whole, each a module of its
+# own, held after the standard list (ADR-0072, amendment 2026-12-09).
+report_security = { workspace = true, optional = true }
+report_resilience = { workspace = true, optional = true }
+report_application_dependency = { workspace = true, optional = true }
 # A Work Process: its compiled program, its engine and its unit; and BPMN
 # 2.0, the default design format the designer reads and compiles
 # (ADR-0066, amendment 2026-10-22).
@@ -262,6 +267,9 @@ node = [
     "xcluster/delivery",
     "dep:configure",
     "dep:report",
+    "dep:report_security",
+    "dep:report_resilience",
+    "dep:report_application_dependency",
     "dep:codec",
     "dep:process",
     "dep:assign",
