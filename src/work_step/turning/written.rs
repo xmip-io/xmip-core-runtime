@@ -19,7 +19,7 @@
 
 use journey::{Journey, JourneyState};
 use persist::storage::{
-    Claim, Failure, HandOn, Held, InstanceKey, InstanceRecord, InstanceWrite, Turn, Wait,
+    Claim, Failure, HandOn, Held, Hop, InstanceKey, InstanceRecord, InstanceWrite, Step, Turn, Wait,
 };
 use process::{Handled, Handling, Instance, Outcome, form};
 
@@ -54,6 +54,14 @@ impl Taking<'_> {
             std::mem::take(&mut self.made)
         };
         let mut hand_on = hand_on(&self.claim, &journey, made);
+        // The turn is a step its Message took, kept as its hop on this node
+        // (open problem 445).
+        hand_on.hop = Some(Hop {
+            step: Step::WorkProcessed,
+            node: self.claim.holder.clone(),
+            definition: self.running.name.clone(),
+            port: String::new(),
+        });
         let mut instance = if failed {
             Instance {
                 keys: after.keys.clone(),
@@ -175,6 +183,7 @@ pub(in crate::work_step) fn hand_on(claim: &Claim, journey: &Journey, made: Made
         cleared: Vec::new(),
         waits: None,
         kept_for_nanos: None,
+        hop: None,
     }
 }
 

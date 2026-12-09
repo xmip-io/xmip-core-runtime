@@ -66,6 +66,7 @@ pub fn published(
         },
         claims: Vec::new(),
         lease_nanos: 0,
+        hop: None,
     };
     storage.publish(publication).map_err(|e| e.to_string())?;
     pickup.published(&holding);

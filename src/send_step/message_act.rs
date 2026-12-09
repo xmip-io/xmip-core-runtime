@@ -103,6 +103,7 @@ impl SendStep {
             cleared: vec![queue],
             waits: None,
             kept_for_nanos: None,
+            hop: None,
         };
         match self.storage.hand_on(hand_on) {
             Ok((true, _)) => {}

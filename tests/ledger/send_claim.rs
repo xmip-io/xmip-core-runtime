@@ -13,14 +13,16 @@
 //!   counted at the Port;
 //! - a renewal Xmip Storage does not answer leaves the claim unconfirmed,
 //!   shown at the Port, and attempts stop once a lease has passed since it
-//!   was last confirmed; answered again, the Message goes on, sent once.
+//!   was last confirmed; answered again, the Message goes on, sent once,
+//!   its hop naming the Send Location its failover took and its Send Port
+//!   (open problem 445).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use journey::JourneyState;
-use persist::storage::XmipStorage;
+use persist::storage::{Ask, Query, Step, XmipStorage};
 use transport::TransportError;
 use xcore::JourneyId;
 use xmip_core_runtime::fixture::{Answer, Failing, FarEnd, Operation};
@@ -86,6 +88,25 @@ fn taken_over(clock: &Pinned, storage: &dyn XmipStorage, id: JourneyId) {
         }
         assert!(Instant::now() < deadline, "never taken over");
     }
+}
+
+/// The Send Port and the Send Location the Message of the Journey `id` was
+/// sent through, as its hops keep them.
+fn sent_through(storage: &dyn XmipStorage, id: JourneyId) -> Vec<(String, String)> {
+    let message = journey(storage, id).messages()[0].message_id.value();
+    let query = Query {
+        ask: Ask::HopsOf { message },
+        most: 8,
+        newest_first: false,
+    };
+    storage
+        .query(&query)
+        .expect("asked")
+        .into_iter()
+        .filter_map(|hop| storage.read_hop(hop).expect("read"))
+        .filter(|hop| hop.step == Step::Sent)
+        .map(|hop| (hop.port, hop.definition))
+        .collect()
 }
 
 #[test]
@@ -202,6 +223,11 @@ fn a_renewal_storage_does_not_answer_is_shown_and_stops_attempts_after_a_lease()
                 id
             });
             assert_eq!(journey(storage.as_ref(), id).state, JourneyState::Completed);
+            assert_eq!(
+                sent_through(storage.as_ref(), id),
+                [("Out".to_string(), "Second".to_string())],
+                "one hop, the Location its failover took, and its Port"
+            );
         },
     );
     assert_eq!(took(&taken), ["order 1"], "sent once, once answered again");

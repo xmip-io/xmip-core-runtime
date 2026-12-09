@@ -51,9 +51,11 @@ mod admission;
 mod dispatch;
 mod instances;
 mod keys;
+mod located;
 mod message_act;
 #[cfg(feature = "dynamic-loading")]
 mod opened;
+mod path;
 mod quantum;
 mod reading;
 mod registered;
@@ -80,6 +82,7 @@ pub use instances::{INSTANCE_PAGE, INSTANCE_WINDOW, described};
 pub use keys::{KeyWord, ResolvedSet, shown};
 #[cfg(feature = "dynamic-loading")]
 pub use opened::opened;
+pub use path::{MESSAGE_HOPS, SETTLING, hop};
 pub use running::{NO_UNIT, NoUnits, Running, Thrown, WorkUnits};
 pub use turning::Turned;
 
@@ -118,6 +121,9 @@ pub struct WorkStep {
     /// What it publishes of each Work Process's Instances, by its place in
     /// `running`: locked apart from `state` (`instances`).
     windows: Mutex<Vec<instances::Window>>,
+    /// The Receive Locations and Send Locations its node runs, whose Instances
+    /// it lists beside its Work Processes' (`located`).
+    located: located::Located,
     wake: Wake,
     /// Its watch on its queues, and on what a turn it gave back waits on,
     /// stopped as it closes (`crate::queue_watch`).
@@ -184,6 +190,7 @@ impl WorkStep {
             ),
             running,
             state: Mutex::new(state),
+            located: located::Located::default(),
             wake: Wake::new(),
             watch: QueueWatch::of(node),
             clock: Arc::new(SystemClock),

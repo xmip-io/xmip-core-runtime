@@ -320,7 +320,13 @@ fn steps(
         linked.audit.clone(),
         running,
     );
-    let work = Arc::new(work.timed_by(Arc::clone(clock)));
+    // Its Receive Locations' and Send Locations' Instances are listed beside
+    // its Work Processes' (open problem 445).
+    let work = work.timed_by(Arc::clone(clock));
+    let work = Arc::new(work.locating(
+        &tree.receive_locations_to_start,
+        &tree.send_locations_to_start,
+    ));
     WorkStep::register(&work);
     (send, work)
 }

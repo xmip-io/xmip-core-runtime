@@ -9,7 +9,7 @@ use std::fmt::{self, Display};
 
 use journey::{ChainCause, Journey, JourneyMessageRef, Received};
 use message::Message;
-use persist::storage::{AuditEntry, Durable, Hold, Publication, XmipStorage};
+use persist::storage::{AuditEntry, Durable, Hold, Hop, Publication, Step, XmipStorage};
 use route::{Promoted, Routing, Subscriber};
 use xaudit::audit_record::{AuditRecord, Properties};
 use xaudit::origin::Origin;
@@ -216,6 +216,14 @@ pub fn publish(
         dead,
         claims: lined.claims(),
         lease_nanos: u64::try_from(publisher.send.lease().as_nanos()).unwrap_or(u64::MAX),
+        // Received here: the first step its Message took, kept as its hop
+        // (open problem 445).
+        hop: Some(Hop {
+            step: Step::Received,
+            node: pickup.node().to_string(),
+            definition: location.to_string(),
+            port: String::new(),
+        }),
     };
     let (holds, durable) = publisher.storage.publish(publication).map_err(|why| {
         // Nothing it claimed is claimed: the places admitted are free.
