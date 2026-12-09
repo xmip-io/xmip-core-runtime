@@ -99,6 +99,8 @@ pub mod report;
 #[cfg(feature = "node")]
 pub mod running;
 #[cfg(feature = "node")]
+pub mod scope_pause;
+#[cfg(feature = "node")]
 pub mod secret;
 #[cfg(feature = "node")]
 pub mod secure_listener;

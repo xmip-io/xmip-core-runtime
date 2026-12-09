@@ -56,6 +56,7 @@ mod message_act;
 #[cfg(feature = "dynamic-loading")]
 mod opened;
 mod path;
+mod paused;
 mod quantum;
 mod reading;
 mod registered;
@@ -63,7 +64,7 @@ mod running;
 mod turning;
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 use xcore::lock::Locked;
 
@@ -74,6 +75,7 @@ use xcore::{Clock, JourneyId, SystemClock};
 
 use crate::pool::Limits;
 use crate::queue_watch::{QueueWatch, Woken};
+use crate::scope_pause::ScopePause;
 use crate::sequence::Heads;
 use reading::Reading;
 
@@ -131,6 +133,9 @@ pub struct WorkStep {
     /// What its scans and its timers come due on (ADR-0068, amendment
     /// 2026-11-15).
     clock: Arc<dyn Clock>,
+    /// The node's scope pause, which holds a Work Process an operator
+    /// paused (`paused.rs`): none, and nothing is held.
+    pause: OnceLock<Arc<ScopePause>>,
 }
 
 #[derive(Default)]
@@ -194,6 +199,7 @@ impl WorkStep {
             wake: Wake::new(),
             watch: QueueWatch::of(node),
             clock: Arc::new(SystemClock),
+            pause: OnceLock::new(),
         }
     }
 

@@ -93,6 +93,7 @@ fn published(place: usize, role: NodeRole, (storage, wrote): (usize, u64)) -> Sa
             progress: 0.0,
             attempts: 0,
             evidence: "measured".to_string(),
+            over: Vec::new(),
         }],
         ..Topology::default()
     };

@@ -43,6 +43,7 @@ use crate::capability_registry::CapabilityRegistry;
 use crate::host::HostService;
 use crate::outcome::{Outcomes, Tally};
 use crate::pickup::Pickup;
+use crate::scope_pause::ScopePause;
 use crate::send_step::SendStep;
 use crate::service::StartupPhase;
 use crate::stopping::Stopping;
@@ -97,6 +98,9 @@ pub struct Running {
     /// its node by kind and name (`ExecutionTree::scoped`), its
     /// configuration and its lane (`ExecutionTree::lane`).
     locations: Vec<publication::Started>,
+    /// Each Send Location it started that delivers to a Party a level names,
+    /// by its name and that Party's (`configure::presenting::delivers_to`).
+    delivered: Vec<(String, String)>,
     /// Each Location it knows and did not start, where it is published
     /// beneath its node.
     not_started: Vec<String>,
@@ -117,6 +121,8 @@ pub struct Running {
     /// ADR-0056, amendments 2026-11-13).
     roles: Vec<node::NodeRole>,
     pickup: Arc<Pickup>,
+    /// The scopes an operator paused on it (`crate::scope_pause`).
+    pause: Arc<ScopePause>,
     send: Arc<SendStep>,
     /// Its Work Process step: what its publication says of the Instances of
     /// each Work Process it runs (open problem 192).
@@ -233,6 +239,13 @@ impl Running {
     #[must_use]
     pub fn pickup(&self) -> &Pickup {
         &self.pickup
+    }
+
+    /// The scopes an operator paused on the node, which take no new work
+    /// until they are resumed (ADR-0014, amendment 2026-12-09).
+    #[must_use]
+    pub fn pause(&self) -> &ScopePause {
+        &self.pause
     }
 
     /// The node's send step: what it sends from the Ledger, and its figures

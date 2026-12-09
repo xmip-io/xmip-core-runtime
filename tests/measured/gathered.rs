@@ -88,6 +88,7 @@ fn writes(from: String, to: String, volume: u64) -> TopologyLink {
         progress: 0.0,
         attempts: 0,
         evidence: String::new(),
+        over: Vec::new(),
     }
 }
 

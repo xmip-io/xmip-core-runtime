@@ -103,10 +103,12 @@ pub fn pick_up(runtime: &Runtime<'_>, pickup: &Pickup, released: &Released) -> R
         .map_or_else(|| released.destination.clone(), route::Subscriber::SendPort);
     let queue = step.queue(&to);
     // Sent here only under a place the Send pool admits in its Port's lane;
-    // without one it waits in the Port's queue, unclaimed, for room.
+    // without one it waits in the Port's queue, unclaimed, for room, and so
+    // it does where an operator paused the Port (`crate::scope_pause`).
     let lane = runtime.sends.lane(&to);
     let sent_here = runtime.sends.serves(&to)
         && !send_step::sequential(runtime.sends, &to)
+        && !step.held(&to)
         && step.admit(lane, 1) == 1;
     let moved = HandOn {
         claim: claim.clone(),
