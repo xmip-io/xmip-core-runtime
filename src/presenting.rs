@@ -34,17 +34,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use authenticate::present::Presenters;
-use configure::presenting::{Holder, Presents};
+use configure::presenting::{Holder, OWN, Presents};
 use configure::{ConfiguredLocation, PartyConfiguration};
 use send::SendLevel;
 use transport::{Form, Frame, Presented, Presenting, Secured};
 use xcore::{Failure, Mechanism, Purpose, Secret, SecretKind, SecretName, Secrets};
 
 use crate::execution_tree::ExecutionTree;
-
-/// The name Xmip's own certificate is read under: the node's `[operate]`
-/// certificate, never a secret of the Administration Database.
-pub const OWN: &str = "operate.certificate";
 
 /// Xmip's own certificate: the node's `[operate]` certificate chain and its
 /// key, read from their files as each connection is made, so a certificate

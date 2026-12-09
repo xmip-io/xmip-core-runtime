@@ -122,17 +122,19 @@ fn a_clusters_file_is_sliced_for_the_node_named_and_refused_without_one() {
 #[test]
 fn each_data_domain_is_kept_as_the_one_storage_decision_says() {
     let server = node_text("[runtime]\nstorage = \"postgresql\"\nconnection = \"host=db-1\"\n");
-    let composed = Composed::of(configure::parse_toml(&server).expect("parses")).expect("kept");
+    let composed =
+        Composed::of(configure::parse_toml(&server).expect("parses"), None).expect("kept");
     assert_eq!(composed.at_rest("runtime"), AtRest::Server("postgresql"));
     assert_eq!(composed.at_rest("audit"), AtRest::Sealed);
 
     let listing = node_text("[storage]\nnodes = [\"storage.example:7443\"]\n")
         .replace("roles = \"storage\"", "roles = \"receiving\"");
-    let composed = Composed::of(configure::parse_toml(&listing).expect("parses")).expect("kept");
+    let composed =
+        Composed::of(configure::parse_toml(&listing).expect("parses"), None).expect("kept");
     assert_eq!(composed.at_rest("administration"), AtRest::StorageNodes);
 
     let neither = node_text("").replace("roles = \"storage\"\n", "");
-    let refused = Composed::of(configure::parse_toml(&neither).expect("parses"))
+    let refused = Composed::of(configure::parse_toml(&neither).expect("parses"), None)
         .err()
         .expect("kept nowhere");
     assert!(refused.contains("[storage] nodes"), "{refused}");

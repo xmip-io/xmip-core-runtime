@@ -32,7 +32,7 @@ use xaudit::audit_store;
 use xaudit::program_audit::ProgramAudit;
 use xcore::lock::ReadWriteLocked;
 use xcore::settings::Applies;
-use xcore::{ExecutionPhase, Severity};
+use xcore::{ExecutionPhase, Mechanism, Mechanisms, Severity};
 
 use crate::storage::{self, Keeping};
 
@@ -238,7 +238,8 @@ fn open(asked: &Opening, room: usize, audited: Audited<'_>) -> Result<String, Un
     })?;
     let configuration = configuration(&text, asked.node.as_deref())
         .map_err(|said| refused(format!("{}: {said}", path.display())))?;
-    let installation = Composed::of(configuration).map_err(refused)?;
+    let cluster = (configure::document_kind(&text) == DocumentKind::Cluster).then_some(text);
+    let installation = Composed::of(configuration, cluster).map_err(refused)?;
     let (answer, took) = listed(|reports| {
         answer::opened(
             reports,
@@ -321,18 +322,26 @@ fn record(
 }
 
 /// What a Quest probes, as the runtime composes it from a node's
-/// configuration.
+/// configuration: and, where it was sliced from a cluster's file, that
+/// file, with the mechanisms the authenticate capability declares, the
+/// ones this program names a mechanism by (ADR-0022, amendment 2026-12-09).
 struct Composed {
     configuration: XmipConfigurationDocument,
     kept: [(&'static str, Keeping); 3],
+    cluster: Option<String>,
+    mechanisms: Vec<Mechanism>,
 }
 
 impl Composed {
-    /// The installation `configuration` describes; refused where it does
-    /// not say where its data domains are kept, or a domain's table names
-    /// none its database may be kept on, in the words a node starting by it
-    /// is refused in.
-    fn of(configuration: XmipConfigurationDocument) -> Result<Self, String> {
+    /// The installation `configuration` describes, sliced from the
+    /// cluster's file `cluster` where one is; refused where it does not say
+    /// where its data domains are kept, or a domain's table names none its
+    /// database may be kept on, in the words a node starting by it is
+    /// refused in.
+    fn of(
+        configuration: XmipConfigurationDocument,
+        cluster: Option<String>,
+    ) -> Result<Self, String> {
         let mut problems = Vec::new();
         let kept = storage::keeping(&configuration)?.map(|(word, kept)| {
             let kept = kept.unwrap_or_else(|problem| {
@@ -347,6 +356,8 @@ impl Composed {
         Ok(Self {
             configuration,
             kept,
+            cluster,
+            mechanisms: authenticate::mechanism::declared(),
         })
     }
 }
@@ -369,6 +380,14 @@ impl Installation for Composed {
             Keeping::Server(server) => AtRest::Server(server.word()),
             Keeping::Listed => AtRest::StorageNodes,
         })
+    }
+
+    fn cluster(&self) -> Option<&str> {
+        self.cluster.as_deref()
+    }
+
+    fn mechanisms(&self) -> &dyn Mechanisms {
+        &self.mechanisms
     }
 }
 
