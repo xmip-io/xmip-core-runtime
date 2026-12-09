@@ -16,7 +16,7 @@ use xcore::settings::Given;
 use super::row::as_integer;
 
 /// The words `favor` may say, its default first.
-pub const FAVORS: &[&str] = &["speed", "resources"];
+pub(super) const FAVORS: &[&str] = &["speed", "resources"];
 
 /// The keys `favor = "resources"` moves, and their defaults there: a
 /// Receive Location's pool one thread a hardware thread, against two.

@@ -124,7 +124,7 @@ fn journey_value(journey: &Journey, value: JourneyValue) -> Option<String> {
 ///
 /// # Errors
 /// A route technology refused the Message, in words.
-pub fn promoted(gathering: &Gathering, message: &Message) -> Result<Promoted, String> {
+pub(super) fn promoted(gathering: &Gathering, message: &Message) -> Result<Promoted, String> {
     gathering.promote(message).map_err(|why| why.to_string())
 }
 

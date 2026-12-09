@@ -29,16 +29,16 @@ use xmip_core_runtime::work_step::{KeyWord, ResolvedSet};
 use super::receive_cycle::{Sender, subscription};
 
 /// How long a test waits for what it expects before it fails.
-pub const PATIENCE: Duration = Duration::from_secs(10);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(10);
 
 /// A test Storage node in memory.
-pub fn memory() -> Arc<dyn XmipStorage> {
+pub(crate) fn memory() -> Arc<dyn XmipStorage> {
     memory_node()
 }
 
 /// [`memory`] as the Storage node it is, for a test that asks it who waits
 /// on a queue (`Embedded::waiting_on`).
-pub fn memory_node() -> Arc<Embedded<Memory, Memory>> {
+pub(crate) fn memory_node() -> Arc<Embedded<Memory, Memory>> {
     let keys = Held::new(secret::fixture::Memory::default());
     let kek = KekName::new("storage").expect("a name");
     Arc::new(
@@ -56,10 +56,10 @@ pub fn memory_node() -> Arc<Embedded<Memory, Memory>> {
 /// A clock a test moves by hand: the Storage node's, so a claim lapses
 /// when the test says.
 #[derive(Default)]
-pub struct Pinned(Mutex<i128>);
+pub(crate) struct Pinned(Mutex<i128>);
 
 impl Pinned {
-    pub fn pass(&self, by: Duration) {
+    pub(crate) fn pass(&self, by: Duration) {
         let nanos = i128::try_from(by.as_nanos()).expect("a span");
         *self.0.locked() += nanos;
     }
@@ -72,7 +72,7 @@ impl Clock for Pinned {
 }
 
 /// A test Storage node in memory telling time by `clock`.
-pub fn telling(clock: &Arc<Pinned>) -> Arc<dyn XmipStorage> {
+pub(crate) fn telling(clock: &Arc<Pinned>) -> Arc<dyn XmipStorage> {
     let keys = Held::new(secret::fixture::Memory::default());
     let kek = KekName::new("storage").expect("a name");
     let open = || EncryptedStore::open(Memory::default(), &keys, &kek).expect("opened");
@@ -82,7 +82,7 @@ pub fn telling(clock: &Arc<Pinned>) -> Arc<dyn XmipStorage> {
 
 /// A test Storage node in memory, and Xmip Storage over it that fails, or
 /// lets another writer in, on demand.
-pub fn interleaving() -> (Arc<Failing>, Arc<dyn XmipStorage>) {
+pub(crate) fn interleaving() -> (Arc<Failing>, Arc<dyn XmipStorage>) {
     let failing = Failing::over(memory());
     let storage: Arc<dyn XmipStorage> = failing.clone();
     (failing, storage)
@@ -90,7 +90,7 @@ pub fn interleaving() -> (Arc<Failing>, Arc<dyn XmipStorage>) {
 
 /// Another node's send of the Message of the Journey `id`, written to `storage` through
 /// its own claim: Completed, and out of `queue`.
-pub fn sent_elsewhere(storage: &dyn XmipStorage, queue: u128, id: JourneyId) {
+pub(crate) fn sent_elsewhere(storage: &dyn XmipStorage, queue: u128, id: JourneyId) {
     let other = configure::fixture::test_cluster().node_scope(1);
     let claim = storage
         .claim(id, &other, id.value() ^ 0x5eed, PATIENCE)
@@ -127,7 +127,7 @@ pub fn sent_elsewhere(storage: &dyn XmipStorage, queue: u128, id: JourneyId) {
 }
 
 /// The Stream `order <number>`.
-pub fn order(number: u32) -> ReceivedStream {
+pub(crate) fn order(number: u32) -> ReceivedStream {
     ReceivedStream::new(
         Cursor::new(format!("order {number}").into_bytes()),
         "tcp://127.0.0.1:1",
@@ -135,12 +135,12 @@ pub fn order(number: u32) -> ReceivedStream {
 }
 
 /// The Send Port `Out`, its policy what `shaped` makes of none.
-pub fn out(shaped: impl FnOnce(&mut DesignedSendPort)) -> DesignedSendPort {
+pub(crate) fn out(shaped: impl FnOnce(&mut DesignedSendPort)) -> DesignedSendPort {
     port("Out", shaped)
 }
 
 /// The Send Port `name`, its policy what `shaped` makes of none.
-pub fn port(name: &str, shaped: impl FnOnce(&mut DesignedSendPort)) -> DesignedSendPort {
+pub(crate) fn port(name: &str, shaped: impl FnOnce(&mut DesignedSendPort)) -> DesignedSendPort {
     let mut port = DesignedSendPort {
         name: name.to_string(),
         send_locations: Vec::new(),
@@ -163,7 +163,7 @@ pub fn port(name: &str, shaped: impl FnOnce(&mut DesignedSendPort)) -> DesignedS
 /// A Send Port's policy that lets its Messages through one at a time, all
 /// of them one sequence, a failure doing what `on_failure` says: the set it
 /// names is `InOrder` and the failure its words.
-pub fn in_order(on_failure: OnFailure) -> impl FnOnce(&mut DesignedSendPort) {
+pub(crate) fn in_order(on_failure: OnFailure) -> impl FnOnce(&mut DesignedSendPort) {
     move |port| {
         port.correlation = Some(match on_failure {
             OnFailure::Block => IN_ORDER.to_string(),
@@ -177,7 +177,7 @@ const IN_ORDER: &str = "InOrder";
 
 /// The sequences of `ports` that name a set: each Port's own, one for all
 /// its Messages.
-pub fn points(ports: &[DesignedSendPort]) -> Vec<Point> {
+pub(crate) fn points(ports: &[DesignedSendPort]) -> Vec<Point> {
     ports
         .iter()
         .filter_map(|port| {
@@ -201,7 +201,7 @@ pub fn points(ports: &[DesignedSendPort]) -> Vec<Point> {
 
 /// The `[tuning]` the tests' nodes send by: a lease and a scan short
 /// enough for a test to see a claim lapse and be taken up.
-pub fn quick() -> Tuning {
+pub(crate) fn quick() -> Tuning {
     Tuning {
         send_lease: Duration::from_millis(300),
         send_scan: Duration::from_millis(20),
@@ -211,24 +211,24 @@ pub fn quick() -> Tuning {
 
 /// The retry guard the tests' program links, as `xmip-service` links it
 /// (`Linked::retry`).
-pub fn retry_guard(tries: u32, backoff: Duration) -> Box<dyn resilience::Guard> {
+pub(crate) fn retry_guard(tries: u32, backoff: Duration) -> Box<dyn resilience::Guard> {
     Box::new(retry::Retry::new(tries, backoff))
 }
 
 /// Each of `ports`' guards, as a node builds them as it starts: a Send
 /// Port's `retry` the retry guard.
-pub fn guards(ports: &[DesignedSendPort]) -> SendGuards {
+pub(crate) fn guards(ports: &[DesignedSendPort]) -> SendGuards {
     xmip_core_runtime::sending::guards(ports, Some(retry_guard)).expect("the retry guard linked")
 }
 
 /// The node at `node` sending `Out` to `far` by `port`.
-pub fn sender(node: String, far: FarEnd, port: DesignedSendPort) -> Sender {
+pub(crate) fn sender(node: String, far: FarEnd, port: DesignedSendPort) -> Sender {
     senders(node, vec![(far, port)], Vec::new())
 }
 
 /// The node at `node` sending each Send Port to its far end, by its
 /// policy, with the Send Port Groups `groups`.
-pub fn senders(
+pub(crate) fn senders(
     node: String,
     ports: Vec<(FarEnd, DesignedSendPort)>,
     groups: Vec<SendPortGroup>,
@@ -253,7 +253,7 @@ pub fn senders(
 
 /// How each pass of a send ended, by Journey, in the order they ended.
 #[derive(Default)]
-pub struct Told(Mutex<Vec<(JourneyId, &'static str)>>);
+pub(crate) struct Told(Mutex<Vec<(JourneyId, &'static str)>>);
 
 impl Told {
     fn tell(&self, departure: &Departure, ended: &Ended) {
@@ -275,24 +275,24 @@ impl Told {
     }
 
     /// Wait, bounded, until `id`'s send ended as `said`.
-    pub fn wait_for(&self, id: JourneyId, said: &'static str) {
+    pub(crate) fn wait_for(&self, id: JourneyId, said: &'static str) {
         until(|| self.has(id, said), &format!("{id} {said}"));
     }
 }
 
 /// A gate a test opens once: whatever waits on it goes on.
 #[derive(Default)]
-pub struct Gate(Mutex<bool>, Condvar);
+pub(crate) struct Gate(Mutex<bool>, Condvar);
 
 impl Gate {
-    pub fn wait(&self) {
+    pub(crate) fn wait(&self) {
         let mut open = self.0.locked();
         while !*open {
             open = self.1.wait(open).unwrap_or_else(PoisonError::into_inner);
         }
     }
 
-    pub fn open(&self) {
+    pub(crate) fn open(&self) {
         *self.0.locked() = true;
         self.1.notify_all();
     }
@@ -300,7 +300,7 @@ impl Gate {
 
 /// Whether another node could take a claim on `id` now — given back at
 /// once where it could.
-pub fn free(storage: &dyn XmipStorage, id: JourneyId) -> bool {
+pub(crate) fn free(storage: &dyn XmipStorage, id: JourneyId) -> bool {
     let other = configure::fixture::test_cluster().node_scope(1);
     let taken = storage
         .claim(id, &other, id.value() ^ 0xf1ee, Duration::from_secs(30))
@@ -309,7 +309,7 @@ pub fn free(storage: &dyn XmipStorage, id: JourneyId) -> bool {
 }
 
 /// Wait, bounded and never a sleep, until `holds`.
-pub fn until(holds: impl Fn() -> bool, what: &str) {
+pub(crate) fn until(holds: impl Fn() -> bool, what: &str) {
     let deadline = Instant::now() + PATIENCE;
     while !holds() {
         assert!(Instant::now() < deadline, "never: {what}");
@@ -320,7 +320,7 @@ pub fn until(holds: impl Fn() -> bool, what: &str) {
 /// The send step of `runtime` dispatching while `run` runs, closed after —
 /// also where `run` fails, so a failing test fails rather than waits: what
 /// `run` returns, and how long the close took.
-pub fn dispatching<T>(runtime: &Runtime<'_>, run: impl FnOnce(&Told) -> T) -> (T, Duration) {
+pub(crate) fn dispatching<T>(runtime: &Runtime<'_>, run: impl FnOnce(&Told) -> T) -> (T, Duration) {
     let told = Told::default();
     let tell = |departure: &Departure, ended: &Ended| told.tell(departure, ended);
     let tell = &tell;
@@ -345,7 +345,7 @@ impl Drop for Closing<'_, '_> {
 }
 
 /// The Journey `id` as the Ledger keeps it.
-pub fn journey(storage: &dyn XmipStorage, id: JourneyId) -> Journey {
+pub(crate) fn journey(storage: &dyn XmipStorage, id: JourneyId) -> Journey {
     let record = storage
         .read_journey(id)
         .expect("read")
@@ -354,19 +354,19 @@ pub fn journey(storage: &dyn XmipStorage, id: JourneyId) -> Journey {
 }
 
 /// The Messages waiting in `Out`'s queue, oldest first.
-pub fn waiting(runtime: &Runtime<'_>) -> Vec<JourneyId> {
+pub(crate) fn waiting(runtime: &Runtime<'_>) -> Vec<JourneyId> {
     waiting_in(runtime, "Out")
 }
 
 /// The Messages waiting in the queue of the Send Port `port`, oldest first.
-pub fn waiting_in(runtime: &Runtime<'_>, port: &str) -> Vec<JourneyId> {
+pub(crate) fn waiting_in(runtime: &Runtime<'_>, port: &str) -> Vec<JourneyId> {
     let queue = runtime.send.queue(&Subscriber::SendPort(port.to_string()));
     let read = runtime.storage.read_held(queue, 0, 64).expect("read");
     read.held.iter().map(|held| held.hold.journey).collect()
 }
 
 /// What the far end took, as text.
-pub fn took(taken: &Mutex<Vec<Vec<u8>>>) -> Vec<String> {
+pub(crate) fn took(taken: &Mutex<Vec<Vec<u8>>>) -> Vec<String> {
     taken
         .locked()
         .iter()
@@ -374,7 +374,7 @@ pub fn took(taken: &Mutex<Vec<Vec<u8>>>) -> Vec<String> {
         .collect()
 }
 
-pub fn refusing(why: &'static str, retryable: bool) -> Answer {
+pub(crate) fn refusing(why: &'static str, retryable: bool) -> Answer {
     Box::new(move |_| {
         Err(TransportError {
             message: why.to_string(),
@@ -383,11 +383,11 @@ pub fn refusing(why: &'static str, retryable: bool) -> Answer {
     })
 }
 
-pub fn taking() -> Answer {
+pub(crate) fn taking() -> Answer {
     Box::new(|_| Ok(()))
 }
 
-pub fn onward() -> [route::Subscription; 1] {
+pub(crate) fn onward() -> [route::Subscription; 1] {
     [subscription(
         "onward",
         "xmip.transport.mechanism = 'circumstance'",

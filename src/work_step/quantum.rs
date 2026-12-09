@@ -13,7 +13,7 @@
 //! those taken up kept ready, its read stopped on the first it read.
 
 use std::collections::HashSet;
-use std::panic::{self, AssertUnwindSafe};
+use std::panic::AssertUnwindSafe;
 
 use persist::storage::{Held, Watched};
 use xcore::lock::Locked;
@@ -274,9 +274,10 @@ impl Offering<'_, '_, '_> {
             };
             if self.sequenced {
                 // Its turn on this thread, which outlives a panic in it as
-                // the pool's threads do: the guard gives its place back.
+                // the pool's threads do: the guard gives its place back, and
+                // what the panic said is told and counted.
                 let turned = || settled((runtime, pickup), (running, at), (&held, owning));
-                let _ = panic::catch_unwind(AssertUnwindSafe(turned));
+                xcore::told::caught(AssertUnwindSafe(turned), "a sequenced Message's turn");
             } else {
                 take(self.pool, (runtime, pickup), (running, at), (held, owning));
             }

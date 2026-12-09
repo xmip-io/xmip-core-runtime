@@ -11,7 +11,11 @@
 //! `loaded_module.rs` opens and holds, this one asks. Every `unsafe` block
 //! below names the invariant that makes it sound, for the same reasons that
 //! file gives.
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "the contract trait is called through a module's table (header \
+              section 12), in the runtime's one C boundary folder (ADR-0050)"
+)]
 
 use std::ffi::c_void;
 
@@ -20,7 +24,7 @@ use abi::{Expectation, ModuleDescriptor};
 use codec::cursor::Cursor;
 
 use crate::ffi::lifecycle::{self, Lifecycle};
-use crate::ffi::loaded_module::{LoadedModule, read_str};
+use crate::ffi::loaded_module::{LoadedModule, lent_text, read_str};
 
 /// The trait this file drives, as `descriptor.module` spells it (ADR-0011).
 pub const CONTRACT: &str = "contract";
@@ -51,6 +55,7 @@ impl Verdict {
 
 /// The contract table of one loaded module, borrowed for as long as the
 /// module is held.
+#[derive(Debug)]
 pub struct LoadedContract<'a> {
     module: &'a LoadedModule,
     table: &'a ContractVtable,
@@ -108,10 +113,7 @@ impl<'a> LoadedContract<'a> {
             .table
             .load
             .ok_or_else(|| format!("{} carries no load", self.descriptor()))?;
-        let named = Str {
-            ptr: descriptor.as_ptr(),
-            len: descriptor.len(),
-        };
+        let named = Str::new(descriptor);
         let mut contract: *mut c_void = std::ptr::null_mut();
 
         // SAFETY: `descriptor` outlives the call and the module copies what
@@ -169,6 +171,7 @@ unsafe fn source_read(ctx: *mut c_void, buf: *mut u8, len: usize) -> i64 {
 /// One bound contract. Released through the module that produced it — an
 /// opaque handle is meaningless to anyone else, and no allocator is shared
 /// across the boundary (specification section 4).
+#[derive(Debug)]
 pub struct BoundContract<'a> {
     of: &'a LoadedContract<'a>,
     handle: *mut c_void,
@@ -220,17 +223,16 @@ impl BoundContract<'_> {
     #[must_use]
     pub fn implies(&self, key: &str) -> Option<String> {
         let implies = self.of.table.implies?;
-        let asked = Str {
-            ptr: key.as_ptr(),
-            len: key.len(),
-        };
+        let asked = Str::new(key);
         let mut answer = Str::empty();
 
         // SAFETY: `key` outlives the call; `answer` is a live local. What
         // comes back is lent until the module's next call and copied here.
         let told = unsafe { implies(self.of.module.state(), self.handle, asked, &raw mut answer) };
 
-        (told == status::OK).then(|| read_str(answer))
+        // SAFETY: what the module wrote into `answer`, lent until its next
+        // call on this instance, and copied before any.
+        (told == status::OK).then(|| unsafe { read_str(answer) })
     }
 }
 
@@ -258,8 +260,10 @@ fn read_diagnostics(first: *const Diagnostic, count: usize) -> Vec<String> {
 
     run.iter()
         .map(|found| {
-            let location = read_str(found.location);
-            let message = read_str(found.message);
+            // SAFETY: each is lent with the run, until the next call.
+            let location = unsafe { lent_text(found.location) };
+            // SAFETY: as `location`.
+            let message = unsafe { lent_text(found.message) };
 
             if location.is_empty() {
                 format!("[{}] {message}", found.code)
@@ -273,6 +277,7 @@ fn read_diagnostics(first: *const Diagnostic, count: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
     use std::path::PathBuf;
 
     /// Where the real module is. `XMIP_MODULE_LIBRARY` first; else where
@@ -303,8 +308,9 @@ mod tests {
     fn open() -> LoadedModule {
         let library = contract_library();
 
-        assert!(
-            library.exists(),
+        assert_matches!(
+            library.try_exists(),
+            Ok(true),
             "no module library at {}. Build one — cargo build in \
              test/core/module — or set XMIP_MODULE_LIBRARY to \
              a conforming contract module.",
@@ -332,8 +338,9 @@ mod tests {
     fn the_capability_that_did_not_ask_for_it_refuses_it_naming_the_field() {
         let library = contract_library();
 
-        assert!(
-            library.exists(),
+        assert_matches!(
+            library.try_exists(),
+            Ok(true),
             "build the module first: {}",
             library.display()
         );
@@ -353,8 +360,9 @@ mod tests {
     fn a_trait_generation_apart_is_refused_naming_trait_major() {
         let library = contract_library();
 
-        assert!(
-            library.exists(),
+        assert_matches!(
+            library.try_exists(),
+            Ok(true),
             "build the module first: {}",
             library.display()
         );

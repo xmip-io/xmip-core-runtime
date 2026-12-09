@@ -23,7 +23,7 @@ static LIVE: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
 const ENDING: Duration = Duration::from_secs(5);
 
 /// A child doing what it was started for, and what it says, line by line.
-pub struct ChildProcess {
+pub(crate) struct ChildProcess {
     process: Child,
     /// Held open while the test lives; closed, the child ends.
     input: Option<ChildStdin>,
@@ -33,7 +33,7 @@ pub struct ChildProcess {
 
 impl ChildProcess {
     /// This test program started again as a child doing `what` in `place`.
-    pub fn start(what: &str, place: &Path) -> Self {
+    pub(crate) fn start(what: &str, place: &Path) -> Self {
         let mut process = Command::new(std::env::current_exe().expect("this program"))
             .args(["child", "--exact", "--nocapture", "--test-threads=1"])
             .env(CHILD, what)
@@ -63,17 +63,17 @@ impl ChildProcess {
     }
 
     /// Whether the child `id` was started and not yet waited for.
-    pub fn is_live(id: u32) -> bool {
+    pub(crate) fn is_live(id: u32) -> bool {
         live().contains(&id)
     }
 
     /// The child's process identifier.
-    pub fn id(&self) -> u32 {
+    pub(crate) fn id(&self) -> u32 {
         self.process.id()
     }
 
     /// What follows `opening` in the next line the child says with it.
-    pub fn heard(&self, opening: &str, within: Duration) -> String {
+    pub(crate) fn heard(&self, opening: &str, within: Duration) -> String {
         let deadline = Instant::now() + within;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -89,7 +89,7 @@ impl ChildProcess {
     }
 
     /// The child killed, and every line it said before it died.
-    pub fn killed(mut self) -> Vec<String> {
+    pub(crate) fn killed(mut self) -> Vec<String> {
         self.end();
         // Its output closed with it, so this ends once what it said is read.
         self.lines.iter().collect()
@@ -97,7 +97,7 @@ impl ChildProcess {
 
     /// The child's input closed, as the test program's end closes it, and
     /// how the child ended; none if it did not end within [`ENDING`].
-    pub fn closed(&mut self) -> Option<ExitStatus> {
+    pub(crate) fn closed(&mut self) -> Option<ExitStatus> {
         drop(self.input.take());
         let deadline = Instant::now() + ENDING;
         while Instant::now() < deadline {
@@ -144,7 +144,7 @@ fn live() -> std::sync::MutexGuard<'static, BTreeSet<u32>> {
 
 /// In a child: the process ended when the test that started it closes its
 /// input — on purpose, or because the test program ended however it did.
-pub fn ending_with_its_test() {
+pub(crate) fn ending_with_its_test() {
     std::thread::spawn(|| {
         let _ = std::io::stdin().lines().count();
         std::process::exit(0);

@@ -41,13 +41,18 @@
 //! every callback this host hands a module (`host_table.rs`) runs its body
 //! through `abi::guarded`, the boundary's one guard, and answers a panic in
 //! words its type has.
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "the loader opens a module's library and calls through its table \
+              (ADR-0057), in the runtime's one C boundary folder (ADR-0050)"
+)]
 
+use std::borrow::Cow;
 #[cfg(feature = "dynamic-loading")]
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
-use abi::ffi::{CreateModuleFn, Host, Module, Str, status};
+use abi::ffi::{CreateModuleFn, Host, Module, Slice, Str, status};
 #[cfg(feature = "dynamic-loading")]
 use abi::{Expectation, accepts};
 use abi::{ModuleDescriptor, XMIP_ENTRYPOINT};
@@ -59,38 +64,64 @@ use crate::ffi::host_table::{Heard, host_table};
 // Reading what the module lent us.
 // ----------------------------------------------------------------------
 
+/// The bytes a module lent in `slice`, for as long as it lends them: the
+/// runtime's one reading of a borrowed range, empty for `{ NULL, 0 }`.
+///
+/// # Safety
+///
+/// `slice` is what a module lent across the boundary, or the host's own:
+/// `ptr..ptr + len` readable and unchanged for `'a`, which header section 2
+/// promises for the call it arrived in.
+pub(crate) unsafe fn lent(slice: Slice<'_>) -> &[u8] {
+    if slice.ptr.is_null() || slice.len == 0 {
+        return &[];
+    }
+    // SAFETY: the caller's promise, above.
+    unsafe { std::slice::from_raw_parts(slice.ptr, slice.len) }
+}
+
+/// The text a module lent in `text`, for as long as it lends it. Lossy
+/// rather than check-and-refuse: a name that is not UTF-8 is refused by the
+/// compatibility rule anyway, and mangling it into the refusal beats refusing
+/// to print the name at all.
+///
+/// # Safety
+///
+/// As [`lent`].
+pub(crate) unsafe fn lent_text(text: Str<'_>) -> Cow<'_, str> {
+    // SAFETY: the caller's promise, which is `lent`'s.
+    String::from_utf8_lossy(unsafe { lent(text.as_slice()) })
+}
+
 /// Copy a borrowed `XmipStr` into the host's own memory.
 ///
 /// Specification section 4: anything passed across is borrowed for the
 /// duration of one call, so a host that needs it longer copies it. Every
-/// string this crate reads out of a module is copied here, at the call it
+/// string this crate keeps out of a module is copied here, at the call it
 /// arrived in, which is what lets a [`LoadedModule`] outlive any single call
 /// and what makes unloading sound at the end — no borrowed pointer into the
 /// library is still held when it closes.
-pub(crate) fn read_str(text: Str) -> String {
-    if text.ptr.is_null() || text.len == 0 {
-        return String::new();
-    }
-
-    // SAFETY: `text` is a field of a struct the module filled during a call
-    // that has just returned, and the header guarantees ptr..ptr+len for that
-    // call. The bytes are copied before this returns, so nothing outlives it.
-    // Lossy rather than check-and-refuse: a name that is not UTF-8 is refused
-    // by the compatibility rule anyway, and mangling it into the refusal
-    // beats refusing to print the name at all.
-    let bytes = unsafe { std::slice::from_raw_parts(text.ptr, text.len) };
-
-    String::from_utf8_lossy(bytes).into_owned()
+///
+/// # Safety
+///
+/// As [`lent`].
+pub(crate) unsafe fn read_str(text: Str<'_>) -> String {
+    // SAFETY: the caller's promise, which is `lent`'s.
+    unsafe { lent_text(text) }.into_owned()
 }
 
-fn read_descriptor(module: &Module) -> ModuleDescriptor {
+fn read_descriptor(module: &Module<'_>) -> ModuleDescriptor {
     let wire = &module.descriptor;
+    // SAFETY: the names are fields of the struct the module filled during
+    // the entrypoint's call, which has just returned; the header lends them
+    // for the instance's life, and each is copied here.
+    let name = |text| unsafe { read_str(text) };
 
     ModuleDescriptor {
         abi_version: wire.abi_version,
-        provider: read_str(wire.provider),
-        module: read_str(wire.module),
-        standard: read_str(wire.standard),
+        provider: name(wire.provider),
+        module: name(wire.module),
+        standard: name(wire.standard),
         trait_major: wire.trait_major,
         trait_minor: wire.trait_minor,
         module_major: wire.module_major,
@@ -143,12 +174,14 @@ cfg_select! {
 pub struct LoadedModule {
     path: PathBuf,
     descriptor: ModuleDescriptor,
-    module: Module,
+    /// `'static` because nothing it lends is kept: its names are copied as
+    /// it is created and its last error as it is asked (`read_str`).
+    module: Module<'static>,
     /// The table the module was created with, and what its `ctx` lends:
     /// never read again, kept so both outlive the instance (header section
     /// 7) and dropped after `destroy`.
     #[expect(dead_code, reason = "held so the host table outlives the instance")]
-    host: Box<Host>,
+    host: Box<Host<'static>>,
     #[expect(
         dead_code,
         reason = "held so the log the table lends outlives the instance"
@@ -216,7 +249,7 @@ impl LoadedModule {
     #[cfg(feature = "dynamic-loading")]
     fn accepted(instance: Result<Self, Refused>, expected: &Expectation) -> Result<Self, String> {
         let loaded = instance.map_err(|refused| refused.sentence)?;
-        accepts(&loaded.descriptor, expected)?;
+        accepts(&loaded.descriptor, expected).map_err(|refusal| refusal.to_string())?;
         crate::ffi::lifecycle::head(&loaded)?;
         Ok(loaded)
     }
@@ -250,7 +283,7 @@ impl LoadedModule {
         // for every `Option<extern "C" fn>` — which is how the host can tell
         // an untouched `*out` from a filled one. Header section 7 leaves
         // `*out` untouched on a refusal.
-        let mut module: Module = unsafe { std::mem::zeroed() };
+        let mut module: Module<'static> = unsafe { std::mem::zeroed() };
 
         // SAFETY: `host` is boxed and kept beside the instance, so it
         // outlives the module, and its three callbacks are `'static` items
@@ -309,13 +342,14 @@ impl LoadedModule {
     /// instance, borrowed until the next call and therefore copied here.
     #[must_use]
     pub fn last_error(&self) -> String {
-        match self.module.last_error {
-            // SAFETY: `state` is the module's own, handed back untouched, and
-            // what comes back is valid until the next call on this instance —
-            // `read_str` copies it before this returns.
-            Some(ask) => read_str(unsafe { ask(self.module.state) }),
-            None => String::new(),
-        }
+        let Some(ask) = self.module.last_error else {
+            return String::new();
+        };
+        // SAFETY: `state` is the module's own, handed back untouched.
+        let said = unsafe { ask(self.module.state) };
+        // SAFETY: what comes back is valid until the next call on this
+        // instance, and `read_str` copies it before this returns.
+        unsafe { read_str(said) }
     }
 }
 

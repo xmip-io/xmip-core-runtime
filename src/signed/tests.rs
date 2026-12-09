@@ -64,9 +64,9 @@ fn swapped(path: &Path, issuer: &Issuer) {
 }
 
 /// The pin the node at `path` holds.
-fn pin(path: &Path) -> configure::signed::Pin {
+fn pin(path: &Path) -> signed::Pin {
     let text = std::fs::read_to_string(signed::pin_at(path)).expect("pinned");
-    configure::signed::Pin::read(&text).expect("reads")
+    signed::Pin::read(&text).expect("reads")
 }
 
 /// `file`'s serial.

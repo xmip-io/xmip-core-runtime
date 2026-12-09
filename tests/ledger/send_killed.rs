@@ -42,7 +42,7 @@ pub(super) fn receive_saying(
 
 /// The child that publishes, claiming each Message for its own send, and
 /// is killed before it sends any: it never dispatches.
-pub fn publish_until_killed(storage: &Arc<dyn XmipStorage>) {
+pub(crate) fn publish_until_killed(storage: &Arc<dyn XmipStorage>) {
     let (far, _) = FarEnd::answering(Box::new(|_| Ok(())));
     let sending = sender(node(), far, out(|_| {}));
     on_node(storage, (CHUNK, &onward()), sending, receive_saying);
@@ -50,7 +50,7 @@ pub fn publish_until_killed(storage: &Arc<dyn XmipStorage>) {
 
 /// The child that sends, its far end taking each Stream and never
 /// answering, killed mid-send.
-pub fn send_until_killed(storage: &Arc<dyn XmipStorage>) {
+pub(crate) fn send_until_killed(storage: &Arc<dyn XmipStorage>) {
     let (far, _) = FarEnd::answering(Box::new(|bytes| {
         say(&format!("sending {}", String::from_utf8_lossy(bytes)));
         loop {

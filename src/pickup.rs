@@ -441,7 +441,7 @@ mod tests {
         }
         let standing = &pickup.standing()[0];
         assert_eq!((standing.held, standing.picked_up), (3, 1));
-        assert_eq!(standing.state, observe::PauseState::Paused);
+        assert_eq!(standing.state, PauseState::Paused);
         assert!(
             pickup.released(Duration::ZERO, 8).is_empty(),
             "nothing let go"
@@ -483,7 +483,7 @@ mod tests {
 
         let after = opened(storage);
         let standing = &after.standing()[0];
-        assert_eq!(standing.state, observe::PauseState::Paused, "still paused");
+        assert_eq!(standing.state, PauseState::Paused, "still paused");
         assert_eq!((standing.held, standing.by.as_str()), (2, "alice"));
         after.act("orders", Act::Resume, "alice").expect("resumed");
         let released = after.released(Duration::ZERO, 8);
@@ -541,7 +541,7 @@ mod tests {
             .act("orders", Act::Pause, "alice")
             .expect_err("not taken");
         assert!(refused.starts_with("FAILED"), "{refused}");
-        assert_eq!(pickup.standing()[0].state, observe::PauseState::Active);
+        assert_eq!(pickup.standing()[0].state, PauseState::Active);
         assert_eq!(route(&pickup, &storage, "one"), 0, "not held: not paused");
     }
 

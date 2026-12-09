@@ -14,7 +14,12 @@
 //!
 //! The third of the files in this crate that cross the boundary inward;
 //! every `unsafe` block names the invariant that makes it sound.
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "the work process trait is called through a module's table \
+              (header section 13), in the runtime's one C boundary folder \
+              (ADR-0050)"
+)]
 
 use std::sync::Arc;
 
@@ -24,7 +29,7 @@ use process::form::{self, read_acts, write_turn};
 use process::{Act, Declared, Event, Flow, Instance, Refused};
 
 use crate::ffi::lifecycle::{self, Started};
-use crate::ffi::loaded_module::LoadedModule;
+use crate::ffi::loaded_module::{LoadedModule, lent};
 
 /// The trait this file drives, as `descriptor.module` spells it: the work
 /// process capability's word, as a manifest writes it.
@@ -42,6 +47,7 @@ const FIRST_ROOM: usize = 4096;
 
 /// A loaded Work Process unit's module, started once and shared by every
 /// flow taken from it: stopped, then destroyed, when the last lets it go.
+#[derive(Debug)]
 pub struct UnitModule(Started);
 
 // SAFETY: header section 13 - a work process module keeps nothing between
@@ -70,6 +76,7 @@ impl UnitModule {
 }
 
 /// A loaded unit's flow: its module held while any turn may still ask it.
+#[derive(Debug)]
 pub struct LoadedFlow {
     module: Arc<UnitModule>,
     table: *const WorkProcessVtable,
@@ -109,10 +116,7 @@ impl LoadedFlow {
         let Some(declared) = (unsafe { (*table).declared }) else {
             return Err(format!("{descriptor} carries no 'declared'"));
         };
-        let mut out = Slice {
-            ptr: std::ptr::null(),
-            len: 0,
-        };
+        let mut out = Slice::empty();
         // SAFETY: `state` is the module's own; `out` is ours for the call.
         let answer = unsafe { declared(module.state(), &raw mut out) };
         if answer != status::OK || out.ptr.is_null() {
@@ -120,10 +124,11 @@ impl LoadedFlow {
                 "{descriptor} did not say what it declares: {answer}"
             ));
         }
-        // SAFETY: header section 13 — borrowed until destroy; copied now.
-        let bytes = unsafe { std::slice::from_raw_parts(out.ptr, out.len) }.to_vec();
+        // SAFETY: header section 13 — borrowed until destroy, and read
+        // whole here.
+        let bytes = unsafe { lent(out) };
         let declared =
-            form::read::<Declared>(&bytes).map_err(|why| format!("{descriptor}: {why}"))?;
+            form::read::<Declared>(bytes).map_err(|why| format!("{descriptor}: {why}"))?;
         Ok(Self {
             module: unit,
             table,
@@ -136,10 +141,7 @@ impl LoadedFlow {
         let Some(advance) = (unsafe { (*self.table).advance }) else {
             return Err("the unit carries no 'advance'".to_string());
         };
-        let turn = Slice {
-            ptr: bytes.as_ptr(),
-            len: bytes.len(),
-        };
+        let turn = Slice::new(bytes);
         let mut room = vec![0u8; FIRST_ROOM];
         loop {
             let mut written = 0usize;

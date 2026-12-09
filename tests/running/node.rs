@@ -24,12 +24,12 @@ thread_local! {
 
 /// The node each transport this test's thread built was given, since
 /// [`count_anew`]: one entry a transport built.
-pub fn given() -> Vec<String> {
+pub(crate) fn given() -> Vec<String> {
     GIVEN.with(|nodes| nodes.borrow().clone())
 }
 
 /// What this test's thread built forgotten.
-pub fn count_anew() {
+pub(crate) fn count_anew() {
     GIVEN.with(|nodes| nodes.borrow_mut().clear());
 }
 
@@ -47,7 +47,7 @@ fn counted<T: Configured + Send + Sync + 'static>(
 /// beside the configuration at `file`: `RocksDB` on disk for the runtime
 /// database, `SQLite` in memory for the administration and the audit
 /// databases.
-pub fn linked(file: &Path) -> Linked {
+pub(crate) fn linked(file: &Path) -> Linked {
     static PLACES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let place = file.parent().expect("its directory").join(format!(
         "ledger-{}",
@@ -88,7 +88,7 @@ filter = "xmip.transport.mechanism = 'circumstance'"
 "#;
 
 /// The test cluster's first node, and its scope.
-pub fn first() -> (String, String) {
+pub(crate) fn first() -> (String, String) {
     let cluster = configure::fixture::test_cluster();
     let node = cluster.node(0).name.clone();
     let scope = format!("xmip:///{}/node/{node}", cluster.name);
@@ -97,7 +97,7 @@ pub fn first() -> (String, String) {
 
 /// The test cluster's first node takes both ends of the Application: a
 /// tcp Receive Location on `receive`, and a tcp Send Port to `far`.
-pub fn node(receive: &str, far: &str) -> String {
+pub(crate) fn node(receive: &str, far: &str) -> String {
     let cluster = configure::fixture::test_cluster();
     let (node, _) = first();
     format!(
@@ -132,7 +132,7 @@ address = "tcp://{far}"
 
 /// [`node`], its Send Port `Out` stating `policy` — its `retry`, its
 /// `correlation` and the rest, one key a line.
-pub fn node_sending(receive: &str, far: &str, policy: &str) -> String {
+pub(crate) fn node_sending(receive: &str, far: &str, policy: &str) -> String {
     node(receive, far).replace(
         "[[xmip_applications.send_ports]]\nname = \"Out\"\n",
         &format!("[[xmip_applications.send_ports]]\nname = \"Out\"\n{policy}\n"),
@@ -142,7 +142,9 @@ pub fn node_sending(receive: &str, far: &str, policy: &str) -> String {
 /// A test Storage node at `place`, its key-encryption key in memory and
 /// so as new as the node: a database already at `place` was sealed under
 /// a key that ended with whatever opened it.
-pub fn test_storage(place: &Path) -> persist::storage::Embedded<rocksdb::RocksDb, sqlite::Sqlite> {
+pub(crate) fn test_storage(
+    place: &Path,
+) -> persist::storage::Embedded<rocksdb::RocksDb, sqlite::Sqlite> {
     let keys = secret::Held::new(secret::fixture::Memory::default());
     persist::storage::Embedded::open(
         rocksdb::RocksDb::open(place).expect("the runtime database"),
@@ -156,13 +158,13 @@ pub fn test_storage(place: &Path) -> persist::storage::Embedded<rocksdb::RocksDb
 
 /// `configuration` written in `base`, a test's own folder, and its path:
 /// `node.xmip` in the configuration folder (`fixture::configuration_folder`).
-pub fn written(base: &Path, configuration: &str) -> PathBuf {
+pub(crate) fn written(base: &Path, configuration: &str) -> PathBuf {
     let path = xmip_core_runtime::fixture::configuration_folder(base).join("node.xmip");
     xmip_core_runtime::fixture::write_signed(&path, configuration);
     path
 }
 
-pub fn path_text(path: &Path) -> &str {
+pub(crate) fn path_text(path: &Path) -> &str {
     path.to_str().expect("a UTF-8 path")
 }
 
@@ -173,7 +175,7 @@ pub fn path_text(path: &Path) -> &str {
 /// # Panics
 ///
 /// Where the node did not take it.
-pub fn deliver(sender: &dyn Transport, target: &str, payload: &[u8]) {
+pub(crate) fn deliver(sender: &dyn Transport, target: &str, payload: &[u8]) {
     sender
         .send(target, payload)
         .unwrap_or_else(|failed| panic!("nothing took it at {target}: {failed:?}"));

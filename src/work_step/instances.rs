@@ -41,7 +41,7 @@ pub const INSTANCE_PAGE: u32 = 100;
 
 /// What an Instance is said to be once an operator dismissed the Message
 /// that failed it: ended, failed.
-pub const DISMISSED: &str = "dismissed";
+pub(super) const DISMISSED: &str = "dismissed";
 
 /// What a node publishes of one Work Process it runs, kept between
 /// publications.

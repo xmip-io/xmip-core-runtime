@@ -208,7 +208,7 @@ mod tests {
             "operations",
             vec![configure::PartyIdentity::new(
                 "peer-credentials",
-                xcore::Purpose::Receive,
+                Purpose::Receive,
                 r"CORP\jane",
             )],
         )];

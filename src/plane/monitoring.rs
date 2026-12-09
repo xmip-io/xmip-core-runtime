@@ -24,11 +24,11 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use observe::Publication;
 use xcluster::{Member, Membership};
+use xcore::ending::Ends;
 use xcore::lock::Locked;
 use xcore::wake::Revision;
 
@@ -55,7 +55,7 @@ pub type Reaching = Box<dyn Fn(&Member) -> Reach + Send + Sync>;
 #[derive(Default)]
 pub struct Monitoring {
     shared: Arc<Shared>,
-    threads: Mutex<Vec<JoinHandle<()>>>,
+    threads: Mutex<Vec<Ends<()>>>,
 }
 
 /// What the gathering's threads share.
@@ -104,17 +104,17 @@ impl Monitoring {
         if self.shared.stopping() || self.shared.members.set(Arc::clone(&members)).is_err() {
             return Ok(());
         }
+        let named = |name: &str| std::thread::Builder::new().name(name.to_string());
+        let unstarted = |error| format!("the monitoring node's gathering did not start: {error}");
         let shared = Arc::clone(&self.shared);
-        let following = std::thread::Builder::new()
-            .name("xmip-monitoring-members".to_string())
-            .spawn(move || followed(&shared, (&root, &by), &*members, &*reach))
-            .map_err(|error| format!("the monitoring node's gathering did not start: {error}"))?;
+        let following = Ends::spawn(named("xmip-monitoring-members"), move || {
+            followed(&shared, (&root, &by), &*members, &*reach);
+        })
+        .map_err(unstarted)?;
         threads.push(following);
         let shared = Arc::clone(&self.shared);
-        let posting = std::thread::Builder::new()
-            .name("xmip-monitoring-post".to_string())
-            .spawn(move || posted(&shared))
-            .map_err(|error| format!("the monitoring node's gathering did not start: {error}"))?;
+        let posting = Ends::spawn(named("xmip-monitoring-post"), move || posted(&shared))
+            .map_err(unstarted)?;
         threads.push(posting);
         Ok(())
     }
@@ -129,17 +129,14 @@ impl Monitoring {
         if let Some(members) = shared.members.get() {
             members.moved().wake();
         }
-        if let Some(current) = shared.current.locked().take() {
+        let current = shared.current.locked().take();
+        if let Some(current) = current {
             current.wake();
         }
         let until = Instant::now() + ENDS;
-        for thread in std::mem::take(&mut *self.threads.locked()) {
-            while !thread.is_finished() && Instant::now() < until {
-                std::thread::sleep(Duration::from_micros(200));
-            }
-            if thread.is_finished() {
-                let _ = thread.join();
-            }
+        let threads = std::mem::take(&mut *self.threads.locked());
+        for thread in threads {
+            thread.joined_by(until, "a monitoring node's gathering");
         }
     }
 }

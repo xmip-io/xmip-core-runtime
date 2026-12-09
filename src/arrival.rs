@@ -676,7 +676,7 @@ mod tests {
     fn depart(
         runtime: &Runtime<'_>,
         work: &ReceivedWork,
-        facts: &context::IdentityFacts,
+        facts: &IdentityFacts,
         routing: &route::Routing,
     ) -> Vec<Departed> {
         routing

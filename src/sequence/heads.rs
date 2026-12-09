@@ -39,10 +39,10 @@ use super::queued::Queued;
 mod hand_over;
 
 /// The most Messages kept behind one sequence's head: a page of a queue.
-pub const KEPT: usize = crate::queue_watch::DUE as usize;
+pub(super) const KEPT: usize = crate::queue_watch::DUE as usize;
 
 /// The most Messages kept for one queue.
-pub const MOST: usize = 65_536;
+pub(super) const MOST: usize = 65_536;
 
 /// What a step makes of an entry its read of the queue met ([`Heads::met`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

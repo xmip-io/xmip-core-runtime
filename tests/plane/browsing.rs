@@ -16,14 +16,14 @@ use super::endpoint::surface;
 /// A surface on the endpoint `called` whose follow has reached its node, so
 /// a browser's handshake is bound to it: a web host follows the nodes it
 /// shows before a browser acts.
-pub fn reached(called: &str) -> Remote {
+pub(crate) fn reached(called: &str) -> Remote {
     let surface = surface(called);
-    assert!(surface.wait(0, std::time::Duration::from_secs(5)).reachable);
+    assert!(surface.wait(0, Duration::from_secs(5)).reachable);
     surface
 }
 
 /// A web host's secure listener under `authority`.
-pub fn listening(authority: &Authority) -> SecureListener {
+pub(crate) fn listening(authority: &Authority) -> SecureListener {
     let (certificate, key, anchors) = authority.pem("xmip-web-host");
     SecureListener::listen(Protection::Tls, "127.0.0.1:0", &certificate, &key, &anchors)
         .expect("listening")
@@ -32,7 +32,7 @@ pub fn listening(authority: &Authority) -> SecureListener {
 /// A browser presenting `person`'s certificate under `authority` at
 /// `listener`, kept connected until it is joined; the caller the host's
 /// runtime holds for its session, a handle of the test's own, and the name.
-pub fn browser(
+pub(crate) fn browser(
     listener: &SecureListener,
     authority: &Authority,
     person: &str,
@@ -43,7 +43,7 @@ pub fn browser(
 
 /// The same, with Xmip's own share of the session's start
 /// (`SecureSession::own`).
-pub fn browsed(
+pub(crate) fn browsed(
     listener: &SecureListener,
     authority: &Authority,
     person: &str,

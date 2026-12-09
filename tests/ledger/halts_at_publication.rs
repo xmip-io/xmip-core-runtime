@@ -21,7 +21,7 @@ use super::say;
 struct HaltsAtPublication(Arc<dyn XmipStorage>);
 
 /// `storage` halting every receive at its Publication.
-pub fn halting(storage: Arc<dyn XmipStorage>) -> Arc<dyn XmipStorage> {
+pub(crate) fn halting(storage: Arc<dyn XmipStorage>) -> Arc<dyn XmipStorage> {
     Arc::new(HaltsAtPublication(storage))
 }
 

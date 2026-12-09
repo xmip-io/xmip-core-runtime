@@ -4,7 +4,11 @@
 //! both waited on at once (`WaitForMultipleObjects`), and a file's stamp
 //! and identity. Here because the runtime keeps every unsafe call in this
 //! folder (ADR-0050).
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "the Windows calls a directory watch makes, in the runtime's one \
+              C boundary folder (ADR-0050)"
+)]
 
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
@@ -89,7 +93,10 @@ impl Changes {
 
     /// Nothing: the change notification says the directory changed, never
     /// which file.
-    #[allow(clippy::unused_self)]
+    #[expect(
+        clippy::unused_self,
+        reason = "the same call as the watches that hear which file changed"
+    )]
     pub(crate) const fn heard(&self) -> Vec<transport::Heard> {
         Vec::new()
     }
@@ -174,11 +181,10 @@ pub(crate) fn identity(path: &Path) -> Option<u128> {
 
 impl Drop for Changes {
     fn drop(&mut self) {
-        // SAFETY: both were opened in `new`, nothing waits on them once the
-        // last reference is dropped, and each is closed once, here.
-        unsafe {
-            FindCloseChangeNotification(self.change as HANDLE);
-            CloseHandle(self.ended as HANDLE);
-        }
+        // SAFETY: opened in `new`, nothing waits on it once the last
+        // reference is dropped, and it is closed once, here.
+        unsafe { FindCloseChangeNotification(self.change as HANDLE) };
+        // SAFETY: as the change notification.
+        unsafe { CloseHandle(self.ended as HANDLE) };
     }
 }

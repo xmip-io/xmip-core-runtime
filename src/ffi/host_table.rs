@@ -8,24 +8,33 @@
 //! Every callback runs its body through `abi::guarded`, the boundary's one
 //! guard: unwinding crosses in neither direction (ADR-0012 clause 8;
 //! specification section 6).
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "the callbacks a module calls back into the host through \
+              (header section 6), in the runtime's one C boundary folder \
+              (ADR-0050)"
+)]
 
+use std::borrow::Cow;
 use std::ffi::c_void;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use abi::XMIP_ABI_VERSION;
 use abi::ffi::{Host, Str};
+use xcore::lock::Locked;
 
-use crate::ffi::loaded_module::read_str;
+use crate::ffi::loaded_module::lent_text;
 
 /// The lines a module logs while a probe holds it, each as
 /// `[<level>] <target>: <message>`, which the probe shows. A node hands its
 /// modules none: their lines are discarded, honestly, until routing them
-/// into `xmip-core-observe` is built.
+/// into `xmip-core-observe` is built. Each line is pushed whole, so a lock
+/// a pushing thread panicked under still holds whole lines.
 pub(crate) type Heard = Arc<Mutex<Vec<String>>>;
 
-/// The table, boxed, its `ctx` lending `heard` where one is given.
-pub(crate) fn host_table(heard: Option<&Heard>) -> Box<Host> {
+/// The table, boxed, its `ctx` lending `heard` where one is given; what it
+/// answers is `'static`.
+pub(crate) fn host_table(heard: Option<&Heard>) -> Box<Host<'static>> {
     Box::new(Host {
         abi_version: XMIP_ABI_VERSION,
         ctx: heard.map_or(std::ptr::null_mut(), |heard| {
@@ -51,29 +60,26 @@ unsafe extern "C" fn log(ctx: *mut c_void, level: i32, target: Str, message: Str
         // until after `destroy`; a module calls this only between create
         // and destroy (header section 6).
         let heard = unsafe { &*ctx.cast_const().cast::<Mutex<Vec<String>>>() };
-        let line = format!(
-            "[{}] {}: {}",
-            level_word(level),
-            read_str(target),
-            read_str(message)
-        );
-        heard
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(line);
+        // SAFETY: the module lends it for this call (header section 2), and
+        // the line is written before it returns.
+        let target = unsafe { lent_text(target) };
+        // SAFETY: as `target`.
+        let message = unsafe { lent_text(message) };
+        let line = format!("[{}] {target}: {message}", level_word(level));
+        heard.locked().push(line);
     });
 }
 
 /// Header section 6's level, as the line says it: its name, or its number
 /// where the header names none.
-fn level_word(level: i32) -> String {
+fn level_word(level: i32) -> Cow<'static, str> {
     match level {
-        1 => "Error".to_string(),
-        2 => "Warn".to_string(),
-        3 => "Info".to_string(),
-        4 => "Debug".to_string(),
-        5 => "Trace".to_string(),
-        other => other.to_string(),
+        1 => "Error".into(),
+        2 => "Warn".into(),
+        3 => "Info".into(),
+        4 => "Debug".into(),
+        5 => "Trace".into(),
+        other => other.to_string().into(),
     }
 }
 
@@ -85,6 +91,6 @@ unsafe extern "C" fn never_cancelled(_ctx: *mut c_void) -> i32 {
 
 /// Empty, which header section 6 makes the right answer for a module running
 /// outside a journey — and a module loaded to be verified is.
-unsafe extern "C" fn no_journey(_ctx: *mut c_void) -> Str {
+unsafe extern "C" fn no_journey(_ctx: *mut c_void) -> Str<'static> {
     abi::guarded(Str::empty(), Str::empty)
 }

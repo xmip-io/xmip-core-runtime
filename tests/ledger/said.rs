@@ -4,7 +4,7 @@
 use std::io::Write;
 
 /// A line said and on its way at once.
-pub fn say(line: &str) {
+pub(crate) fn say(line: &str) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{line}");
     let _ = out.flush();

@@ -437,7 +437,7 @@ mod tests {
         assert_eq!(tuning.local_timeout, LOCAL_TIMEOUT);
         assert_eq!(tuning.operate(), crate::plane::limits::OPERATE);
         assert_eq!(tuning.storage_listener(), persist::storage::LISTENER);
-        assert_eq!(tuning.sync(), xcluster::Timing::default());
+        assert_eq!(tuning.sync(), Timing::default());
         let said = read("sync_beat = \"250ms\"\nsync_follow = \"5s\"").expect("read");
         assert_eq!(
             (said.sync().beat, said.sync().follow, said.sync().silence),

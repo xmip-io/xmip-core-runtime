@@ -131,10 +131,7 @@ impl Chunks {
     /// Message under a claim (`persist::storage::Claimed`) — its chunks
     /// behind `storage`.
     #[must_use]
-    pub fn kept(
-        storage: &Arc<dyn XmipStorage>,
-        record: &persist::storage::StreamRecord,
-    ) -> (u64, Arc<dyn Content>) {
+    pub fn kept(storage: &Arc<dyn XmipStorage>, record: &StreamRecord) -> (u64, Arc<dyn Content>) {
         let chunks = Self::of(Arc::clone(storage), record.stream, record.length);
         (record.length, Arc::new(chunks))
     }
@@ -441,7 +438,7 @@ mod tests {
         let assigned = received.assigned(MessageId::new(32), context::MessageContext::new());
         for message in [&received, &assigned] {
             storage
-                .write_message(&record::message_record(message))
+                .write_message(&message_record(message))
                 .expect("written");
         }
         let again = storage.read_stream(stream).expect("read");
@@ -462,8 +459,8 @@ mod tests {
     fn a_stream_that_cannot_be_read_is_said_in_words() {
         struct Broken;
         impl Read for Broken {
-            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-                Err(std::io::Error::other("the connection broke"))
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("the connection broke"))
             }
         }
         let refused =

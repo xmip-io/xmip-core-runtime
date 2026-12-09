@@ -56,7 +56,7 @@ pub type OnNode<'a> = (
     &'a Arc<Pinned>,
     &'a Arc<dyn Sharing>,
     (Option<Presenting>, &'a Presenters),
-    std::time::Duration,
+    Duration,
     &'a Arc<dyn xcore::Clock>,
 );
 

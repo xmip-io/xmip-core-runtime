@@ -24,7 +24,7 @@ use super::{STARTED, directory, say};
 /// The child that sends `Out` one at a time, its far end saying the first
 /// Stream it is handed and the fence it came under and never answering,
 /// killed mid-send holding the key.
-pub fn send_in_order_until_killed(storage: &Arc<dyn XmipStorage>) {
+pub(crate) fn send_in_order_until_killed(storage: &Arc<dyn XmipStorage>) {
     let fences: Arc<Mutex<Vec<u64>>> = Arc::default();
     let seen = Arc::clone(&fences);
     let (far, _) = FarEnd::answering(Box::new(move |bytes| {

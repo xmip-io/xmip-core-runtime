@@ -19,11 +19,12 @@
 //! write unsafe code here: the entrypoints they link.
 
 use std::path::Path;
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use abi::ffi::{CreateModuleFn, status};
 use abi::{ModuleDescriptor, validate_module_abi};
 use libloading::Library;
+use xcore::lock::Locked;
 
 use crate::ffi::host_table::Heard;
 use crate::ffi::loaded_module::LoadedModule;
@@ -101,7 +102,10 @@ fn asked(path: &Path, create: CreateModuleFn, library: Option<Library>) -> Probe
             let descriptor = loaded.descriptor().clone();
             Probed {
                 status: status::OK,
-                refusal: validate_module_abi(&descriptor).err().unwrap_or_default(),
+                refusal: validate_module_abi(&descriptor)
+                    .err()
+                    .map(|refusal| refusal.to_string())
+                    .unwrap_or_default(),
                 last_error: loaded.last_error(),
                 descriptor: Some(descriptor),
                 ..Probed::default()
@@ -109,12 +113,16 @@ fn asked(path: &Path, create: CreateModuleFn, library: Option<Library>) -> Probe
         }
     };
 
-    probed.log = heard.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    probed.log = heard.locked().clone();
     probed
 }
 
 #[cfg(test)]
-#[allow(unsafe_code)]
+#[expect(
+    unsafe_code,
+    reason = "the entrypoints the probe's tests link, the far side of the \
+              boundary"
+)]
 mod tests {
     use std::ffi::c_void;
 
@@ -127,12 +135,12 @@ mod tests {
         abi_version: u32,
         provider: &'static str,
         standard: &'static str,
-    ) -> WireDescriptor {
+    ) -> WireDescriptor<'static> {
         WireDescriptor {
             abi_version,
-            provider: Str::from_static(provider),
-            module: Str::from_static("contract"),
-            standard: Str::from_static(standard),
+            provider: Str::new(provider),
+            module: Str::new("contract"),
+            standard: Str::new(standard),
             trait_major: 1,
             trait_minor: 0,
             module_major: 0,
@@ -141,8 +149,8 @@ mod tests {
         }
     }
 
-    unsafe extern "C" fn said(_state: *mut c_void) -> Str {
-        Str::from_static("nothing failed yet")
+    unsafe extern "C" fn said(_state: *mut c_void) -> Str<'static> {
+        Str::new("nothing failed yet")
     }
 
     unsafe extern "C" fn gone(_state: *mut c_void) {}
@@ -151,19 +159,15 @@ mod tests {
     ///
     /// # Safety
     /// As the header's entrypoint: `host` and `out` valid for the call.
-    unsafe fn create(host: *const Host, out: *mut Module, wire: WireDescriptor) -> i32 {
-        // SAFETY: the host passes a table that outlives the module, and
-        // `out` is the host's to fill.
+    unsafe fn create(host: *const Host, out: *mut Module, wire: WireDescriptor<'static>) -> i32 {
+        // SAFETY: the host passes a table that outlives the module.
+        let host = unsafe { &*host };
+        if let Some(log) = host.log {
+            // SAFETY: the host's own callback, with its own `ctx`.
+            unsafe { log(host.ctx, 3, Str::new("probe"), Str::new("created")) };
+        }
+        // SAFETY: `out` is the host's to fill.
         unsafe {
-            let host = &*host;
-            if let Some(log) = host.log {
-                log(
-                    host.ctx,
-                    3,
-                    Str::from_static("probe"),
-                    Str::from_static("created"),
-                );
-            }
             *out = Module {
                 descriptor: wire,
                 state: std::ptr::null_mut(),
@@ -192,16 +196,10 @@ mod tests {
 
     unsafe extern "C" fn refusing(host: *const Host, _out: *mut Module) -> i32 {
         // SAFETY: the host passes a table valid for the call.
-        unsafe {
-            let host = &*host;
-            if let Some(log) = host.log {
-                log(
-                    host.ctx,
-                    2,
-                    Str::from_static("probe"),
-                    Str::from_static("no"),
-                );
-            }
+        let host = unsafe { &*host };
+        if let Some(log) = host.log {
+            // SAFETY: the host's own callback, with its own `ctx`.
+            unsafe { log(host.ctx, 2, Str::new("probe"), Str::new("no")) };
         }
         status::UNSUPPORTED
     }

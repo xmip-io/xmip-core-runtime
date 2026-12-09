@@ -16,14 +16,15 @@
 //! the oldest of it was handed over, in the [`Gauge`] it is made with,
 //! under the lock it takes anyway, so its node reads them without one.
 
-use std::any::Any;
 use std::collections::VecDeque;
-use std::panic::{self, AssertUnwindSafe};
+use std::mem::DropGuard;
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::Scope;
 use std::time::Duration;
-use xcore::lock::Locked;
 
+use xcore::lock::Locked;
+use xcore::told::caught;
 use xcore::wake::Wake;
 
 use crate::pressure::Gauge;
@@ -187,16 +188,25 @@ impl Drop for Pool<'_, '_> {
 /// **A piece of work that panics ends that piece, not the thread**: the
 /// thread takes the next, so a panic never strands what is queued; what
 /// the piece owed is its own to tell on the way out (`receiving`'s
-/// telling, the send step's `Sending`, the Work Process step's `Owning`).
-/// However the thread ends, it is counted out ([`Counted`]).
+/// telling, the send step's `Sending`, the Work Process step's `Owning`),
+/// and what the panic said is told and counted here (`xcore::told`).
+///
+/// **However the thread ends, it is counted out**, so the pool never
+/// believes in a thread it no longer has and starts one when work waits: a
+/// thread that returns counts itself out, and one that unwinds is counted
+/// out by its guard. Until 2026-10-03 a thread that unwound stayed counted.
 fn serve(shared: &Shared<'_>) {
-    let mut counted = Counted { shared, out: false };
+    let counted = DropGuard::new(shared, |shared| {
+        let mut state = shared.lock();
+        state.threads -= 1;
+        shared.told(&state);
+    });
     let mut state = shared.lock();
     loop {
         if let Some((_, work)) = state.queued.pop_front() {
             shared.told(&state);
             drop(state);
-            let _ = panic::catch_unwind(AssertUnwindSafe(work));
+            caught(AssertUnwindSafe(work), "a piece of work on a pool's thread");
             state = shared.lock();
             continue;
         }
@@ -214,40 +224,9 @@ fn serve(shared: &Shared<'_>) {
     }
     // Counted out under the lock that decided it may end, so two threads
     // idle at once never both see another left and leave none.
+    let shared = DropGuard::dismiss(counted);
     state.threads -= 1;
     shared.told(&state);
-    counted.out = true;
-}
-
-/// What a panic said, from what it threw: its message where it threw a
-/// `&str` or a `String`, as `panic!` does, and that it said nothing
-/// readable otherwise. The runtime's one reading of a caught panic, beside
-/// its catch here (ADR-0066, amendment 2026-11-12).
-pub(crate) fn said(thrown: &(dyn Any + Send)) -> String {
-    thrown
-        .downcast_ref::<&str>()
-        .map(|said| (*said).to_string())
-        .or_else(|| thrown.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "it said nothing readable".to_string())
-}
-
-/// A pool thread's place in the count. A thread that returns gives it
-/// back itself; one that unwinds gives it back here, so the pool never
-/// believes in a thread it no longer has and starts one when work waits.
-/// Until 2026-10-03 a thread that unwound stayed counted.
-struct Counted<'a, 'env> {
-    shared: &'a Shared<'env>,
-    out: bool,
-}
-
-impl Drop for Counted<'_, '_> {
-    fn drop(&mut self) {
-        if !self.out {
-            let mut state = self.shared.lock();
-            state.threads -= 1;
-            self.shared.told(&state);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -361,19 +340,5 @@ mod tests {
             assert_eq!(pool.threads(), 1, "the thread is counted, and is there");
         });
         assert_eq!(done.load(Ordering::Relaxed), 1, "queued after it, ran");
-    }
-
-    #[test]
-    fn what_a_panic_said_is_its_message_or_said_to_be_none() {
-        let thrown = |run: fn()| panic::catch_unwind(run).expect_err("it panics");
-        assert_eq!(
-            said(thrown(|| panic!("a unit that panics")).as_ref()),
-            "a unit that panics"
-        );
-        let number = 7;
-        let formatted = panic::catch_unwind(|| panic!("number {number}")).expect_err("panics");
-        assert_eq!(said(formatted.as_ref()), "number 7", "a String");
-        let other = panic::catch_unwind(|| std::panic::panic_any(7_u8)).expect_err("panics");
-        assert_eq!(said(other.as_ref()), "it said nothing readable");
     }
 }

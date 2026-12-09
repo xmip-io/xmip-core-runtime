@@ -15,7 +15,7 @@ use xmip_core_runtime::plane::local::running_as;
 use xmip_core_runtime::plane::{Board, Grants, Listener, Published, Remote, Role};
 
 /// `names` listed under `role`, and no one else.
-pub fn listing(role: Role, names: &[&str]) -> Grants {
+pub(crate) fn listing(role: Role, names: &[&str]) -> Grants {
     let names: Vec<String> = names.iter().map(ToString::to_string).collect();
     let mut lists: [&[String]; 3] = [&[], &[], &[]];
     lists[role as usize] = &names;
@@ -23,7 +23,7 @@ pub fn listing(role: Role, names: &[&str]) -> Grants {
 }
 
 /// This process's account, and `names` beside it, listed under `role`.
-pub fn account_as(role: Role, names: &[&str]) -> Grants {
+pub(crate) fn account_as(role: Role, names: &[&str]) -> Grants {
     let account = running_as().expect("this process's account");
     let mut listed = vec![account.as_str()];
     listed.extend_from_slice(names);
@@ -31,7 +31,7 @@ pub fn account_as(role: Role, names: &[&str]) -> Grants {
 }
 
 /// An endpoint no other test or run uses.
-pub fn endpoint() -> String {
+pub(crate) fn endpoint() -> String {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let next = NEXT.fetch_add(1, Ordering::SeqCst);
     format!("xmip-operate-test-{}-{next}", std::process::id())
@@ -47,7 +47,11 @@ fn audit(directory: &Path) -> (ProgramAudit, PathBuf) {
 /// `grants` grants it, its audit kept in the folder `audited`: the
 /// listener, the file its audit is kept in and the endpoint's name. The
 /// test makes the folder before the node, so it outlives the listener.
-pub fn node(board: &Arc<Board>, grants: Grants, audited: &Path) -> (Listener, PathBuf, String) {
+pub(crate) fn node(
+    board: &Arc<Board>,
+    grants: Grants,
+    audited: &Path,
+) -> (Listener, PathBuf, String) {
     let (audit, audited) = audit(audited);
     let called = endpoint();
     let published = Arc::clone(board) as Arc<dyn Published>;
@@ -65,7 +69,7 @@ pub fn node(board: &Arc<Board>, grants: Grants, audited: &Path) -> (Listener, Pa
 }
 
 /// A surface on the endpoint `called`, stating no wait of its own.
-pub fn surface(called: &str) -> Remote {
+pub(crate) fn surface(called: &str) -> Remote {
     let retry = vec![Duration::from_millis(50)];
     Remote::local_retrying(called, Duration::ZERO, retry, Arc::new(SystemClock)).expect("a surface")
 }

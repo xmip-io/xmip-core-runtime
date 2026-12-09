@@ -87,7 +87,7 @@ pub(super) fn turn(
     match panic::catch_unwind(AssertUnwindSafe(turned)) {
         Ok(turned) => turned,
         Err(thrown) => {
-            let said = crate::pool::said(thrown.as_ref());
+            let said = xcore::told::said(thrown.as_ref());
             written::panicked(runtime, running, (held, &claim), &said)
         }
     }

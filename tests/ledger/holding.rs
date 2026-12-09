@@ -13,7 +13,7 @@ use super::sending::PATIENCE;
 /// A far end holding each send until the test lets it go: how many reached
 /// it, and how many it let go.
 #[derive(Default)]
-pub struct Holding {
+pub(crate) struct Holding {
     counts: Mutex<(u32, u32)>,
     moved: Condvar,
 }
@@ -21,7 +21,7 @@ pub struct Holding {
 impl Holding {
     /// One send reached it: held until the test lets it go, at most the
     /// tests' patience.
-    pub fn hold(&self) -> transport::Result<()> {
+    pub(crate) fn hold(&self) -> transport::Result<()> {
         let deadline = Instant::now() + PATIENCE;
         let mut counts = self.counts.locked();
         counts.0 += 1;
@@ -45,7 +45,7 @@ impl Holding {
     }
 
     /// Wait, bounded, until `sends` reached it.
-    pub fn reached(&self, sends: u32) {
+    pub(crate) fn reached(&self, sends: u32) {
         let deadline = Instant::now() + PATIENCE;
         let mut counts = self.counts.locked();
         while counts.0 < sends {
@@ -60,7 +60,7 @@ impl Holding {
     }
 
     /// The next send held let go.
-    pub fn let_go(&self) {
+    pub(crate) fn let_go(&self) {
         self.counts.locked().1 += 1;
         self.moved.notify_all();
     }

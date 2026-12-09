@@ -35,7 +35,7 @@ use super::say;
 
 /// The node the receive path runs on: the test cluster's receiving node,
 /// `xmip:///<cluster>/node/<node>`.
-pub fn node() -> String {
+pub(crate) fn node() -> String {
     let cluster = configure::fixture::test_cluster();
     format!(
         "{}/node/{}",
@@ -48,7 +48,7 @@ pub fn node() -> String {
 /// with one Subscription, `onward`, matching everything to a Send Port this
 /// node has no Location for — so nothing departs — its Runtime, its pickup
 /// and its Receive Location's gate handed to `run`.
-pub fn on_runtime<T>(
+pub(crate) fn on_runtime<T>(
     storage: &Arc<dyn XmipStorage>,
     chunk: usize,
     run: impl FnOnce(&Runtime<'_>, &Pickup, &ReceiveGate) -> T,
@@ -62,7 +62,7 @@ pub fn on_runtime<T>(
 
 /// A Subscription called `name`, by `filter`, leading to a Send Port this
 /// node has no Location for.
-pub fn subscription(name: &str, filter: &str) -> Subscription {
+pub(crate) fn subscription(name: &str, filter: &str) -> Subscription {
     Subscription::new(
         name,
         Subscriber::SendPort("Out".to_string()),
@@ -71,7 +71,7 @@ pub fn subscription(name: &str, filter: &str) -> Subscription {
 }
 
 /// [`on_runtime`]'s receive path, routing by `subscriptions` instead.
-pub fn on_runtime_with<T>(
+pub(crate) fn on_runtime_with<T>(
     storage: &Arc<dyn XmipStorage>,
     chunk: usize,
     subscriptions: &[Subscription],
@@ -89,7 +89,7 @@ pub fn on_runtime_with<T>(
 /// What a test node sends with: its Send Locations, Send Ports and Send
 /// Port Groups, its `[tuning]`, the node it is, and where its send step
 /// audits.
-pub struct Sender {
+pub(crate) struct Sender {
     pub sends: Sends,
     pub tuning: Tuning,
     pub node: String,
@@ -99,7 +99,7 @@ pub struct Sender {
 /// [`on_runtime_with`]'s receive path, on a node sending as `sender`
 /// says: what it publishes for its Send Ports it claims and hands to its
 /// send step, which sends where the test dispatches it.
-pub fn on_node<T>(
+pub(crate) fn on_node<T>(
     storage: &Arc<dyn XmipStorage>,
     (chunk, subscriptions): (usize, &[Subscription]),
     sender: Sender,
@@ -122,7 +122,7 @@ pub fn on_node<T>(
 
 /// [`on_node`]'s receive path, on a node that also runs `running`, the
 /// Work Processes its work step takes turns of.
-pub fn on_working_node<T>(
+pub(crate) fn on_working_node<T>(
     storage: &Arc<dyn XmipStorage>,
     (chunk, subscriptions): (usize, &[Subscription]),
     (sender, running): (Sender, Vec<Running>),
@@ -211,7 +211,7 @@ pub fn on_working_node<T>(
 /// [`receiving`]'s receive path at a Location that takes large Messages,
 /// routing everything to a Send Port that takes them too and that this
 /// node has no Location for (`allow_large_message`; open problem 256).
-pub fn receiving_large<T>(
+pub(crate) fn receiving_large<T>(
     storage: &Arc<dyn XmipStorage>,
     chunk: usize,
     run: impl FnOnce(&dyn Fn(ReceivedStream) -> Carried) -> T,
@@ -246,7 +246,7 @@ pub fn receiving_large<T>(
 }
 
 /// [`on_runtime`]'s receive path, as one call a Stream is carried by.
-pub fn receiving<T>(
+pub(crate) fn receiving<T>(
     storage: &Arc<dyn XmipStorage>,
     chunk: usize,
     run: impl FnOnce(&dyn Fn(ReceivedStream) -> Carried) -> T,
@@ -259,7 +259,7 @@ pub fn receiving<T>(
 /// Carry Streams through the receive path into `storage`, one after
 /// another, saying each whose receive cycle completed: what a Receive
 /// Location acknowledges.
-pub fn receive_until_killed(storage: &Arc<dyn XmipStorage>) {
+pub(crate) fn receive_until_killed(storage: &Arc<dyn XmipStorage>) {
     receiving(storage, CHUNK, |carry| {
         for number in 0..1_000_000u64 {
             let body = Cursor::new(format!("order {number}").into_bytes());

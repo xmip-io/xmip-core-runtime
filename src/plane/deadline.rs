@@ -16,8 +16,9 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
-use xcore::lock::Locked;
 
+use xcore::lock::Locked;
+use xcore::told::told;
 use xcore::wake::Wake;
 
 use crate::plane::remote::LOCAL_TIMEOUT;
@@ -138,6 +139,7 @@ struct Watcher {
     changed: Wake,
 }
 
+// A OnceLock, not a LazyLock: the one caller that makes it starts the thread.
 static WATCHER: OnceLock<Watcher> = OnceLock::new();
 
 /// Keep `shared`'s calls to their deadline: on a named pipe, by the
@@ -156,9 +158,10 @@ pub(crate) fn kept(shared: &Arc<Shared>) {
     watcher.kept.locked().surfaces.push(Arc::downgrade(shared));
     if first {
         // Detached: it keeps every local surface the process opens.
-        let _ = std::thread::Builder::new()
+        let started = std::thread::Builder::new()
             .name("xmip-operate-deadline".to_string())
             .spawn(move || watch(watcher));
+        told(started, "the operate plane's deadline thread did not start");
     }
 }
 

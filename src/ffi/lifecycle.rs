@@ -9,11 +9,16 @@
 //! each module it drives as [`Started`]: configured and started once as it
 //! opens, and stopped before it is destroyed, a refusal on the way leaving
 //! nothing started.
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "the lifecycle is called through a module's table (header \
+              section 8), in the runtime's one C boundary folder (ADR-0050)"
+)]
 
 use std::ffi::c_void;
 
 use abi::ffi::{Str, VtableHeader, status};
+use xcore::told::told;
 
 use crate::ffi::loaded_module::LoadedModule;
 
@@ -60,6 +65,7 @@ pub(crate) fn head(module: &LoadedModule) -> Result<&VtableHeader, String> {
 
 /// The header of one loaded module's table, borrowed for as long as the
 /// module is held.
+#[derive(Debug)]
 pub struct Lifecycle<'a> {
     module: &'a LoadedModule,
     header: &'a VtableHeader,
@@ -89,10 +95,7 @@ impl<'a> Lifecycle<'a> {
         let Some(call) = self.header.configure else {
             return Err(format!("{} carries no configure", self.module.descriptor()));
         };
-        let fragment = Str {
-            ptr: toml.as_ptr(),
-            len: toml.len(),
-        };
+        let fragment = Str::new(toml);
 
         // SAFETY: `toml` outlives the call, which is all the header lends it
         // for — a module that keeps the fragment copies it. `state` is this
@@ -146,6 +149,7 @@ impl<'a> Lifecycle<'a> {
 /// specification section 3). How a node takes every module it drives,
 /// whatever its trait, so calls on the trait fall between its start and its
 /// stop.
+#[derive(Debug)]
 pub struct Started(LoadedModule);
 
 impl Started {
@@ -175,10 +179,10 @@ impl Started {
 
 impl Drop for Started {
     fn drop(&mut self) {
-        // A module that refuses to stop is let go all the same: nothing is
-        // left to call it.
+        // A module that refuses to stop is let go all the same, its refusal
+        // told: nothing is left to call it.
         if let Ok(lifecycle) = Lifecycle::of_module(&self.0) {
-            drop(lifecycle.stop());
+            told(lifecycle.stop(), "a module stopped as it was let go");
         }
     }
 }

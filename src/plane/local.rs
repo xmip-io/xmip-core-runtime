@@ -45,7 +45,7 @@
 //! its folder, or a socket's path longer than the system holds.
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 cfg_select! {
     unix => {
@@ -139,14 +139,12 @@ const SUFFIX: &str = if cfg!(windows) { "" } else { SOCKET_SUFFIX };
 ///
 /// A variable that names no absolute path, in words naming it.
 pub fn folder() -> Result<&'static str, String> {
-    static NAMED_FOLDER: OnceLock<Result<String, String>> = OnceLock::new();
+    static NAMED_FOLDER: LazyLock<Result<String, String>> =
+        LazyLock::new(|| named(std::env::var_os(DIRECTORY_VARIABLE).as_deref()));
     if cfg!(windows) {
         return Ok(FOLDER);
     }
-    NAMED_FOLDER
-        .get_or_init(|| named(std::env::var_os(DIRECTORY_VARIABLE).as_deref()))
-        .as_deref()
-        .map_err(Clone::clone)
+    NAMED_FOLDER.as_deref().map_err(Clone::clone)
 }
 
 /// The folder `variable`, what [`DIRECTORY_VARIABLE`] holds, names: the

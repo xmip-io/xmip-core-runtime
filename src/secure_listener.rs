@@ -407,7 +407,7 @@ mod tests {
         authority: &Authority,
         identity: Option<&tls::Identity>,
         word: &'static [u8],
-    ) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
+    ) -> JoinHandle<std::io::Result<Vec<u8>>> {
         let address = listener.address();
         let config = match identity {
             Some(identity) => identity.client().expect("a client"),
@@ -464,7 +464,7 @@ mod tests {
         assert!(caller.verified.is_proven());
         assert!(caller.value.contains("alice"), "{}", caller.value);
         assert_eq!(
-            crate::plane::held::proven(named.caller()).map(|held| held.value),
+            held::proven(named.caller()).map(|held| held.value),
             Some(caller.value.clone()),
             "held for the session"
         );

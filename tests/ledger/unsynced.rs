@@ -43,7 +43,7 @@ fn entries(engine: &dyn Engine) -> usize {
 /// the runtime database holds then; every sync held from there, and a
 /// second Stream received until its Publication is answered and its sync
 /// waits, said with how many it holds then; then it waits to be killed.
-pub fn answered_until_killed(place: &Path) {
+pub(crate) fn answered_until_killed(place: &Path) {
     std::fs::create_dir_all(place).expect("its directory");
     let hooks = Arc::new(Hooks::default());
     let runtime = RocksDb::open(&place.join("runtime")).expect("the runtime database");

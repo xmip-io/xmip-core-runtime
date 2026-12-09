@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use abi::{ExecutionHostKind, ExtensionManifest, ModuleManifest};
+use abi::{ExecutionHostKind, ExtensionManifest, ModuleManifest, Trusted};
 use serde::{Deserialize, Serialize};
 
 /// The runtime's plan for one Host Service: its type, whether it holds
@@ -117,7 +117,10 @@ pub fn plan(modules: &[ModuleManifest]) -> Vec<HostService> {
                 modules: Vec::new(),
                 verified_extensions: Vec::new(),
             });
-        planned.trusted |= module.capabilities.iter().any(|c| c.trusted_required);
+        planned.trusted |= module
+            .capabilities
+            .iter()
+            .any(|capability| capability.trusted == Trusted::Required);
         planned.modules.push(module.clone());
     }
 
@@ -139,7 +142,7 @@ pub fn host_type(module: &ModuleManifest) -> String {
     let mut hosts = module
         .capabilities
         .iter()
-        .map(|capability| execution_host_name(&capability.execution_host))
+        .map(|capability| execution_host_name(capability.execution_host))
         .collect::<Vec<_>>();
     hosts.sort_unstable();
     hosts.dedup();
@@ -151,7 +154,7 @@ pub fn host_type(module: &ModuleManifest) -> String {
     }
 }
 
-const fn execution_host_name(host: &ExecutionHostKind) -> &'static str {
+const fn execution_host_name(host: ExecutionHostKind) -> &'static str {
     match host {
         ExecutionHostKind::NativeRust => "native-rust",
         ExecutionHostKind::DotNet => "dotnet",
@@ -161,13 +164,15 @@ const fn execution_host_name(host: &ExecutionHostKind) -> &'static str {
         ExecutionHostKind::Go => "go",
         ExecutionHostKind::PowerShell => "powershell",
         ExecutionHostKind::Bash => "bash",
+        // A host a later ABI adds: its manifest word.
+        _ => host.word(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use abi::{ModuleCapability, ModuleEntrypoint, ModuleIdentity};
+    use abi::{ModuleCapability, ModuleEntrypoint, ModuleIdentity, Offline};
 
     fn module(name: &str, hosts: &[ExecutionHostKind]) -> ModuleManifest {
         ModuleManifest {
@@ -179,16 +184,12 @@ mod tests {
                 .iter()
                 .map(|host| ModuleCapability {
                     capability: "contract".to_string(),
-                    execution_host: host.clone(),
-                    trusted_required: false,
+                    execution_host: *host,
+                    trusted: Trusted::NotRequired,
                 })
                 .collect(),
-            entrypoint: ModuleEntrypoint {
-                library_path: None,
-                executable_path: None,
-                symbol: None,
-            },
-            offline: true,
+            entrypoint: ModuleEntrypoint::Nothing,
+            offline: Offline::Works,
             units: Vec::new(),
         }
     }
