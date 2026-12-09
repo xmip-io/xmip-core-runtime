@@ -1,13 +1,11 @@
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::Once;
 
 use audit_file::FileSink;
 use file::temporary::Folder;
-use observe::{Count, Counted, Publication};
-use std::sync::Once;
 
 use abi::operate::audit::AUDIT_READ_ENTRYPOINT;
-use report::{AtRest, Data, Installation, Listed, RegulationReport, Report, answer};
+use report::{Data, Listed, RegulationReport, Report, answer};
 use report_expiring::ExpiringReport;
 use report_parties::PartiesReport;
 use report_throughput::ThroughputReport;
@@ -16,18 +14,16 @@ use xaudit::audit_query::AuditQuery;
 use xaudit::audit_store;
 use xaudit::program_audit::ProgramAudit;
 
-use super::{Composed, PROBED, READ, Unanswered, act, base_of, carry, configuration};
-use crate::plane::local::{Admitting, running_as};
-use crate::plane::{Board, Grants, Listener, Published};
+use super::{PROBED, READ, Unanswered, act, carry};
 
 /// A folder of the test's own under the system's temporary directory.
-fn folder(name: &str) -> Folder {
+pub(super) fn folder(name: &str) -> Folder {
     Folder::new(&format!("runtime-report-{name}"))
 }
 
 /// The test cluster's first node, keeping Xmip Storage itself, with a
 /// Receive and a Send Location and `tables` after them.
-fn node_text(tables: &str) -> String {
+pub(super) fn node_text(tables: &str) -> String {
     let cluster = configure::fixture::test_cluster();
     let node = &cluster.node(0).name;
     format!(
@@ -39,7 +35,7 @@ fn node_text(tables: &str) -> String {
     )
 }
 
-fn written(folder: &Path, text: &str) -> String {
+pub(super) fn written(folder: &Path, text: &str) -> String {
     let path = folder.join("node.xmip");
     std::fs::write(&path, text).expect("written");
     path.display().to_string()
@@ -102,7 +98,7 @@ fn carried() {
     });
 }
 
-fn opened(arguments: &Value) -> Result<Value, Unanswered> {
+pub(super) fn opened(arguments: &Value) -> Result<Value, Unanswered> {
     carried();
     act("open", &arguments.to_string(), usize::MAX, &audited)
         .map(|answer| serde_json::from_str(&answer).expect("JSON"))
@@ -149,66 +145,6 @@ fn a_nodes_own_configuration_is_probed_every_location_undeclared_and_so_a_gap() 
         [json!("outside")],
         "no Location is plain, both are undeclared, checked outside Xmip"
     );
-}
-
-#[test]
-fn a_clusters_file_is_sliced_for_the_node_named_and_refused_without_one() {
-    let cluster = configure::fixture::test_cluster();
-    let storing = &cluster.with_role("storage").name;
-    let sliced = configuration(&cluster.text, Some(storing)).expect("sliced");
-    assert_eq!(&sliced.service.node_name, storing);
-
-    let refused = configuration(&cluster.text, None).expect_err("no node named");
-    for node in &cluster.nodes {
-        assert!(refused.contains(&node.name), "{refused}");
-    }
-    let own = configure::parse_toml(&node_text("")).expect("parses");
-    let other = &cluster.node(1).name;
-    let refused = configuration(&node_text(""), Some(other)).expect_err("another node");
-    assert!(
-        refused.contains(&own.service.node_name) && refused.contains(other),
-        "{refused}"
-    );
-
-    let folder = folder("cluster");
-    let answer = opened(&json!({
-        "report": "Regulation", "parameter": "GDPR", "row": "Encryption at rest",
-        "configuration": cluster.path.display().to_string(), "node": storing,
-        "program": "xmip", "directory": folder.display().to_string(),
-    }))
-    .expect("opened");
-    assert_eq!(answer["node"], json!(storing));
-    assert_eq!(answer["full"]["state"], "evidence", "sealed on its own");
-}
-
-#[test]
-fn each_data_domain_is_kept_as_the_one_storage_decision_says() {
-    let server = node_text("[runtime]\nstorage = \"postgresql\"\nconnection = \"host=db-1\"\n");
-    let composed = Composed::of(
-        configure::parse_toml(&server).expect("parses"),
-        Path::new("."),
-    )
-    .expect("kept");
-    assert_eq!(composed.at_rest("runtime"), AtRest::Server("postgresql"));
-    assert_eq!(composed.at_rest("audit"), AtRest::Sealed);
-
-    let listing = node_text("[storage]\nnodes = [\"storage.example:7443\"]\n")
-        .replace("roles = \"storage\"", "roles = \"receiving\"");
-    let composed = Composed::of(
-        configure::parse_toml(&listing).expect("parses"),
-        Path::new("."),
-    )
-    .expect("kept");
-    assert_eq!(composed.at_rest("administration"), AtRest::StorageNodes);
-
-    let neither = node_text("").replace("roles = \"storage\"\n", "");
-    let refused = Composed::of(
-        configure::parse_toml(&neither).expect("parses"),
-        Path::new("."),
-    )
-    .err()
-    .expect("kept nowhere");
-    assert!(refused.contains("[storage] nodes"), "{refused}");
 }
 
 #[test]
@@ -294,117 +230,6 @@ fn a_report_section_25_reads_is_audited_as_read_and_carries_no_time_to_expect() 
     assert_eq!(parties["available"], true);
     assert_eq!(parties["row"], "party");
     assert!(parties.get("took_ms").is_none(), "{parties}");
-}
-
-/// A Report of what a running node publishes reads it from the node
-/// running on this computer, at the local endpoint its configuration
-/// names; one not running here is refused in why (ADR-0072, amendment
-/// 2026-12-09).
-#[test]
-fn what_a_running_node_publishes_is_read_at_its_local_endpoint() {
-    let folder = folder("published");
-    let endpoint = format!("xmip-runtime-report-{}", std::process::id());
-    let text = node_text(&format!("[operate]\nlocal = \"{endpoint}\"\n"));
-    let opening = json!({
-        "report": "Throughput and latency", "configuration": written(&folder, &text),
-        "program": "xmip", "directory": folder.display().to_string(),
-    });
-    match opened(&opening) {
-        Err(Unanswered::Refused(said)) => {
-            assert!(said.contains("is not running here"), "{said}");
-        }
-        other => panic!("not refused: {other:?}"),
-    }
-
-    let audit = ProgramAudit::new("runtime-report-test", Some(FileSink::new(&*folder)));
-    let me = running_as().expect("this process's account");
-    let none: &[String] = &[];
-    let board = Arc::new(Board::default());
-    let _listener = Listener::local(
-        &endpoint,
-        Admitting::default(),
-        Arc::clone(&board) as Arc<dyn Published>,
-        Grants::listed([std::slice::from_ref(&me), none, none]),
-        &audit,
-        Arc::new(xcore::SystemClock),
-    )
-    .expect("it serves");
-    let node = configure::fixture::test_cluster().node_scope(0);
-    let taken = Count {
-        scope: format!("{node}/receive/in"),
-        counted: Counted::Streams,
-        value: 4,
-        window_start_unix_nanos: 1,
-        window_end_unix_nanos: 1,
-        observed_unix_nanos: 1,
-    };
-    board.post(
-        Publication {
-            node,
-            counts: vec![taken],
-            ..Publication::default()
-        }
-        .to_toml(),
-    );
-    let answer = opened(&opening).expect("read");
-    assert_eq!(answer["done"], "read");
-    assert_eq!(answer["rows"][0]["name"], "receive/in");
-    assert_eq!(answer["rows"][0]["detail"], "4 Streams taken");
-}
-
-#[test]
-fn each_certificate_the_node_presents_is_read_where_its_configuration_names_it() {
-    let folder = folder("expiring");
-    let node = configure::fixture::test_cluster().node(0).name.clone();
-    provision::node::issue_into(
-        &folder.join("authority"),
-        "test authority",
-        &node,
-        &[],
-        &folder.join("tls"),
-        provision::now(),
-    )
-    .expect("issued");
-    let configuration = written(
-        &folder,
-        &node_text(
-            "[operate]\nlisten = \"127.0.0.1:0\"\ncertificate = \"tls/node.pem\"\n\
-             key = \"tls/node.key\"\nanchors = \"tls/anchors.pem\"\n",
-        ),
-    );
-
-    let answer = opened(&json!({
-        "report": "Expiring certificates and secrets", "configuration": configuration,
-        "row": "operate certificate", "program": "xmip",
-        "directory": folder.display().to_string(),
-    }))
-    .expect("opened");
-
-    let full = &answer["full"];
-    assert_eq!(full["state"], "current", "{full}");
-    assert_eq!(full["behind"][0]["key"], "operate.certificate");
-    assert_eq!(
-        full["behind"][0]["value"],
-        folder.join("tls/node.pem").display().to_string()
-    );
-}
-
-#[test]
-fn a_clusters_file_reads_its_nodes_paths_in_the_nodes_folder_beside_it() {
-    let folder = folder("base");
-    let cluster = configure::fixture::test_cluster();
-    let node = cluster.node(0).name.clone();
-    let text = std::fs::read_to_string(&cluster.path).expect("the test cluster");
-    let path = folder.join("cluster.xmip");
-
-    assert_eq!(base_of(&path, &text, &node), folder.to_path_buf());
-    std::fs::create_dir_all(folder.join(&node)).expect("made");
-    assert_eq!(base_of(&path, &text, &node), folder.join(&node));
-    assert_eq!(
-        base_of(&folder.join("node.xmip"), &node_text(""), &node),
-        folder.to_path_buf(),
-        "a node's own file reads its paths beside it"
-    );
 }
 
 #[test]
