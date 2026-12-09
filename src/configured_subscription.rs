@@ -107,8 +107,7 @@ fn reached(destination: &Subscriber, application: &XmipApplication) -> Vec<Strin
             .send_port_groups
             .iter()
             .find(|declared| &declared.name == group)
-            .map(|declared| declared.send_ports.clone())
-            .unwrap_or_default(),
+            .map_or_default(|declared| declared.send_ports.clone()),
         Subscriber::WorkProcess(_) => Vec::new(),
     }
 }

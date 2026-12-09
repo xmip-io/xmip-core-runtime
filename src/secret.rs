@@ -114,17 +114,17 @@ mod tests {
     #[test]
     fn a_secret_for_a_node_not_here_or_not_of_its_kind_is_refused_in_words() {
         let node = crate::fixture::absent_node();
-        let absent = set(&node, ("partner-x", "password", "drawn"), "CN=tester");
+        let absent = set(&node, ("party-x", "password", "drawn"), "CN=tester");
         assert_eq!(
             absent,
             Applied::Refused(format!("REFUSED: no node at {node} runs in this process"))
         );
-        let kind = set(&node, ("partner-x", "token", "drawn"), "CN=tester");
+        let kind = set(&node, ("party-x", "token", "drawn"), "CN=tester");
         assert!(
             kind.said()
                 .contains("'token' is no kind of secret: password, key, certificate")
         );
-        let named = set(&node, ("partner x", "password", "drawn"), "CN=tester");
+        let named = set(&node, ("party x", "password", "drawn"), "CN=tester");
         assert!(
             named.said().contains("is no secret name"),
             "{}",
@@ -149,19 +149,19 @@ mod set {
         );
         let storage = crate::ledger::in_memory();
         let _pickup = Pickup::open(&node, Vec::new(), Arc::clone(storage), None).expect("open");
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-        let drawn = format!("drawn-{:x}", now.map(|t| t.as_nanos()).unwrap_or_default());
+        let now = xcore::Clock::unix_timestamp_nanos(&xcore::SystemClock);
+        let drawn = format!("drawn-{now:x}");
 
-        let applied = set(&node, ("partner-x.set", "password", &drawn), "CN=tester");
+        let applied = set(&node, ("party-x.set", "password", &drawn), "CN=tester");
         assert_matches!(applied, Applied::Taken(_), "{applied:?}");
-        let name = SecretName::new("partner-x.set").expect("a name");
+        let name = SecretName::new("party-x.set").expect("a name");
         let read = StoredSecrets(Arc::clone(storage))
             .secret(&name)
             .expect("read");
         assert_eq!(read.expect("set").text(), drawn);
 
         let listed = listed(&node).expect("listed").to_string();
-        assert!(listed.contains("\"name\":\"partner-x.set\""), "{listed}");
+        assert!(listed.contains("\"name\":\"party-x.set\""), "{listed}");
         assert!(listed.contains("\"set_by\":\"CN=tester\""), "{listed}");
         assert!(!listed.contains(&drawn), "a listing never says a value");
     }

@@ -78,6 +78,21 @@ pub struct Libraries {
     )>,
 }
 
+#[cfg(feature = "dynamic-loading")]
+impl std::fmt::Debug for Libraries {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let units: Vec<(&str, &str)> = self
+            .flows
+            .iter()
+            .map(|(module, unit, _)| (module.as_str(), unit.as_str()))
+            .collect();
+        f.debug_struct("Libraries")
+            .field("opened", &self.opened.len())
+            .field("units", &units)
+            .finish()
+    }
+}
+
 /// How an instance of a Module is made: the Module, and what the capability
 /// asking for it expects (`abi::accepts`).
 #[cfg(feature = "dynamic-loading")]
@@ -202,7 +217,7 @@ impl Libraries {
             .iter()
             .find(|(of, name, _)| of == module && name == unit)
             .ok_or_else(|| format!("no module '{module}' opened holds the unit '{unit}'"))?;
-        crate::ffi::loaded_work_process::LoadedFlow::of(loaded.clone())
+        crate::ffi::loaded_work_process::LoadedFlow::of(std::sync::Arc::clone(loaded))
             .map(|flow| Box::new(flow) as Box<dyn process::Flow>)
     }
 }
@@ -377,7 +392,7 @@ mod tests {
         }
         let folder = file::temporary::Folder::new("runtime-library-absolute");
         let absolute = folder.join(&file);
-        let mut elsewhere = module.clone();
+        let mut elsewhere = module;
         elsewhere.manifest.entrypoint = library_at(absolute.display().to_string());
         assert_eq!(located(&elsewhere, base), Ok(absolute));
     }
@@ -459,8 +474,7 @@ mod tests {
         let modules = modules(&entry);
 
         let elsewhere = Libraries::open(&modules, Path::new("elsewhere"))
-            .err()
-            .expect("not against the working directory");
+            .expect_err("not against the working directory");
         assert!(elsewhere[0].contains("would not open"), "{elsewhere:?}");
         let libraries = Libraries::open(&modules, &configuration).expect("opens");
         let flow = libraries
@@ -593,7 +607,7 @@ mod tests {
                 "refuses-configure" => Some("configure"),
                 _ => None,
             });
-            let problems = libraries.err().expect("refused");
+            let problems = libraries.expect_err("refused");
             assert_eq!(problems.len(), 2, "{problems:?}");
             assert!(
                 problems[0].contains("'refuses-start'") && problems[0].contains("to start"),
@@ -625,7 +639,7 @@ mod tests {
                 records.push(record);
                 loaded
             });
-            let problems = taken.err().expect("refused");
+            let problems = taken.expect_err("refused");
             assert!(problems[0].contains("its table says 1.1"), "{problems:?}");
             assert_eq!(records[0].calls(), ["destroy"]);
         }

@@ -55,6 +55,10 @@ use one_read::{Next, OneRead, leave};
 /// the room its own read of Xmip Storage would have held, which a
 /// departure taking lent chunks does not hold — `budget::STREAM_CHUNKS`,
 /// but for the chunk it is lent.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "STREAM_CHUNKS is six, which every usize holds"
+)]
 pub const KEPT_PER_READER: usize = crate::budget::STREAM_CHUNKS as usize - 1;
 
 /// How long a departure behind takes no chunk before the one ahead of it
@@ -69,6 +73,14 @@ pub struct StreamShare {
     /// What a stall is counted on (ADR-0068, amendment 2026-11-15).
     clock: Arc<dyn Clock>,
     streams: Mutex<HashMap<StreamId, Weak<Shared>>>,
+}
+
+impl std::fmt::Debug for StreamShare {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StreamShare")
+            .field("stall", &self.stall)
+            .finish_non_exhaustive()
+    }
 }
 
 /// One Stream's reads on this node, in the order they were opened.
@@ -152,6 +164,11 @@ impl Shared {
     /// Stream, takes from, having left `left` where it fell behind: the one
     /// that reaches it and that the most departures read, the first opened
     /// of those, or one of its own opened from its place.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the read is joined while the Stream's reads are held, so no departure leaving \
+                  lets it go between its choice and its join"
+    )]
     fn joined(
         &self,
         left: Option<&Arc<OneRead>>,
@@ -212,6 +229,7 @@ impl Shared {
             })
         })?;
         leave(&mut reads, on, number);
+        drop(reads);
         Some(to)
     }
 }
@@ -226,12 +244,30 @@ pub struct Lent {
     place: u64,
     /// The bytes of the chunks it took.
     taken: u64,
+    #[expect(
+        clippy::rc_buffer,
+        reason = "a chunk is lent as Xmip Storage read it: an Arc<[u8]> would copy it once more"
+    )]
     held: Option<Arc<Vec<u8>>>,
     at: usize,
 }
 
+impl std::fmt::Debug for Lent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Lent")
+            .field("number", &self.number)
+            .field("place", &self.place)
+            .field("taken", &self.taken)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Lent {
     /// The next chunk at its place, from the read that reaches it.
+    #[expect(
+        clippy::rc_buffer,
+        reason = "a chunk is lent as Xmip Storage read it: an Arc<[u8]> would copy it once more"
+    )]
     fn take(&mut self) -> io::Result<Option<Arc<Vec<u8>>>> {
         if let Some(to) = self.shared.moved(&self.read, self.number, self.place) {
             self.read = to;
@@ -314,6 +350,10 @@ mod tests {
         }
 
         fn monotonic_nanos(&self) -> i128 {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "told while there is room: a full channel already tells of a reading"
+            )]
             let _ = self.tell.try_send(());
             self.stepped.monotonic_nanos()
         }
@@ -359,7 +399,7 @@ mod tests {
     ) -> (StreamShare, Arc<Failing>, u64) {
         let failing = Failing::over(Arc::clone(crate::ledger::in_memory()));
         let length = kept_stream(failing.as_ref(), stream, chunks, size);
-        let storage: Arc<dyn XmipStorage> = failing.clone();
+        let storage: Arc<dyn XmipStorage> = Arc::clone(&failing) as Arc<dyn XmipStorage>;
         (
             StreamShare::new(storage, STREAM_STALL, clock),
             failing,
@@ -607,7 +647,8 @@ mod tests {
         std::thread::spawn(move || {
             let mut rest = Vec::new();
             let read = ahead.read_to_end(&mut rest).map(|_| rest);
-            let _ = gone.send((read, ahead));
+            gone.send((read, ahead))
+                .expect("the test listens until the one ahead ends");
         });
         // Held back, it looks at the Clock and looks again, having asked
         // Xmip Storage for nothing: one that went on would have asked for

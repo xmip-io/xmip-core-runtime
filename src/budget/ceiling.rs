@@ -63,7 +63,7 @@ impl Ceiling {
     /// 'Billing' takes: it takes no large Messages (allow_large_message;
     /// [tuning] whole_chunks)"`.
     pub fn taken_by(self, size: u64, taker: &str) -> Result<(), Over> {
-        self.within(size, &no_large(taker))
+        self.within(size, &NoLarge(taker).to_string())
     }
 
     /// Why `taker`, a Receive Location that takes no large Messages,
@@ -72,8 +72,8 @@ impl Ceiling {
     /// bytes the Receive Location 'In' takes: it takes no large Messages
     /// (allow_large_message; [tuning] whole_chunks)"`.
     #[must_use]
-    pub fn refused_by(self, taker: &str) -> Over {
-        Over(format!("a Message over the {} {}", self.0, no_large(taker)))
+    pub fn refused_by(self, taker: impl fmt::Display) -> Over {
+        Over(format!("a Message over the {} {}", self.0, NoLarge(taker)))
     }
 
     fn within(self, size: u64, what: &str) -> Result<(), Over> {
@@ -83,14 +83,21 @@ impl Ceiling {
     }
 }
 
-/// What `taker` takes and the switch it lacks, after the ceiling's bytes:
+/// What a taker takes and the switch it lacks, after the ceiling's bytes:
 /// `"bytes the Send Port 'Billing' takes: it takes no large Messages
-/// (allow_large_message; [tuning] whole_chunks)"`.
-fn no_large(taker: &str) -> String {
-    format!(
-        "bytes {taker} takes: it takes no large Messages ({}; [tuning] whole_chunks)",
-        configure::port::ALLOW_LARGE_MESSAGE
-    )
+/// (allow_large_message; [tuning] whole_chunks)"`, written into the
+/// refusal's own words rather than built apart first.
+struct NoLarge<T>(T);
+
+impl<T: fmt::Display> fmt::Display for NoLarge<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "bytes {} takes: it takes no large Messages ({}; [tuning] whole_chunks)",
+            self.0,
+            configure::port::ALLOW_LARGE_MESSAGE
+        )
+    }
 }
 
 /// Why a Message was not held whole: its size is above the ceiling, in

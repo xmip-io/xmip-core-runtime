@@ -51,6 +51,11 @@ pub fn unsigned(path: &Path) -> String {
 /// pin and active configuration it keeps there, would be the ones every
 /// test and every run shares: a test writes its configuration in
 /// [`configuration_folder`].
+#[expect(
+    clippy::disallowed_methods,
+    reason = "names the shared place under the system's temporary directory a test must \
+              not write in, to refuse it (rust-style.md 5f)"
+)]
 pub fn write_signed(path: &Path, configuration: &str) {
     let shared = std::env::temp_dir().join("any").join("node.xmip");
     assert_ne!(

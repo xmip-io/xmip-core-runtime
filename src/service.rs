@@ -24,7 +24,7 @@ pub enum StartupPhase {
 
 impl StartupPhase {
     #[must_use]
-    pub const fn id(&self) -> &'static str {
+    pub const fn id(self) -> &'static str {
         match self {
             StartupPhase::ReadConfiguration => "read-configuration",
             StartupPhase::BuildExecutionTree => "build-execution-tree",

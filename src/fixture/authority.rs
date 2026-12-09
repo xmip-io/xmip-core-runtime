@@ -4,12 +4,22 @@
 //! operate plane's tests take it, through the C boundary
 //! (xmip-core-operate's `ffi::served`) and around it (`tests/plane`) alike.
 
+use std::fmt;
+
 use file::temporary::Folder;
 
 /// The authority, and what issues with it.
 pub struct Authority {
     issuer: rcgen::CertifiedIssuer<'static, rcgen::KeyPair>,
     pub directory: Folder,
+}
+
+impl fmt::Debug for Authority {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Authority")
+            .field("directory", &self.directory)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for Authority {
@@ -20,6 +30,9 @@ impl Default for Authority {
 
 impl Authority {
     /// A new authority, and a directory of its own.
+    ///
+    /// # Panics
+    /// Its key cannot be made or signed: the test fails.
     #[must_use]
     pub fn new() -> Self {
         let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).expect("params");
@@ -36,6 +49,9 @@ impl Authority {
 
     /// An identity named `CN=<name>`, issued by this authority and
     /// trusting it.
+    ///
+    /// # Panics
+    /// The identity cannot be issued or read: the test fails.
     #[must_use]
     pub fn identity(&self, name: &str) -> tls::Identity {
         let (certificate, key, anchors) = self.pem(name);
@@ -59,6 +75,9 @@ impl Authority {
     /// A revocation list this authority signs, revoking the certificates
     /// whose serial numbers are `serials`, valid from 2000 to 2100, DER:
     /// what a cluster's authority keeps as `authority.crl`.
+    ///
+    /// # Panics
+    /// The list cannot be signed: the test fails.
     #[must_use]
     pub fn revoking(&self, serials: &[u64]) -> Vec<u8> {
         let revoked_certs = serials

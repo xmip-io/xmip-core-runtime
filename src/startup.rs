@@ -369,9 +369,9 @@ pub(crate) fn open(
         locations,
         groups: tree.send_port_groups.clone(),
         ports: tree.designed_send_ports.clone(),
-        points: crate::sequence::destinations(tree)
-            .map_err(|why| why.join("; "))
-            .unwrap_or_default(),
+        // A destination naming a Correlation the cluster does not declare
+        // was refused as the configuration was bound (`configure::correlation`).
+        points: crate::sequence::destinations(tree).unwrap_or_default(),
         guards,
     };
     problems.extend(large::gathering_large(&sends));

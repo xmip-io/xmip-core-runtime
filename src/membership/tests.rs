@@ -3,6 +3,7 @@
 //! the one seam's members read back from the rows, and a save not its
 //! peers' flagged.
 
+use std::assert_matches;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,7 @@ use super::*;
 use crate::fixture::{Failing, Operation};
 
 /// Far longer than any test here takes: a wait that ends sooner was told.
-const LONG: Duration = Duration::from_secs(60);
+const LONG: Duration = Duration::from_mins(1);
 
 /// How long a try that failed rests: short, so a test heals at once.
 const REST: Duration = Duration::from_millis(1);
@@ -125,7 +126,7 @@ fn a_node_s_row_is_written_and_the_members_followed_as_another_writes_its_own() 
     assert_eq!(joined.stop(Ok(())), None, "stopped in order");
     let kept = storage.read_members().expect("read");
     let stopped = kept.iter().find(|m| m.process == 1).expect("kept");
-    assert!(stopped.stopped_unix_nanos.is_some(), "its stop written");
+    assert_matches!(stopped.stopped_unix_nanos, Some(_), "its stop written");
     assert!(kept.iter().any(|m| m.process == 2 && m.runs()));
 }
 
@@ -198,10 +199,7 @@ fn a_node_whose_row_cannot_be_written_is_no_member_yet_and_says_why_and_stops_wr
     assert!(at.ends_with("/membership"), "{at}");
     assert_eq!(health, Health::Working, "{evidence}");
     assert!(evidence.starts_with("not a member yet"), "{evidence}");
-    assert!(
-        followed.members().is_err(),
-        "no members said before its row"
-    );
+    assert_matches!(followed.members(), Err(_), "no members said before its row");
     assert_eq!(joined.stop(Ok(())), None, "nothing to write");
     assert_eq!(storage.read_members().expect("read"), [], "no row, no stop");
 
@@ -307,7 +305,7 @@ fn a_first_write_landing_after_its_successor_s_registration_leaves_its_successor
         [2],
         "floored at its successor"
     );
-    assert!(followed.members().is_err(), "no members followed");
+    assert_matches!(followed.members(), Err(_), "no members followed");
     let asked = failing.asked_times(Operation::WriteMember);
 
     assert_eq!(earlier.stop(Ok(())), None, "no row: nothing to write");

@@ -66,7 +66,7 @@ impl Followed {
             .iter()
             .find(|member| member.process == row.process)
             .unwrap_or(&row);
-        let mut said = format!(
+        let said = format!(
             "a member since {}, as process {:032x}, start {}: {}; runs serial {} of save {}",
             CivilTime::from_unix_nanos(i128::from(own.started_unix_nanos)).rfc3339(),
             row.process,
@@ -79,19 +79,22 @@ impl Followed {
         let peers = peers_save(&members);
         let others = running.len().saturating_sub(1);
         if others == 0 || peers == Some(row.save.as_str()) {
-            said.push_str(&format!("; {} member(s) run, on this save", running.len()));
-            return (Health::Fine, said);
+            let on = running.len();
+            return (
+                Health::Fine,
+                format!("{said}; {on} member(s) run, on this save"),
+            );
         }
         let elsewhere: Vec<String> = running
             .iter()
             .filter(|member| member.save != row.save)
             .map(|member| format!("{} on {}", member.node, member.save))
             .collect();
-        said.push_str(&format!(
-            "; this save is not its peers': {}",
-            elsewhere.join(", ")
-        ));
-        (Health::Stressed, said)
+        let elsewhere = elsewhere.join(", ");
+        (
+            Health::Stressed,
+            format!("{said}; this save is not its peers': {elsewhere}"),
+        )
     }
 }
 
@@ -123,7 +126,6 @@ fn listening(row: &MemberRecord) -> String {
     );
     let place = row
         .storage_place
-        .map(|place| format!(", Storage node {} of those listed", place + 1))
-        .unwrap_or_default();
+        .map_or_default(|place| format!(", Storage node {} of those listed", place + 1));
     format!("{operate}, {sync}{place}")
 }

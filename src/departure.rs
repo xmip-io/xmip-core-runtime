@@ -55,6 +55,7 @@
 //! 38; the owner, 2026-12-02: *Yes, go ahead*).
 
 use std::cell::Cell;
+use std::fmt;
 use std::io::Read;
 
 use authorize::{Action, Attempt, Decision, authorize};
@@ -143,10 +144,11 @@ pub fn depart_to(
         return Vec::new();
     }
     match (to, runtime.sends.to(to)) {
-        (Subscriber::SendPort(_), Destination::Ports(ports)) => ports
-            .first()
-            .map(|port| depart_port(runtime, (work, facts), port, (progress, owned, kept)))
-            .unwrap_or_default(),
+        (Subscriber::SendPort(_), Destination::Ports(ports)) => {
+            ports.first().map_or_default(|port| {
+                depart_port(runtime, (work, facts), (to, port), (progress, owned, kept))
+            })
+        }
         (_, Destination::Process) => vec![Departed::ProcessNotRun { to: to.clone() }],
         _ => {
             progress.given_up = Some(format!(
@@ -160,14 +162,13 @@ pub fn depart_to(
 
 /// One Port's part of a pass: its active Location tried, and the next
 /// after it where it fails over — each only while `owned` says the Message
-/// is still this node's.
+/// is still this node's. `to` is the Port, as routing named it.
 fn depart_port(
     runtime: &Runtime<'_>,
     (work, facts): (&ReceivedWork, &IdentityFacts),
-    port: &Port<'_>,
+    (to, port): (&Subscriber, &Port<'_>),
     (standing, owned, kept): (&mut Progress, &dyn Fn() -> bool, &Kept<'_>),
 ) -> Vec<Departed> {
-    let to = Subscriber::SendPort(port.name.to_string());
     let mut departed = Vec::new();
     loop {
         if !owned() {
@@ -175,12 +176,12 @@ fn depart_port(
         }
         let Some(sending) = port.locations.get(standing.location) else {
             standing.given_up = Some(format!("no Send Location for {to} on this node"));
-            departed.push(Departed::NoSuchDestination { to });
+            departed.push(Departed::NoSuchDestination { to: to.clone() });
             return departed;
         };
         let asked = (*sending, owned, kept, standing.fence);
         let trying = runtime.clock.monotonic_nanos();
-        let Some(one) = depart_one(runtime, (work, facts), to.clone(), asked) else {
+        let Some(one) = depart_one(runtime, (work, facts), to, asked) else {
             return departed;
         };
         standing.tries += 1;
@@ -208,11 +209,12 @@ fn depart_port(
 }
 
 /// One Location tried; nothing where the claim was lost before its
-/// transport was reached, or what it is sent under was never durable.
+/// transport was reached, or what it is sent under was never durable. What
+/// it came to names `to`, its own copy made only then.
 fn depart_one(
     runtime: &Runtime<'_>,
     (work, facts): (&ReceivedWork, &IdentityFacts),
-    to: Subscriber,
+    to: &Subscriber,
     (sending, owned, kept, fence): (&Sending, &dyn Fn() -> bool, &Kept<'_>, u64),
 ) -> Option<Departed> {
     let location = &sending.configured;
@@ -235,7 +237,7 @@ fn depart_one(
 
     if !permitted.allowed() {
         return Some(Departed::NotPermitted {
-            to,
+            to: to.clone(),
             decision: permitted,
         });
     }
@@ -248,12 +250,12 @@ fn depart_one(
     let stream = &work.message.sections()[0].stream;
     let (id, length) = (stream.id(), stream.length());
     let gathered = sending.transport.sending().gathered();
-    let lane = runtime.sends.lane(&to);
+    let lane = runtime.sends.lane(to);
     let held = match runtime.budget.hold_send(lane, length, gathered) {
         Ok(held) => held,
         Err(over) => {
             return Some(Departed::Failed {
-                to,
+                to: to.clone(),
                 retryable: false,
                 detail: over.to_string(),
             });
@@ -270,10 +272,10 @@ fn depart_one(
     let durable = || {
         let kept = kept().and_then(|()| {
             owned()
-                .then_some(())
-                .ok_or_else(|| "its claim is not surely this node's".to_string())
+                .ok_or("its claim is not surely this node's")
+                .map_err(String::from)
         });
-        let_go.set(let_go.get() || kept.is_err());
+        let_go.update(|gone| gone || kept.is_err());
         kept.map_err(TransportError::retryable)
     };
     if sending.transport.holds_back().is_none() && durable().is_err() {
@@ -288,7 +290,7 @@ fn depart_one(
     let share = runtime.send.share();
     let still = || {
         let still = owned();
-        let_go.set(let_go.get() || !still);
+        let_go.update(|gone| gone || !still);
         still
     };
     // The Message's context and identifier go with it, so a technology
@@ -322,11 +324,11 @@ fn depart_one(
         // independently of whatever identity the Message arrived under,
         // because the target only cares which identity Xmip presents.
         Ok(()) => Departed::Sent {
-            to,
+            to: to.clone(),
             presented: sending.presents.clone(),
         },
         Err(failure) => Departed::Failed {
-            to,
+            to: to.clone(),
             retryable: failure.retryable,
             detail: failure.message,
         },
@@ -336,21 +338,35 @@ fn depart_one(
 /// What departures came to, in words, as a Journey records it.
 #[must_use]
 pub fn said(departed: &[Departed]) -> String {
-    if departed.is_empty() {
-        return "nowhere to go".to_string();
-    }
-    departed
-        .iter()
-        .map(|one| match one {
-            Departed::Sent { to, presented } if presented.presented() => {
-                format!("sent to {to} presenting {presented}")
+    Said(departed).to_string()
+}
+
+/// Departures in words, each written straight into the one text
+/// [`said`] makes.
+struct Said<'a>(&'a [Departed]);
+
+impl fmt::Display for Said<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.is_empty() {
+            return f.write_str("nowhere to go");
+        }
+        for (place, one) in self.0.iter().enumerate() {
+            if place > 0 {
+                f.write_str("; ")?;
             }
-            Departed::Sent { to, .. } => format!("sent to {to}"),
-            Departed::NoSuchDestination { to } => format!("no Send Location for {to}"),
-            Departed::ProcessNotRun { to } => format!("{to} is run by no runtime yet"),
-            Departed::NotPermitted { to, decision } => format!("not permitted to {to}: {decision}"),
-            Departed::Failed { to, detail, .. } => format!("not sent to {to}: {detail}"),
-        })
-        .collect::<Vec<_>>()
-        .join("; ")
+            match one {
+                Departed::Sent { to, presented } if presented.presented() => {
+                    write!(f, "sent to {to} presenting {presented}")
+                }
+                Departed::Sent { to, .. } => write!(f, "sent to {to}"),
+                Departed::NoSuchDestination { to } => write!(f, "no Send Location for {to}"),
+                Departed::ProcessNotRun { to } => write!(f, "{to} is run by no runtime yet"),
+                Departed::NotPermitted { to, decision } => {
+                    write!(f, "not permitted to {to}: {decision}")
+                }
+                Departed::Failed { to, detail, .. } => write!(f, "not sent to {to}: {detail}"),
+            }?;
+        }
+        Ok(())
+    }
 }

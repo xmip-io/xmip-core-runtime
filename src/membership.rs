@@ -1,7 +1,7 @@
 //! A node's membership of its cluster, through Xmip Storage (the design of
 //! 2026-11-12 the owner approved, section 3.2; the membership the cluster
 //! consolidation agreed on 2026-11-07: *each node registers at start in the
-//! administration database … runtime implements cluster::Membership over
+//! administration database … runtime implements `cluster::Membership` over
 //! it; a differing save is flagged*).
 //!
 //! **Written by the node.** A node activated writes its row of the
@@ -51,6 +51,7 @@ use persist::storage::{MemberRecord, XmipStorage};
 
 /// A node's membership while it runs: its row written and the members
 /// followed, on a thread of its own, until [`Joined::stop`].
+#[derive(Debug)]
 pub struct Joined {
     followed: Arc<Followed>,
     thread: Option<JoinHandle<()>>,

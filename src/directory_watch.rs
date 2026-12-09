@@ -21,9 +21,12 @@
 //! runtime keeps its unsafe calls), Linux and Android inotify, macOS and
 //! the BSDs kqueue, the last two through `nix`'s safe calls.
 
+use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
-use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use xcore::ending::Ends;
 
 cfg_select! {
     windows => {
@@ -116,10 +119,22 @@ pub fn identity(path: &Path) -> Option<u128> {
     }
 }
 
+/// How long a dropped watch waits for its thread, which ends once the call
+/// it is in returns, before it is left to end alone.
+const ENDS: Duration = Duration::from_secs(1);
+
 /// A directory watched, and the thread told of its changes.
 pub struct DirectoryWatch {
     changes: Arc<os::Changes>,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<Ends<()>>,
+}
+
+impl fmt::Debug for DirectoryWatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DirectoryWatch")
+            .field("ended", &self.thread.as_ref().is_none_or(Ends::ended))
+            .finish_non_exhaustive()
+    }
 }
 
 impl DirectoryWatch {
@@ -164,17 +179,16 @@ impl DirectoryWatch {
     fn watching(
         directory: &Path,
         hearing: bool,
-        mut changed: impl FnMut() + Send + 'static,
+        mut tell: impl FnMut() + Send + 'static,
     ) -> std::io::Result<Self> {
         let changes = Arc::new(os::Changes::new(directory, hearing)?);
         let watching = Arc::clone(&changes);
-        let thread = std::thread::Builder::new()
-            .name("xmip-directory-watch".to_string())
-            .spawn(move || {
-                while watching.next() {
-                    changed();
-                }
-            })?;
+        let named = std::thread::Builder::new().name("xmip-directory-watch".to_string());
+        let thread = Ends::spawn(named, move || {
+            while watching.next() {
+                tell();
+            }
+        })?;
         Ok(Self {
             changes,
             thread: Some(thread),
@@ -186,15 +200,15 @@ impl Drop for DirectoryWatch {
     fn drop(&mut self) {
         self.changes.end();
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            thread.joined_by(Instant::now() + ENDS, "a directory watch");
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
     use std::sync::mpsc;
-    use std::time::{Duration, Instant};
 
     use file::temporary::Folder;
 
@@ -209,7 +223,8 @@ mod tests {
         let directory = directory("renamed");
         let (told, tells) = mpsc::channel();
         let watch = DirectoryWatch::spawn(&directory, move || {
-            let _ = told.send(Instant::now());
+            told.send(Instant::now())
+                .expect("the test should listen until its watch is dropped");
         })
         .expect("watched");
 
@@ -240,7 +255,8 @@ mod tests {
         let staging = Folder::new("runtime-directory-watch-heard-staging");
         let (told, tells) = mpsc::channel();
         let watch = DirectoryWatch::spawn_hearing(&directory, move || {
-            let _ = told.send(());
+            told.send(())
+                .expect("the test should listen until its watch is dropped");
         })
         .expect("watched");
 
@@ -289,7 +305,8 @@ mod tests {
         let directory = directory("folder");
         let (told, tells) = mpsc::channel();
         let watch = DirectoryWatch::spawn(&directory, move || {
-            let _ = told.send(());
+            told.send(())
+                .expect("the test should listen until its watch is dropped");
         })
         .expect("watched");
 
@@ -345,6 +362,6 @@ mod tests {
     fn a_directory_that_is_not_there_is_refused() {
         let folder = directory("missing");
         let missing = folder.join("not-there");
-        assert!(DirectoryWatch::spawn(&missing, || {}).is_err());
+        assert_matches!(DirectoryWatch::spawn(&missing, || {}), Err(_));
     }
 }

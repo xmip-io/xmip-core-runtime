@@ -261,7 +261,7 @@ pub fn verified<'a>(file: &'a str, anchor: &str) -> Result<(&'a str, Signature),
         return Err("it is signed by an authority other than this node's".to_string());
     }
     let value = codec::base64::decode(&signature.value)
-        .map_err(|_| "its signature is not base64".to_string())?;
+        .map_err(|error| format!("its signature is not base64: {error}"))?;
     let message = signed::message(text, &signature);
     let certificate =
         tls::certificate::Certificate::first(anchor).map_err(|error| error.to_string())?;

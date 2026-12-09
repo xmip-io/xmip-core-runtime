@@ -35,6 +35,8 @@
 //! with — the runtime is the firmware entry point. That is open problem 22 and
 //! this module does not pretend otherwise: [`ServiceManager::None`] names it.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::plane::local::{LINUX_FOLDER, LINUX_SOCKET_PATH, own_folder};
@@ -71,7 +73,7 @@ pub struct ServiceDefinition {
     pub arguments: Vec<String>,
 
     /// The account it runs as. `None` means the platform default, which is
-    /// LocalSystem on Windows and root under systemd — neither of which is what
+    /// `LocalSystem` on Windows and root under systemd — neither of which is what
     /// `deployment-model.md` section 5 wants for a production node.
     pub service_identity: Option<String>,
 
@@ -193,8 +195,8 @@ pub fn local_endpoint(node: &str, configured: Option<&str>) -> String {
 
 /// What manages services on a platform.
 ///
-/// `None` is a real answer, not a failure: an IoT device runs the runtime as
-/// its firmware and has nothing to register with.
+/// `None` is a real answer, not a failure: a microcontroller runs the runtime
+/// as its firmware and has nothing to register with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ServiceManager {
@@ -271,11 +273,12 @@ pub fn systemd_unit(definition: &ServiceDefinition) -> Result<String, String> {
         Some(user) => format!("User={user}\n"),
         None => String::new(),
     };
-    let environment: String = definition
-        .environment
-        .iter()
-        .map(|(name, value)| format!("Environment=\"{name}={value}\"\n"))
-        .collect();
+    let environment = Lines(
+        &definition.environment,
+        |(name, value): &(String, String), f: &mut fmt::Formatter<'_>| {
+            writeln!(f, "Environment=\"{name}={value}\"")
+        },
+    );
     let runtime = match &definition.local {
         // `/run/xmip/<name>` as systemd names a folder under `/run`.
         Some(endpoint) => format!(
@@ -327,6 +330,17 @@ pub fn node_service_name(node: &str) -> String {
     format!("xmip-{node}")
 }
 
+/// Each of a definition's `.0` written by `.1`, one after another, where the
+/// unit or property list holding them is formatted: never gathered into a
+/// text of their own first.
+struct Lines<'a, T>(&'a [T], fn(&T, &mut fmt::Formatter<'_>) -> fmt::Result);
+
+impl<T> fmt::Display for Lines<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|item| (self.1)(item, f))
+    }
+}
+
 /// `text` as one argument on a command line that systemd and the Windows
 /// service control manager split at spaces: double-quoted where it has one.
 fn quoted(text: &str) -> String {
@@ -339,6 +353,8 @@ fn quoted(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
 
     /// The node registered: the test cluster's first.
@@ -348,7 +364,7 @@ mod tests {
 
     /// The cluster it belongs to: the test cluster.
     fn cluster() -> String {
-        configure::fixture::test_cluster().name.clone()
+        configure::fixture::test_cluster().name
     }
 
     fn node_service() -> ServiceDefinition {
@@ -481,7 +497,7 @@ mod tests {
 
         let host = ServiceDefinition::for_host(&node, "transport", &[], "x", "/opt/xmip");
         assert!(!unit(&host).contains("RuntimeDirectory"));
-        assert!(launchd_run_directory(&host).is_err());
+        assert_matches!(launchd_run_directory(&host), Err(_));
 
         let long = node_service().serving_at(&"n".repeat(60));
         let refused = systemd_unit(&long).expect_err("no room");

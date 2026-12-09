@@ -102,6 +102,7 @@ use kept::{keep, unreadable};
 /// unauthorized sender** — and the type system carries that rather than the
 /// comment, because the transport gate is handed an [`Arrival`] and only the
 /// message gate is handed a [`Message`].
+#[must_use]
 pub fn arrive(runtime: &Runtime<'_>, gate: &ReceiveGate, mut received: ReceivedStream) -> Arrived {
     let now = runtime.clock.unix_timestamp_nanos();
 
@@ -130,23 +131,21 @@ pub fn arrive(runtime: &Runtime<'_>, gate: &ReceiveGate, mut received: ReceivedS
     // One claim is authenticated per layer. Every other one an arrival
     // presented is recorded as claimed and goes no further: nothing checked
     // it, so nothing may authorize on it (ADR-0019, amendment 2026-10-30).
+    //
+    // What the transport presented itself is recorded as claimed beside a
+    // claim identified, and is the claim where none was. Nothing after the
+    // gates reads it or the source again, so both are taken, not copied.
     let mut claims = claims.into_iter();
-    let identified = claims.next();
-    let unchecked: Vec<UncheckedClaim> = claims
-        .chain(
-            identified
-                .is_some()
-                .then(|| received.presented.clone())
-                .flatten(),
-        )
-        .map(|claim| unchecked_claim(&claim))
-        .collect();
-    let presented = identified
-        .or_else(|| received.presented.clone())
-        .unwrap_or_else(|| {
-            Presented::inferred(mechanism::circumstance(), received.source_uri.clone())
-                .with_evidence("source", received.source_uri.clone())
-        });
+    let (identified, beside) = match claims.next() {
+        Some(identified) => (Some(identified), received.presented.take()),
+        None => (received.presented.take(), None),
+    };
+    let unchecked: Vec<UncheckedClaim> = claims.chain(beside).map(unchecked_claim).collect();
+    let presented = identified.unwrap_or_else(|| {
+        let source = std::mem::take(&mut received.source_uri);
+        Presented::inferred(mechanism::circumstance(), source.clone())
+            .with_evidence("source", source)
+    });
 
     // -- Transport authentication ------------------------------------------
     let transport = match authenticate(
@@ -277,8 +276,8 @@ pub fn arrive(runtime: &Runtime<'_>, gate: &ReceiveGate, mut received: ReceivedS
 
 /// A claim no authenticator checked, as the record keeps it: its proof
 /// left behind.
-fn unchecked_claim(claim: &Presented) -> UncheckedClaim {
-    UncheckedClaim::new(claim.mechanism.clone(), &claim.value, claim.established)
+fn unchecked_claim(claim: Presented) -> UncheckedClaim {
+    UncheckedClaim::new(claim.mechanism, claim.value, claim.established)
 }
 
 /// What routing reads: every name the Subscriptions' filters use, compiled
@@ -324,24 +323,20 @@ fn settle_message_identity(
 
     // The first message-layer claim is authenticated; any other is recorded
     // as claimed beside the transport's.
-    let (mut claimed, others): (Vec<Presented>, Vec<Presented>) = claims
+    let (claimed, others): (Vec<Presented>, Vec<Presented>) = claims
         .into_iter()
         .partition(|claim| claim.layer() == Layer::Message);
-    let others = claimed.iter().skip(1).chain(&others).map(unchecked_claim);
-    let unchecked: Vec<UncheckedClaim> = transport_facts
-        .unchecked
-        .iter()
-        .cloned()
-        .chain(others)
-        .collect();
-    if claimed.is_empty() {
+    let mut claimed = claimed.into_iter();
+    let first = claimed.next();
+    let mut unchecked = transport_facts.unchecked;
+    unchecked.extend(claimed.chain(others).map(unchecked_claim));
+    let Some(claimed) = first else {
         let facts = IdentityFacts {
             unchecked,
             ..transport_facts
         };
         return Ok((facts, message));
-    }
-    let claimed = claimed.swap_remove(0);
+    };
 
     // Authenticated against the same closed set. A location that never declared
     // the mechanism refuses it here exactly as it would at the transport, and
@@ -489,8 +484,8 @@ mod tests {
 
         fn identify(&self, message: &Message) -> Result<Option<Presented>, IdentifyError> {
             let bytes = message.sections()[0].stream.load()?;
-            let text = core::str::from_utf8(bytes).map_err(|_| IdentifyError {
-                message: "the interchange envelope is not text".to_string(),
+            let text = str::from_utf8(bytes).map_err(|why| IdentifyError {
+                message: format!("the interchange envelope is not text: {why}"),
             })?;
 
             Ok(text.split('*').nth(6).map(|value| {
@@ -1038,7 +1033,7 @@ filter = "xmip.party = '{party}'"
             ..small
         };
         let taken = arrive(&runtime, &large, arriving(10_000));
-        assert!(matches!(taken, Arrived::Routed { .. }), "{taken:?}");
+        assert_matches!(taken, Arrived::Routed { .. });
         assert_eq!(read.load(Ordering::Relaxed), 10_000, "kept whole");
     }
 
@@ -1306,7 +1301,7 @@ filter = "xmip.party = '{party}'"
         // the node resolved starting is what the send records, Xmip's key
         // rather than the certificate the Message arrived under.
         let Departed::Sent { presented, .. } = &departed[0] else {
-            unreachable!()
+            panic!("got {:?}", departed[0])
         };
         assert_eq!(presented.presents.level, SendLevel::Port);
         assert_eq!(presented.identities[0].value, "SHA256:xmip-outbound");

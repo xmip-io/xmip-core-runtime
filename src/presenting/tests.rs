@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -17,8 +18,8 @@ struct Kept(Mutex<BTreeMap<String, Secret>>);
 impl Kept {
     /// A value drawn for the test, never one written down.
     fn drawn() -> String {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-        format!("drawn-{}", now.map(|it| it.as_nanos()).unwrap_or_default())
+        let now = xcore::Clock::unix_timestamp_nanos(&xcore::SystemClock);
+        format!("drawn-{now}")
     }
 
     fn set(&self, name: &str, kind: SecretKind, value: &str) {
@@ -189,7 +190,8 @@ fn a_party_named_on_the_location_hands_its_send_identities_its_technology_presen
         2,
         "a certificate and a login at once"
     );
-    assert!(both.certificate().is_some() && both.password().is_some());
+    assert_matches!(both.certificate(), Some(_));
+    assert_matches!(both.password(), Some(_));
 
     let refused = send(&tree, "Out", &[Frame::Authorization], &held).expect_err("none");
     assert!(
@@ -207,11 +209,12 @@ fn a_party_named_on_a_send_port_is_passed_over_where_the_technology_presents_non
 
     let (shown, handed) = send(&tree, "Out", SFTP, &held).expect("resolves");
     assert_eq!(shown.expect("shown").presents.level, SendLevel::Port);
-    assert!(handed.is_some());
+    assert_matches!(handed, Some(_));
 
     let (shown, handed) = send(&tree, "Out", &[], &held).expect("passed over");
     let shown = shown.expect("shown");
-    assert!(handed.is_none() && !shown.presented());
+    assert_matches!(handed, None);
+    assert!(!shown.presented());
     assert_eq!(
         shown.to_string(),
         "nothing: the Party 'party-x', named on the Send Port 'Billing', which sftp does not \
@@ -266,7 +269,7 @@ fn xmips_own_certificate_is_presented_where_nothing_names_a_holder_and_read_as_i
     assert_eq!(read.kind(), SecretKind::Certificate);
 
     let (shown, handed) = send(&tree, "Out", SFTP, &with_own).expect("resolves");
-    assert!(handed.is_none(), "sftp presents no certificate");
+    assert_matches!(handed, None, "sftp presents no certificate");
     assert!(
         shown
             .expect("shown")
@@ -275,7 +278,7 @@ fn xmips_own_certificate_is_presented_where_nothing_names_a_holder_and_read_as_i
     );
 
     let (shown, handed) = send(&tree, "Out", TLS, &held(&kept, None)).expect("resolves");
-    assert!(handed.is_none());
+    assert_matches!(handed, None);
     assert!(
         shown
             .expect("shown")
@@ -283,7 +286,6 @@ fn xmips_own_certificate_is_presented_where_nothing_names_a_holder_and_read_as_i
             .contains("its [operate] names no certificate"),
         "a node holding none says so"
     );
-    std::fs::remove_dir_all(&place).ok();
 }
 
 #[test]

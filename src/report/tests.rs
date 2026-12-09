@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::path::Path;
 use std::sync::Once;
 
@@ -229,7 +230,7 @@ fn a_report_section_25_reads_is_audited_as_read_and_carries_no_time_to_expect() 
         .expect("listed");
     assert_eq!(parties["available"], true);
     assert_eq!(parties["row"], "party");
-    assert!(parties.get("took_ms").is_none(), "{parties}");
+    assert_matches!(parties.get("took_ms"), None, "{parties}");
 }
 
 #[test]
@@ -299,7 +300,7 @@ fn an_audit_that_cannot_be_read_leaves_every_report_listed_and_says_why() {
     let at = CARRIED.iter().position(|name| *name == "Regulation");
     let regulation = &list["reports"][at.expect("listed")];
     assert_eq!(regulation["expect"], answer::UNREAD);
-    assert!(regulation.get("took_ms").is_none());
+    assert_matches!(regulation.get("took_ms"), None);
 }
 
 #[test]
@@ -348,7 +349,10 @@ fn what_cannot_be_opened_is_refused_and_nothing_is_audited() {
             "{refused}"
         );
     }
-    assert!(audit_store::stated(Some(&*folder)).is_none_or(|file| !file.exists()));
+    assert!(
+        audit_store::stated(Some(&*folder))
+            .is_none_or(|file| std::fs::exists(file).is_ok_and(|there| !there))
+    );
 }
 
 /// A Report a module carries.

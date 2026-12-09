@@ -89,10 +89,14 @@ impl Stopping {
             return self.raised();
         }
         let inner = &self.0;
-        let held = inner.lock.locked();
-        let _ = inner
-            .wake
-            .wait_timeout_while(&inner.lock, held, rest, |()| !self.raised() && !told());
+        // Whether the rest ran out is not asked: the stop is, as it stands.
+        let (held, _) =
+            inner
+                .wake
+                .wait_timeout_while(&inner.lock, inner.lock.locked(), rest, |()| {
+                    !self.raised() && !told()
+                });
+        drop(held);
         self.raised()
     }
 }
@@ -117,14 +121,14 @@ mod tests {
         std::thread::scope(|scope| {
             let waiter = scope.spawn(|| {
                 waiting.send(()).expect("told");
-                stopping.wait(Duration::from_secs(3600))
+                stopping.wait(Duration::from_hours(1))
             });
             told.recv().expect("the waiter runs");
             stopping.raise();
             // Joined, it was woken: an hour's wait would hold the test.
             assert!(waiter.join().expect("the waiter ends"));
         });
-        assert!(stopping.wait(Duration::from_secs(3600)), "raised for good");
+        assert!(stopping.wait(Duration::from_hours(1)), "raised for good");
     }
 
     #[test]
@@ -132,12 +136,12 @@ mod tests {
         let stopping = Stopping::default();
         let nudge = stopping.nudge();
         nudge.tell();
-        assert!(!stopping.rest(Duration::from_secs(3600), Some(&nudge)));
+        assert!(!stopping.rest(Duration::from_hours(1), Some(&nudge)));
         let (waiting, told) = mpsc::channel();
         std::thread::scope(|scope| {
             let waiter = scope.spawn(|| {
                 waiting.send(()).expect("told");
-                stopping.rest(Duration::from_secs(3600), Some(&nudge))
+                stopping.rest(Duration::from_hours(1), Some(&nudge))
             });
             told.recv().expect("the waiter runs");
             nudge.tell();

@@ -49,6 +49,7 @@ pub const OWN: &str = "operate.certificate";
 /// Xmip's own certificate: the node's `[operate]` certificate chain and its
 /// key, read from their files as each connection is made, so a certificate
 /// renewed in place reaches the next connection.
+#[derive(Debug)]
 pub struct OwnCertificate {
     certificate: PathBuf,
     key: PathBuf,
@@ -188,6 +189,14 @@ impl fmt::Display for Presentation {
 pub struct Held {
     pub secrets: Arc<dyn Secrets>,
     pub own: Option<Arc<OwnCertificate>>,
+}
+
+impl fmt::Debug for Held {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Held")
+            .field("own", &self.own)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Held {
@@ -374,7 +383,7 @@ fn shown(presented: &Presented) -> Shown {
     Shown {
         mechanism: presented
             .mechanism()
-            .map_or_else(String::new, |mechanism| mechanism.name().to_string()),
+            .map_or_default(|mechanism| mechanism.name().to_string()),
         value: presented.value().unwrap_or_default().to_string(),
         secret: presented.secured().name().to_string(),
     }

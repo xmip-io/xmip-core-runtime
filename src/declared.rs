@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
 use node::{Declaration, Standing};
+use xcore::told::told;
 use xcore::{Clock, SystemClock};
 
 /// The environment variable that names the directory declarations are
@@ -54,9 +55,7 @@ pub fn declare_in(declaration: &Declaration, directory: &Path) -> io::Result<Dec
     let file = directory.join(format!("{}-{pid}.toml", declaration.name));
     // The file counts whole seconds; the clock is the estate's one.
     let started = u64::try_from(SystemClock.unix_seconds()).unwrap_or(0);
-    let path = env::current_exe()
-        .map(|path| path.display().to_string())
-        .unwrap_or_default();
+    let path = env::current_exe().map_or_default(|path| path.display().to_string());
     let text = declaration.to_toml(pid, started, &path);
 
     // Written where the directory stands, as it does for every process but
@@ -99,8 +98,10 @@ impl Declared {
 
 impl Drop for Declared {
     fn drop(&mut self) {
-        // Gone already is as good as removed; one handed over names no file.
-        let _ = undeclare(&self.file);
+        // One handed over names no file; gone already is as good as removed.
+        if !self.file.is_empty() {
+            told(undeclare(&self.file), "a declaration was not taken away");
+        }
     }
 }
 
@@ -147,6 +148,11 @@ fn is_declaration(file: &Path) -> bool {
 /// Where declarations are written: what the node names, else `xmip/process`
 /// under the system's temporary directory.
 #[must_use]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the default folder every process on the machine meets in, unnamed: \
+              <temp>/xmip/process (rust-style.md 5f)"
+)]
 pub fn directory() -> PathBuf {
     env::var_os(DIRECTORY_VARIABLE)
         .filter(|named| !named.is_empty())
@@ -192,6 +198,7 @@ mod tests {
     use super::*;
     use file::temporary::Folder;
     use node::Purpose;
+    use std::assert_matches;
 
     fn scratch(name: &str) -> Folder {
         Folder::new(&format!("runtime-declared-{name}"))
@@ -232,7 +239,11 @@ mod tests {
         );
 
         drop(declared);
-        assert!(!file.exists(), "taken away where the process ends");
+        assert_matches!(
+            fs::exists(&file),
+            Ok(false),
+            "taken away where the process ends"
+        );
     }
 
     /// The first process to declare itself where nothing stands yet makes
@@ -247,7 +258,8 @@ mod tests {
         let other = Declaration::new("xmip-other", "xmip:///", Purpose::Runtime).expect("a name");
         let second = declare_in(&other, &directory).expect("declared beside it");
 
-        assert!(first.file().exists() && second.file().exists());
+        assert_matches!(fs::exists(first.file()), Ok(true));
+        assert_matches!(fs::exists(second.file()), Ok(true));
         assert_eq!(standing(&directory).len(), 2);
     }
 
@@ -259,9 +271,13 @@ mod tests {
 
         let file = declared.handed_over();
 
-        assert!(file.exists(), "a holder across the boundary removes it");
+        assert_matches!(
+            fs::exists(&file),
+            Ok(true),
+            "a holder across the boundary removes it"
+        );
         undeclare(&file).expect("taken away by its holder");
-        assert!(!file.exists(), "taken away");
+        assert_matches!(fs::exists(&file), Ok(false), "taken away");
         undeclare(&file).expect("gone already is as good as removed");
     }
 
@@ -277,9 +293,13 @@ mod tests {
 
             assert_eq!(refused.kind(), io::ErrorKind::InvalidInput, "{stranger}");
             assert!(refused.to_string().starts_with("REFUSED"), "{refused}");
-            assert!(file.exists(), "{stranger} is left where it is");
+            assert_matches!(
+                fs::exists(&file),
+                Ok(true),
+                "{stranger} is left where it is"
+            );
         }
-        assert!(undeclare(Path::new("")).is_err(), "a path naming no file");
+        assert_matches!(undeclare(Path::new("")), Err(_), "a path naming no file");
     }
 
     #[test]

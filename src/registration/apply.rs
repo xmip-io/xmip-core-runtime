@@ -110,6 +110,10 @@ cfg_select! {
             // at every boot.
             let run = format!("/Library/LaunchDaemons/{}.run.plist", service.name);
             write(Path::new(&run), &super::launchd_run_directory(service)?)?;
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "out first where it is loaded: a daemon never loaded refuses, which is fine"
+            )]
             let _ = command(
                 "launchctl",
                 &[String::from("bootout"), format!("system/{}.run", service.name)],
@@ -125,6 +129,10 @@ cfg_select! {
             // An upgrade finds the daemon loaded; launchd loads it again only
             // after it is out, and a daemon that was never loaded is not,
             // which is fine.
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a daemon never loaded refuses its bootout, which is fine"
+            )]
             let _ = command(
                 "launchctl",
                 &[String::from("bootout"), format!("system/{}", service.name)],
@@ -170,7 +178,7 @@ cfg_select! {
             /// The Service Control Manager's word for a service it does not have.
             const DOES_NOT_EXIST: i32 = 1060;
             /// How long a drain may take before the removal says so.
-            const DRAIN: Duration = Duration::from_secs(60);
+            const DRAIN: Duration = Duration::from_mins(1);
 
             let manager =
                 ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
@@ -217,7 +225,8 @@ cfg_select! {
         /// systemd's refusal, or the unit's file not removed, in words.
         pub fn deregister(name: &str, _: &str) -> Result<String, String> {
             let unit = format!("/etc/systemd/system/{name}.service");
-            if !Path::new(&unit).exists() {
+            let unit_path = Path::new(&unit);
+            if !std::fs::exists(unit_path).map_err(|error| said(unit_path, &error))? {
                 return Ok(format!("{name} is not registered; nothing to remove"));
             }
             command(
@@ -229,7 +238,7 @@ cfg_select! {
                 ],
                 &[],
             )?;
-            std::fs::remove_file(&unit).map_err(|error| said(Path::new(&unit), &error))?;
+            std::fs::remove_file(unit_path).map_err(|error| said(unit_path, &error))?;
             command("systemctl", &[String::from("daemon-reload")], &[])?;
             Ok(format!(
                 "{name} stopped and removed; its configuration and data are kept"
@@ -244,7 +253,8 @@ cfg_select! {
         /// launchd's refusal, or its file not removed, in words.
         pub fn deregister(name: &str, _: &str) -> Result<String, String> {
             let plist = format!("/Library/LaunchDaemons/{name}.plist");
-            if !Path::new(&plist).exists() {
+            let plist_path = Path::new(&plist);
+            if !std::fs::exists(plist_path).map_err(|error| said(plist_path, &error))? {
                 return Ok(format!("{name} is not registered; nothing to remove"));
             }
             command(
@@ -252,14 +262,24 @@ cfg_select! {
                 &[String::from("bootout"), format!("system/{name}")],
                 &[],
             )?;
-            std::fs::remove_file(&plist).map_err(|error| said(Path::new(&plist), &error))?;
+            std::fs::remove_file(plist_path).map_err(|error| said(plist_path, &error))?;
             // The folder's daemon goes with it; the folder stays for others.
             let run = format!("/Library/LaunchDaemons/{name}.run.plist");
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the folder's daemon of a service registered before it existed is not \
+                          loaded, which is fine"
+            )]
             let _ = command(
                 "launchctl",
                 &[String::from("bootout"), format!("system/{name}.run")],
                 &[],
             );
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the folder's daemon of a service registered before it existed has no \
+                          file, which is fine"
+            )]
             let _ = std::fs::remove_file(&run);
             Ok(format!(
                 "{name} stopped and removed; its configuration and data are kept"

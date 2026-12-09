@@ -60,12 +60,14 @@ impl std::fmt::Display for Which {
 }
 
 impl Slice {
-    /// `file`, checked against `anchor`, the authority's certificate.
-    fn verified(file: &str, anchor: &str) -> Result<Self, String> {
-        let (text, signature) = verified(file, anchor)?;
+    /// `file`, checked against `anchor`, the authority's certificate, and
+    /// kept as it was read.
+    fn verified(file: String, anchor: &str) -> Result<Self, String> {
+        let (text, signature) = verified(&file, anchor)?;
+        let text = text.to_string();
         Ok(Self {
-            file: file.to_string(),
-            text: text.to_string(),
+            file,
+            text,
             signature,
         })
     }
@@ -210,7 +212,7 @@ fn admission(path: &Path, keep: Keep) -> Result<Admitted, String> {
     let active = active.map_or_else(
         || Err(NONE.to_string()),
         |held| {
-            Slice::verified(&held, &anchor)
+            Slice::verified(held, &anchor)
                 .and_then(|slice| named(node.as_deref(), &slice).map(|()| slice))
                 .map_err(|why| {
                     format!(
@@ -246,7 +248,7 @@ fn candidate(
     if active == Some(file.as_str()) {
         return Ok(None);
     }
-    Slice::verified(&file, anchor)
+    Slice::verified(file, anchor)
         .and_then(|slice| follows(pin, &slice).map(|()| Some(slice)))
         .map_err(|why| refused(why, false))
 }

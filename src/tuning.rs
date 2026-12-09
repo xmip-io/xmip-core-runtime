@@ -91,7 +91,7 @@ mod row;
 pub use declared::TUNING;
 
 /// The longest any `[tuning]` duration may be: an hour.
-pub const LONGEST: Duration = Duration::from_secs(3600);
+pub const LONGEST: Duration = Duration::from_hours(1);
 
 /// `[tuning]` read: every value the node runs by, defaults taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,6 +164,7 @@ pub struct Tuning {
 impl Default for Tuning {
     /// Every default: what a node whose configuration says nothing of its
     /// tuning runs by.
+    #[expect(clippy::unreachable, reason = "a default out of its bounds is a bug")]
     fn default() -> Self {
         Self::read(&LocationSettings::default()).unwrap_or_else(|problems| {
             unreachable!("the declaration's own defaults are refused: {problems:?}")
@@ -399,6 +400,8 @@ impl Tuning {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
     use crate::budget::{
         NODE_RECEIVE_THREADS_PER_HARDWARE_THREAD, RECEIVE_CHUNKS_PER_THREAD, SEND_CHUNKS_PER_THREAD,
@@ -410,8 +413,24 @@ mod tests {
     };
     use persist::storage::{client, standby};
 
-    fn read(text: &str) -> Result<Tuning, Vec<String>> {
+    /// `text` read as a `[tuning]` table.
+    #[expect(
+        clippy::unwrap_in_result,
+        reason = "the test's own TOML: a failed parse is the test failing"
+    )]
+    pub(super) fn read(text: &str) -> Result<Tuning, Vec<String>> {
         Tuning::read(&LocationSettings(text.parse().expect("TOML")))
+    }
+
+    /// `[tuning]` as the cluster file `text` slices it for the node `name`.
+    #[expect(
+        clippy::unwrap_in_result,
+        reason = "the test's own cluster file: a failed slice is the test failing"
+    )]
+    pub(super) fn sliced(text: &str, name: &str) -> Result<Tuning, Vec<String>> {
+        let slice = configure::cluster::slice(text, name).expect("sliced");
+        let document = configure::parse_toml(&slice).expect("read");
+        Tuning::read(&document.tuning)
     }
 
     #[test]
@@ -473,10 +492,11 @@ mod tests {
         let said = read("pressure_window = \"5m\"\nexhausted_share = 75").expect("read");
         assert_eq!(
             (said.pressure().window, said.pressure().exhausted_share),
-            (Duration::from_secs(300), 75)
+            (Duration::from_mins(5), 75)
         );
-        assert!(
-            read("exhausted_share = 101").is_err(),
+        assert_matches!(
+            read("exhausted_share = 101"),
+            Err(_),
             "a share is at most all"
         );
         assert_eq!(
@@ -661,11 +681,7 @@ mod tests {
              [nodes.{first}.tuning]\nreceive_turn = \"20s\"\n\n[nodes.{second}]\n",
             cluster.name
         );
-        let node = |text: &str, name: &str| {
-            let slice = configure::cluster::slice(text, name).expect("sliced");
-            let document = configure::parse_toml(&slice).expect("read");
-            Tuning::read(&document.tuning).map(|tuning| tuning.receive_turn)
-        };
+        let node = |text: &str, name: &str| sliced(text, name).map(|tuning| tuning.receive_turn);
         assert_eq!(node(&text, first), Ok(Duration::from_secs(20)));
         assert_eq!(node(&text, second), Ok(Duration::from_secs(90)));
         let unsaid = text.replace("receive_turn", "receive_idle");
@@ -687,13 +703,7 @@ mod tests {
              [nodes.{first}.tuning]\nconnect_retransmit = \"250ms\"\n\n[nodes.{second}]\n",
             cluster.name
         );
-        let node = |name: &str| {
-            let slice = configure::cluster::slice(&text, name).expect("sliced");
-            let document = configure::parse_toml(&slice).expect("read");
-            Tuning::read(&document.tuning)
-                .expect("tuning")
-                .retransmission()
-        };
+        let node = |name: &str| sliced(&text, name).expect("tuning").retransmission();
         let quick = Duration::from_millis(250);
         assert_eq!(
             node(first),
@@ -721,20 +731,13 @@ mod tests {
              [nodes.{first}.tuning]\nstorage_writer_kept = 0\n\n[nodes.{second}]\n",
             cluster.name
         );
-        let node = |text: &str, name: &str| {
-            let slice = configure::cluster::slice(text, name).expect("sliced");
-            let document = configure::parse_toml(&slice).expect("read");
-            Tuning::read(&document.tuning).map(|tuning| tuning.storage().writer_kept)
-        };
+        let node =
+            |text: &str, name: &str| sliced(text, name).map(|tuning| tuning.storage().writer_kept);
         assert_eq!(node(&text, first), Ok(0), "none kept: each read");
         assert_eq!(node(&text, second), Ok(1024));
         // The ceiling of a Message held whole, the same way: the cluster's,
         // the node's own winning, and the byte budget where neither says.
-        let ceiling = |text: &str, name: &str| {
-            let slice = configure::cluster::slice(text, name).expect("sliced");
-            let document = configure::parse_toml(&slice).expect("read");
-            Tuning::read(&document.tuning).map(|tuning| tuning.whole_chunks)
-        };
+        let ceiling = |text: &str, name: &str| sliced(text, name).map(|tuning| tuning.whole_chunks);
         let whole = text
             .replace("storage_writer_kept = 1024", "whole_chunks = 100")
             .replace("storage_writer_kept = 0", "whole_chunks = 2");

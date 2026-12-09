@@ -49,12 +49,8 @@ mod tests {
     use super::*;
     use crate::budget::Ceiling;
     use crate::pool::RECEIVE_THREADS_PER_HARDWARE_THREAD;
+    use crate::tuning::tests::{read, sliced};
     use crate::tuning::{TUNING, Tuning};
-    use configure::LocationSettings;
-
-    fn read(text: &str) -> Result<Tuning, Vec<String>> {
-        Tuning::read(&LocationSettings(text.parse().expect("TOML")))
-    }
 
     #[test]
     fn favoring_resources_moves_only_the_defaults_it_names_and_a_key_set_by_hand_wins() {
@@ -93,9 +89,7 @@ mod tests {
             cluster.name
         );
         let pool = |name: &str| {
-            let slice = configure::cluster::slice(&text, name).expect("sliced");
-            let document = configure::parse_toml(&slice).expect("read");
-            Tuning::read(&document.tuning)
+            sliced(&text, name)
                 .expect("tuning")
                 .receive_threads_per_hardware_thread
         };

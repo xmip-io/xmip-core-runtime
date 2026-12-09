@@ -106,6 +106,25 @@ pub enum Planned {
     },
 }
 
+impl std::fmt::Debug for Planned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Given(_) => f.debug_tuple("Given").finish_non_exhaustive(),
+            Self::Kept {
+                places, serving, ..
+            } => f
+                .debug_struct("Kept")
+                .field("places", places)
+                .field("serving", serving)
+                .finish_non_exhaustive(),
+            Self::Reaching { listed, .. } => f
+                .debug_struct("Reaching")
+                .field("listed", listed)
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
 /// Where a Storage node serves Xmip Storage, what it presents, every
 /// Storage node of the cluster, itself among them — none where it is the
 /// only one — and every node of the cluster, the only callers it admits as
@@ -116,6 +135,16 @@ pub struct Serving {
     pub identity: tls::Identity,
     pub listed: Vec<String>,
     pub nodes: Vec<String>,
+}
+
+impl std::fmt::Debug for Serving {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Serving")
+            .field("listen", &self.listen)
+            .field("listed", &self.listed)
+            .field("nodes", &self.nodes)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Where a data domain's records are kept, as the node's configuration says.
@@ -249,8 +278,8 @@ pub fn plan(
                     .to_string(),
             ));
         }
-        (Some(listen), _) => Some(Serving {
-            listen: listen.clone(),
+        (Some(address), _) => Some(Serving {
+            listen: address.clone(),
             identity: presented().map_err(refused_all)?,
             listed,
             nodes: document.service.cluster_nodes(),
@@ -358,6 +387,8 @@ fn unanswered(linked: &Linked, key_store: &LinkedKeyStore, keys: &Path) -> Optio
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
     use crate::ledger::CHUNK;
     use crate::linked::LinkedEngine;
@@ -368,6 +399,7 @@ mod tests {
     use persist::storage::Embedded;
     use secret::KekName;
     use secret::KeyStore;
+    use xcore::lock::Locked as _;
 
     /// The test cluster's first node declaring [`STORAGE`], and its
     /// `[service]` section, and the file name it is read from.
@@ -385,6 +417,10 @@ mod tests {
     /// What a node keeping Xmip Storage itself declares.
     const STORAGE: &str = "roles = \"receiving, work-processing, sending, storage\"\n";
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "an engine's opener, as `LinkedEngine` takes one"
+    )]
     fn memory(_: &Path) -> Result<Box<dyn Engine>, PersistError> {
         Ok(Box::new(persist::fixture::Memory::default()))
     }
@@ -411,17 +447,23 @@ mod tests {
     static OPENED: std::sync::Mutex<Vec<(PathBuf, &'static persist::fixture::Memory)>> =
         std::sync::Mutex::new(Vec::new());
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "an engine's opener, as `LinkedEngine` takes one"
+    )]
     fn recorded(place: &Path) -> Result<Box<dyn Engine>, PersistError> {
         let store: &'static persist::fixture::Memory = Box::leak(Box::default());
-        let mut opened = OPENED.lock().expect("opened");
-        opened.push((place.to_path_buf(), store));
+        OPENED.locked().push((place.to_path_buf(), store));
         Ok(Box::new(store))
     }
 
     fn opened_at(place: &Path) -> &'static persist::fixture::Memory {
-        let opened = OPENED.lock().expect("opened");
-        let found = opened.iter().find(|(at, _)| at == place);
-        found.map(|(_, store)| *store).expect("opened there")
+        let found = OPENED
+            .locked()
+            .iter()
+            .find(|(at, _)| at == place)
+            .map(|(_, store)| *store);
+        found.expect("opened there")
     }
 
     #[test]
@@ -458,7 +500,7 @@ mod tests {
         reached.storage().write_audit(&entry).expect("written");
         assert_eq!(reached.storage().keep_audit(10, CHUNK).expect("kept"), 1);
         let kept = reached.storage().read_kept_audit(entry.id).expect("read");
-        assert!(kept.is_some(), "kept");
+        assert_matches!(kept, Some(_), "kept");
         assert_eq!(administration.everything(), before.0, "nothing audit there");
         assert_ne!(audit.everything(), before.1, "kept in the audit database");
     }
@@ -487,8 +529,8 @@ mod tests {
         }
         assert_eq!(reached.chunk(), CHUNK);
         let version = persist::storage::schema::VERSION;
-        let held = format!("runtime schema version {version} on memory");
-        assert!(said.contains(&held), "{said}");
+        let schema = format!("runtime schema version {version} on memory");
+        assert!(said.contains(&schema), "{said}");
         let node = &configure::fixture::test_cluster().node_scope(0);
         let published = reached.published(node);
         let at = |word: &str| format!("{node}/storage/{word}");
@@ -516,8 +558,7 @@ mod tests {
             let text = format!("{head}[store]\nkey_store = \"xmip-core-secret-memory\"\n")
                 .replace(STORAGE, roles);
             let refused = plan(&document(&text), &file, &linked())
-                .err()
-                .expect("neither the role nor a Storage node");
+                .expect_err("neither the role nor a Storage node");
             assert_eq!(refused.phase, StartupPhase::ValidateStartup);
             assert!(
                 refused.problems[0].contains("storage role")
@@ -526,9 +567,8 @@ mod tests {
             );
         }
         let unknown = head.replace(STORAGE, "roles = \"stores\"\n");
-        let refused = plan(&document(&unknown), &file, &linked())
-            .err()
-            .expect("no role is called stores");
+        let refused =
+            plan(&document(&unknown), &file, &linked()).expect_err("no role is called stores");
         assert!(refused.problems[0].contains("stores"), "{refused}");
     }
 
@@ -616,9 +656,8 @@ mod tests {
         };
         let (head, file) = service();
         let named = format!("{head}[store]\nkey_store = \"xmip-core-secret-locked\"\n");
-        let refused = plan(&document(&named), &file, &built)
-            .err()
-            .expect("the key store does not answer");
+        let refused =
+            plan(&document(&named), &file, &built).expect_err("the key store does not answer");
         assert_eq!(refused.phase, StartupPhase::ValidateStartup);
         assert_eq!(
             refused.problems,
@@ -629,7 +668,7 @@ mod tests {
             ]
         );
         let answering = format!("{head}[store]\nkey_store = \"xmip-core-secret-memory\"\n");
-        assert!(plan(&document(&answering), &file, &built).is_ok());
+        assert_matches!(plan(&document(&answering), &file, &built), Ok(_));
     }
 
     #[test]
@@ -640,9 +679,8 @@ mod tests {
         };
         let (head, file) = service();
         let named = format!("{head}[store]\nkey_store = \"xmip-core-secret-memory\"\n");
-        let refused = plan(&document(&named), &file, &unbuilt)
-            .err()
-            .expect("neither engine is linked");
+        let refused =
+            plan(&document(&named), &file, &unbuilt).expect_err("neither engine is linked");
         assert_eq!(refused.phase, StartupPhase::ValidateStartup);
         assert_eq!(refused.problems.len(), 2, "{refused}");
         assert!(refused.problems[1].contains(ADMINISTRATION), "{refused}");
@@ -653,17 +691,15 @@ mod tests {
              [administration]\nstorage = \"rocksdb\"\nconnection = \"administration\"\n\
              [storage.database]\npassword = \"xmip-storage-database\"\n"
         );
-        let refused = plan(&document(&server), &file, &linked())
-            .err()
-            .expect("a server and the wrong engine");
+        let refused =
+            plan(&document(&server), &file, &linked()).expect_err("a server and the wrong engine");
         assert_eq!(refused.problems.len(), 2, "{refused}");
         assert!(refused.problems[0].starts_with("[administration] storage"));
         assert!(refused.problems[1].contains("no postgresql backend built"));
 
         let listed = format!("{head}[storage]\nnodes = [\"storage.example:7443\"]\n");
-        let refused = plan(&document(&listed), &file, &linked())
-            .err()
-            .expect("no client was handed over");
+        let refused =
+            plan(&document(&listed), &file, &linked()).expect_err("no client was handed over");
         assert!(refused.problems[0].contains("[storage] nodes"), "{refused}");
 
         let given = Linked {
@@ -691,7 +727,7 @@ mod tests {
     }
 
     /// A node of the test cluster at `place` in `directory`, declaring
-    /// `roles`, reaching the Storage nodes `listed`, serving at `listen`
+    /// `roles`, reaching the Storage nodes `listed`, serving at `serve_at`
     /// where it names one, presenting what `directory`'s `tls` holds; its
     /// `[service] nodes` every node of the test cluster, as its slice would
     /// list them.
@@ -699,7 +735,7 @@ mod tests {
         directory: &Path,
         (place, roles): (usize, &str),
         listed: &[String],
-        listen: Option<&str>,
+        serve_at: Option<&str>,
     ) -> (XmipConfigurationDocument, String) {
         let cluster = configure::fixture::test_cluster();
         let node = &cluster.node(place).name;
@@ -710,16 +746,14 @@ mod tests {
             .map(|one| format!("\"{}\"", one.name))
             .collect();
         let every = every.join(", ");
-        let listen = listen
-            .map(|at| format!("listen = \"{at}\"\n"))
-            .unwrap_or_default();
+        let serving = serve_at.map_or_default(|at| format!("listen = \"{at}\"\n"));
         let text = format!(
             "roles = \"{roles}\"\n[service]\nname = \"xmip-{node}\"\ncluster_name = \"{}\"\n\
              node_name = \"{node}\"\nnodes = [{every}]\ndata = \"state-{place}\"\n\
              [store]\nkey_store = \"xmip-core-secret-memory\"\n\
              [tuning]\nstorage_silence = \"300ms\"\nstorage_beat = \"20ms\"\n\
              storage_wait = \"20ms\"\n\
-             [storage]\nnodes = [{}]\n{listen}certificate = \"tls/{node}.pem\"\n\
+             [storage]\nnodes = [{}]\n{serving}certificate = \"tls/{node}.pem\"\n\
              key = \"tls/{node}.key\"\nanchors = \"tls/anchors.pem\"\n",
             cluster.name,
             nodes.join(", ")
@@ -850,7 +884,7 @@ mod tests {
         again.stop();
         second.stop();
         let gone = reaching.storage().read_journey(journey.journey);
-        assert!(gone.is_err(), "no Storage node answers");
+        assert_matches!(gone, Err(_), "no Storage node answers");
         let said = &reaching.published(&node)[0];
         assert_eq!(said.1, Health::Done, "{}", said.2);
     }
@@ -952,6 +986,11 @@ mod tests {
                 let seen = [persist::storage::Position::queue(9, 0)];
                 while waiting.load(Ordering::SeqCst) {
                     let bound = (std::time::Duration::from_millis(200), 0);
+                    #[expect(
+                        clippy::let_underscore_must_use,
+                        reason = "the wait only keeps one under way: whatever it answers, it is \
+                                  asked again"
+                    )]
                     let _ = storage.wait_queues(&seen, bound, &waiter);
                 }
             })
@@ -992,9 +1031,7 @@ mod tests {
         let (head, file) = service();
         let text = head.replace(STORAGE, "roles = \"receiving\"\n")
             + "[storage]\nnodes = [\"storage.example:7443\"]\n";
-        let refused = plan(&document(&text), &file, &linked())
-            .err()
-            .expect("nothing to present");
+        let refused = plan(&document(&text), &file, &linked()).expect_err("nothing to present");
         assert!(
             refused.problems[0].contains("names no certificate, key and anchors"),
             "{refused}"

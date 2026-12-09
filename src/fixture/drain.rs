@@ -4,13 +4,13 @@
 //! machine's pace, or at a far end's — or one that stops taking until let go.
 
 use std::io::{self, Write};
-use std::sync::{Arc, Barrier, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Barrier, Condvar, Mutex};
 use std::time::{Duration, Instant};
-use xcore::lock::Locked;
+use xcore::lock::{Locked, Waited};
 
 /// A far end that reads every body it is sent as it comes and keeps its
 /// length, in the order taken, and the deduplication key it came under.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Drain {
     taken: Arc<Mutex<Vec<(u64, String)>>>,
     /// How long it takes over each piece, where it is slower than the
@@ -29,6 +29,7 @@ type Stopped = Arc<(Mutex<bool>, Condvar)>;
 
 /// A far end stopped: let go by [`Stall::release`], or once dropped, so a
 /// test that fails never leaves a send waiting for good.
+#[derive(Debug)]
 pub struct Stall(Stopped);
 
 impl Stall {
@@ -51,8 +52,9 @@ fn stopped_until_released(stopped: &Stopped) {
     let (released, word) = &**stopped;
     let mut held = released.locked();
     while !*held {
-        held = word.wait(held).unwrap_or_else(PoisonError::into_inner);
+        held = word.waited(held);
     }
+    drop(held);
 }
 
 impl Drain {

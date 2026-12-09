@@ -74,7 +74,10 @@ pub(super) const fn choice(
 }
 
 /// A count as the declaration writes its default.
-#[allow(clippy::cast_possible_wrap)]
+#[expect(
+    clippy::cast_possible_wrap,
+    reason = "a declared default is a constant of the code, far below i64::MAX"
+)]
 pub(super) const fn as_integer(count: usize) -> i64 {
     count as i64
 }

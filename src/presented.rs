@@ -63,7 +63,9 @@ pub fn revocation(
     section: &str,
 ) -> Result<Option<Arc<tls::Revocation>>, String> {
     let at = list_at(configuration);
-    if !at.exists() {
+    // Absent is nothing revoked; a list that cannot even be looked for is
+    // read, and refused in words, never taken as absent.
+    if matches!(std::fs::exists(&at), Ok(false)) {
         return Ok(None);
     }
     tls::Revocation::from_file(&at)

@@ -22,10 +22,9 @@ pub fn stopping() {
 cfg_select! {
     target_os = "linux" => {
         fn notify(state: &str) {
-            if let Some(socket) = std::env::var_os("NOTIFY_SOCKET")
-                && let Err(error) = notify_at(&socket.to_string_lossy(), state)
-            {
-                eprintln!("could not tell systemd {state}: {error}");
+            if let Some(socket) = std::env::var_os("NOTIFY_SOCKET") {
+                let sent = notify_at(&socket.to_string_lossy(), state);
+                xcore::told::told(sent, &format!("systemd was not told {state}"));
             }
         }
 

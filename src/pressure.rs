@@ -173,11 +173,11 @@ impl Pools {
     /// Every pool's gauge, by its resource, in order.
     #[must_use]
     pub fn each(&self) -> Vec<(String, Arc<Gauge>)> {
-        let pools = self.0.locked();
-        let each = pools
+        self.0
+            .locked()
             .iter()
-            .map(|(at, gauge)| (at.clone(), Arc::clone(gauge)));
-        each.collect()
+            .map(|(at, gauge)| (at.clone(), Arc::clone(gauge)))
+            .collect()
     }
 }
 
@@ -232,31 +232,29 @@ pub fn gauged(scope: &str, counted: Counted, value: u64, now: i64) -> Count {
 /// absent).
 #[must_use]
 pub fn room(directory: &Path) -> Option<u64> {
-    #[cfg(windows)]
-    {
-        crate::ffi::room::room(directory)
-    }
-    #[cfg(unix)]
-    {
-        unix_room(directory)
-    }
-    #[cfg(not(any(windows, unix)))]
-    {
-        let _ = directory;
-        None
+    cfg_select! {
+        windows => { crate::ffi::room::room(directory) }
+        unix => { unix_room(directory) }
+        _ => {
+            let _ = directory;
+            None
+        }
     }
 }
 
 /// [`room`] on Unix: the blocks free to an unprivileged process, in the
-/// filesystem's fragment size (`statvfs`). Their types are 64 bits on
-/// Linux and 32 on some other Unix targets, so each is converted.
+/// filesystem's fragment size (`statvfs`).
 #[cfg(unix)]
-#[allow(clippy::useless_conversion, clippy::unnecessary_fallible_conversions)]
 fn unix_room(directory: &Path) -> Option<u64> {
     let read = nix::sys::statvfs::statvfs(directory).ok()?;
-    let blocks = u64::try_from(read.blocks_available()).ok()?;
-    let size = u64::try_from(read.fragment_size()).ok()?;
-    blocks.checked_mul(size)
+    widened(read.blocks_available()).checked_mul(widened(read.fragment_size()))
+}
+
+/// A figure `statvfs` gives as 64 bits: its types are unsigned, of 64 bits
+/// on Linux and of 32 on some other Unix targets, and each widens whole.
+#[cfg(unix)]
+fn widened(figure: impl Into<u64>) -> u64 {
+    figure.into()
 }
 
 /// The bytes the files beneath `directory` take, every folder beneath it

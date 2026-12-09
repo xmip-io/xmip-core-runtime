@@ -5,6 +5,7 @@
 //! work apart by.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -58,7 +59,8 @@ pub type Interleaved = Box<dyn FnOnce() + Send>;
 /// can be lost, once ([`Failing::lose_answer`]).
 pub struct Failing {
     beneath: Arc<dyn XmipStorage>,
-    failing: Mutex<BTreeMap<Operation, u32>>,
+    /// Each operation told to fail, and how many more times it does.
+    to_fail: Mutex<BTreeMap<Operation, u32>>,
     before: Mutex<BTreeMap<Operation, Interleaved>>,
     after: Mutex<BTreeMap<Operation, Interleaved>>,
     lost: Mutex<Option<Interleaved>>,
@@ -75,13 +77,21 @@ pub struct Failing {
     handed_on: Mutex<Vec<(JourneyId, Instant)>>,
 }
 
+impl fmt::Debug for Failing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Failing")
+            .field("at_once", &self.at_once)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Failing {
     /// Failing nothing yet, over `beneath`.
     #[must_use]
     pub fn over(beneath: Arc<dyn XmipStorage>) -> Arc<Self> {
         Arc::new(Self {
             beneath,
-            failing: Mutex::new(BTreeMap::new()),
+            to_fail: Mutex::new(BTreeMap::new()),
             before: Mutex::new(BTreeMap::new()),
             after: Mutex::new(BTreeMap::new()),
             lost: Mutex::new(None),
@@ -153,7 +163,7 @@ impl Failing {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<Operation, u32>> {
-        self.failing.locked()
+        self.to_fail.locked()
     }
 
     /// `operation` asked: counted, what was told to run first run, and
@@ -165,19 +175,24 @@ impl Failing {
         if let Some(first) = first {
             first();
         }
-        let mut failing = self.lock();
-        let Some(left) = failing.get_mut(&operation) else {
-            return Ok(asked);
+        let mut to_fail = self.lock();
+        let fails = match to_fail.get_mut(&operation) {
+            Some(left) if *left > 0 => {
+                if *left != u32::MAX {
+                    *left -= 1;
+                }
+                true
+            }
+            _ => false,
         };
-        if *left == 0 {
-            return Ok(asked);
+        drop(to_fail);
+        if fails {
+            Err(PersistError::Unreachable {
+                reason: format!("{operation:?} told to fail"),
+            })
+        } else {
+            Ok(asked)
         }
-        if *left != u32::MAX {
-            *left -= 1;
-        }
-        Err(PersistError::Unreachable {
-            reason: format!("{operation:?} told to fail"),
-        })
     }
 
     /// `answer`, what the Storage beneath answered `operation` asked at

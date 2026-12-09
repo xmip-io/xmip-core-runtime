@@ -43,6 +43,10 @@ pub mod directory_watch;
 pub mod execution_tree;
 pub mod ffi;
 #[cfg(all(feature = "node", any(test, feature = "test-support")))]
+#[expect(
+    clippy::expect_used,
+    reason = "test support: a failed expect in what a test stands up is the test failing"
+)]
 pub mod fixture;
 #[cfg(feature = "node")]
 pub mod generation;
