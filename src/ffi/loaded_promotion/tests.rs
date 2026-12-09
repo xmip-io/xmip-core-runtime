@@ -10,7 +10,7 @@ use abi::ffi::{
 };
 use node::Stage;
 use xcore::ScalarValue;
-use xcore::settings::Given;
+use xcore::settings::{Given, given};
 
 use super::{LoadedPromotion, PROMOTE, expectation};
 use crate::ffi::loaded_module::LoadedModule;
@@ -157,10 +157,6 @@ unsafe extern "C" fn create(host: *const Host, out: *mut Module) -> i32 {
     status::OK
 }
 
-fn text(value: &str) -> Given {
-    Given::Text(value.to_string())
-}
-
 #[test]
 fn a_promote_unit_opens_a_step_and_promotes_through_its_table() {
     let module = LoadedModule::linked(create, &expectation()).expect("taken at trait 1.0");
@@ -169,7 +165,7 @@ fn a_promote_unit_opens_a_step_and_promotes_through_its_table() {
     promotion.lifecycle().start().expect("starts");
 
     let step = promotion
-        .open(Stage::Receive, &[("property".to_string(), text("Order"))])
+        .open(Stage::Receive, &[given("property", "Order")])
         .expect("a step opens");
     let promoted = step.promote(b"PO-4711").expect("promotes");
     assert_eq!(
@@ -207,12 +203,12 @@ fn a_value_is_read_as_its_kind_and_one_of_no_promoted_kind_is_refused() {
     assert!(scalar(value_kind::MAP, b"").is_err());
     assert!(scalar(value_kind::NUMBER, b"many").is_err());
     let settings = super::transferred(&[
-        ("member".to_string(), text("number")),
+        given("member", "number"),
         ("lines".to_string(), Given::Integer(3)),
         ("strict".to_string(), Given::Boolean(true)),
         (
             "namespaces".to_string(),
-            Given::Table(vec![("o".to_string(), text("urn:o"))]),
+            Given::Table(vec![given("o", "urn:o")]),
         ),
     ]);
     assert_eq!(
@@ -279,7 +275,7 @@ fn a_dotnet_module_from_the_template_promotes_through_the_c_abi() {
     assert_eq!(read.text("member"), "number");
 
     let step = promotion
-        .open(Stage::Receive, &[("member".to_string(), text("number"))])
+        .open(Stage::Receive, &[given("member", "number")])
         .expect("a step");
     let unread = promotion
         .open(Stage::Receive, &[])
@@ -297,14 +293,14 @@ fn a_dotnet_module_from_the_template_promotes_through_the_c_abi() {
         )]
     );
     let named = promotion
-        .open(Stage::Receive, &[("member".to_string(), text("reference"))])
+        .open(Stage::Receive, &[given("member", "reference")])
         .expect("a step naming its member");
     let none = named
         .promote(br#"{"number":"PO-4711"}"#)
         .expect("promotes nothing");
     assert_eq!(none, []);
     let refused = promotion
-        .open(Stage::Receive, &[("member".to_string(), text(""))])
+        .open(Stage::Receive, &[given("member", "")])
         .err()
         .expect("an empty member is refused");
     assert!(refused.contains("member"), "{refused}");

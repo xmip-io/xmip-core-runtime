@@ -416,7 +416,7 @@ mod tests {
 
     #[test]
     fn the_declaration_is_sound_and_its_defaults_are_the_constants() {
-        assert!(TUNING.problems().is_empty(), "{:?}", TUNING.problems());
+        TUNING.assert_sound();
         let tuning = Tuning::default();
         assert_eq!(tuning.chunk(), crate::ledger::CHUNK);
         assert_eq!(tuning.receive_idle, RECEIVE_IDLE);
