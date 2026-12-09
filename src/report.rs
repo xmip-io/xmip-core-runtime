@@ -14,7 +14,8 @@
 //! wire as its technology declares it, which no transport does yet
 //! (ADR-0072 Open 1), and each data domain kept where
 //! [`storage::keeping`] decides, the one decision a node starts by. A
-//! module adds a Report or a Quest with [`carry`]. The export is
+//! module adds a Report or a Quest with [`carry`], and a regulation with
+//! [`regulate`]. The export is
 //! xmip-core-operate's `ffi/report.rs`, which hands in the audit a probe is
 //! recorded in ([`Audited`]): the sink is the program's, never the
 //! runtime's (ADR-0062, amendment 2026-11-16).
@@ -25,7 +26,7 @@ use std::sync::RwLock;
 use std::time::Duration;
 
 use configure::{ConfiguredLocation, DocumentKind, XmipConfigurationDocument};
-use report::{AtRest, Installation, LastProbes, Report, Reports, Wire, answer};
+use report::{AtRest, Installation, LastProbes, Regulation, Report, Reports, Wire, answer};
 use serde::Deserialize;
 use xaudit::audit_query::AuditQuery;
 use xaudit::audit_store;
@@ -68,6 +69,20 @@ pub fn carry(report: Box<dyn Report>) -> Result<(), String> {
         .write_locked()
         .get_or_insert_with(Reports::standard)
         .hold(report)
+}
+
+/// Carry `regulation`, a module's: from now on the Regulation Report takes
+/// it after every regulation it takes, on every surface (ADR-0072,
+/// amendment 2026-12-09).
+///
+/// # Errors
+/// Where the Regulation Report takes a regulation of its name already,
+/// saying so.
+pub fn regulate(regulation: Box<dyn Regulation>) -> Result<(), String> {
+    CARRIED
+        .write_locked()
+        .get_or_insert_with(Reports::standard)
+        .regulate(regulation)
 }
 
 /// `read` over every Report this runtime lists.

@@ -192,6 +192,10 @@ path_dot = { workspace = true }
 # (`linked::Linked::retry`), so a Send Port's `retry` is judged as
 # xmip-service judges it.
 retry = { workspace = true }
+# GDPR, a regulation module, handed to the Regulation Report as whoever
+# composes hands each in (ADR-0072, amendment 2026-12-09): the runtime
+# names no regulation, so its tests hand in the one they open.
+report-gdpr = { workspace = true }
 # The sink a test hands its audit, as a program hands it, read back from
 # the file: the file technology of the audit capability.
 audit-file = { workspace = true }

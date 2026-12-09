@@ -1,14 +1,16 @@
 use std::path::Path;
+use std::sync::Once;
 
 use audit_file::FileSink;
 use file::temporary::Folder;
 use report::{AtRest, Data, Installation, Report, Reports, answer};
+use report_gdpr::Gdpr;
 use serde_json::{Value, json};
 use xaudit::audit_query::AuditQuery;
 use xaudit::audit_store;
 use xaudit::program_audit::ProgramAudit;
 
-use super::{Composed, PROBED, Unanswered, act, carry, configuration};
+use super::{Composed, PROBED, Unanswered, act, carry, configuration, regulate};
 
 /// A folder of the test's own under the system's temporary directory.
 fn folder(name: &str) -> Folder {
@@ -35,17 +37,26 @@ fn written(folder: &Path, text: &str) -> String {
     path.display().to_string()
 }
 
+/// GDPR handed to the Regulation Report once, as whoever composes hands each
+/// regulation in (ADR-0072, amendment 2026-12-09).
+fn regulated() {
+    static GDPR: Once = Once::new();
+    GDPR.call_once(|| regulate(Box::new(Gdpr)).expect("regulated"));
+}
+
 /// The audit a probe is recorded in, as a program makes it: the file sink.
 fn audited(program: &str, directory: Option<&Path>) -> ProgramAudit {
     ProgramAudit::new(program, FileSink::stated(directory))
 }
 
 fn opened(arguments: &Value) -> Result<Value, Unanswered> {
+    regulated();
     act("open", &arguments.to_string(), usize::MAX, &audited)
         .map(|answer| serde_json::from_str(&answer).expect("JSON"))
 }
 
 fn listing(arguments: &Value) -> Result<Value, Unanswered> {
+    regulated();
     act("list", &arguments.to_string(), usize::MAX, &audited)
         .map(|answer| serde_json::from_str(&answer).expect("JSON"))
 }
@@ -341,4 +352,19 @@ fn a_carried_report_is_listed_after_xmips_and_a_second_of_its_name_refused() {
     );
     let refused = carry(Box::new(Carried)).expect_err("held already");
     assert!(refused.contains("'Carried by a module'"), "{refused}");
+}
+
+/// The runtime names no regulation: GDPR, handed in as a module hands it,
+/// is the Regulation Report's choice, probed in every test above, and a
+/// second of its name is refused.
+#[test]
+fn a_regulation_handed_in_is_a_choice_and_a_second_of_its_name_refused() {
+    regulated();
+    let folder = folder("regulated");
+    let directory = folder.display().to_string();
+    let list = listing(&json!({ "report": "Regulation", "directory": directory })).expect("listed");
+    let choices = &list["reports"][0]["parameter"]["choices"];
+    assert_eq!(choices[0], "GDPR", "{choices}");
+    let refused = regulate(Box::new(Gdpr)).expect_err("held already");
+    assert!(refused.contains("'GDPR'"), "{refused}");
 }
