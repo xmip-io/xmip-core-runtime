@@ -149,7 +149,6 @@ impl Running {
             (&send, &work),
             (&storage, &linked),
         )?;
-        let stopping = Arc::new(Stopping::default());
         let received = receiving.iter().map(|one| one.configured.name.as_str());
         let tally = Arc::new(Tally::of(received, &tree.subscriptions));
         let budget = Arc::new(NodeBudget::of(&tree.tuning));
@@ -183,7 +182,7 @@ impl Running {
             locations,
             delivered,
             not_started,
-            stopping,
+            stopping: Arc::new(Stopping::default()),
             served: Some(served),
             serving: None,
             tally,
