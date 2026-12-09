@@ -24,7 +24,7 @@ use crate::send_step::PortFigures;
 /// its name with a Send Location added to that Location's record.
 ///
 /// **A Port with failed Messages waiting in its queue now is Done** —
-/// blocked or failed, the pain an operator's Retry or Dismiss solves — and
+/// blocked or failed, the pain an operator's Resume or Dismiss solves — and
 /// one whose sequence is blocked behind them the most severe; what failed
 /// before and was acted on since is history in its figures and leaves it
 /// Fine. Until 2026-10-06 a Port was Fine whatever waited in its queue, so

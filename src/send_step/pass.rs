@@ -32,7 +32,7 @@ pub enum Ended {
         departed: Vec<Departed>,
     },
     /// Every Location failed its tries: written Failed with `reason`, its
-    /// Message with it, kept in its queue for an operator's Retry or
+    /// Message with it, kept in its queue for an operator's Resume or
     /// Dismiss; a Sequential Send Port whose `on_failure` is `block` holds
     /// its sequence behind it.
     Failed {

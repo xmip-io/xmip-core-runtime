@@ -16,7 +16,7 @@
 //! amendment 2026-11-25; open problem 193): the Instance is kept as it
 //! stood before that turn, failed with the code and why, holding its keys,
 //! and its Journey Failed for an operator. A Message of its key waits on it
-//! meanwhile; the failed Journey's own turn, once an operator retried it,
+//! meanwhile; the failed Journey's own turn, once an operator resumed it,
 //! alone takes it on from where it stood (`super::message_act`).
 //!
 //! **Each turn adds to the Instance's history** what it took, made and
@@ -217,13 +217,13 @@ impl Taking<'_> {
         let message = work.message.message_id().value();
         if instance.ended.is_some() {
             // Failed, kept for an operator: only the Journey that failed it,
-            // retried, takes it on from where it stood.
+            // resumed, takes it on from where it stood.
             if instance.failed_by() != Some(work.journey.journey_id().value()) {
-                self.why = "its Instance failed and waits for an operator's Retry or Dismiss";
+                self.why = "its Instance failed and waits for an operator's Resume or Dismiss";
                 return Ok(None);
             }
             instance.ended = None;
-            self.history.push((Handling::Retried, message));
+            self.history.push((Handling::Resumed, message));
         }
         self.made.messages.insert(message, work.message.clone());
         let event = if work.journey.state == JourneyState::Waiting {

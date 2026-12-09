@@ -35,7 +35,7 @@
 //! Send Port Group's one Journey per Port, and the deduplication key every
 //! send carries; `group_correlation.rs` a Group naming a Correlation, its
 //! key held for a delivery until every member has ended, blocking or
-//! skipping on a failure; `message_act.rs` an operator's Retry and Dismiss
+//! skipping on a failure; `message_act.rs` an operator's Resume and Dismiss
 //! of a Message that failed; `send_killed.rs` the send step killed before it
 //! sent and mid-send, and what another node, or the node restarted, sends;
 //! `searched.rs` a Publication found by its searchable columns;

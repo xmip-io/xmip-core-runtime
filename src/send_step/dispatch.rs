@@ -96,7 +96,7 @@ pub fn dispatch<'scope, 'env>(
             }
             // Its failed Messages as Xmip Storage counts them, room or none;
             // not where only a write that put a Message in it woke it, which
-            // fails none: an operator's Retry on another node, which clears
+            // fails none: an operator's Resume on another node, which clears
             // one, is read at the next scan, as before 2026-11-12.
             if failed {
                 step.read_failed((to.name(), *queue), false);
