@@ -6,11 +6,11 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use action::{Order, SUBSCRIPTION};
 use audit_file::FileSink;
 use expression::Expression;
 use file::temporary::Folder;
 use node::{Capability, NodeRole};
-use observe::{Act, Noun, Order};
 use persist::storage::{ActOutcome, ActRecord, Position, Waiter, Watched, XmipStorage};
 use route::Subscriber;
 use xaudit::program_audit::ProgramAudit;
@@ -69,9 +69,9 @@ fn owner(
 fn pause(node: &str) -> Order {
     Order {
         node: node.to_string(),
-        noun: Noun::Subscription,
+        action: SUBSCRIPTION.actions[0].id,
         target: "Orders".to_string(),
-        act: Act::Pause,
+        expected: String::new(),
         who: "CN=alice".to_string(),
     }
 }
@@ -116,7 +116,7 @@ fn a_node_without_the_operational_role_carries_no_act_and_says_so() {
         super::OPERATE_ACT,
     );
     let absent = scope("absent");
-    let (outcome, said) = plain.ask(&pause(&absent), alice());
+    let (outcome, said) = plain.ask(&[pause(&absent)], alice()).remove(0);
     assert_eq!(outcome, ActOutcome::Refused);
     assert!(
         said.contains("declares no operational role, so it carries no act to another node"),
@@ -124,7 +124,7 @@ fn a_node_without_the_operational_role_carries_no_act_and_says_so() {
     );
     assert!(said.contains("(ADR-0056)"), "{said}");
     assert_eq!(acts(&storage, &absent), [], "nothing is written");
-    let (outcome, _) = Door::none().ask(&pause(&absent), alice());
+    let (outcome, _) = Door::none().ask(&[pause(&absent)], alice()).remove(0);
     assert_eq!(outcome, ActOutcome::Refused, "the door of no node");
 }
 
@@ -135,7 +135,7 @@ fn an_act_through_an_operational_door_is_taken_by_its_node_and_says_who_and_thro
     let node = scope("taken");
     let (pickup, _watching) = owner(&at, &storage, &node, &["CN=alice"]);
     let door = operational(&storage, "op-door", Duration::from_secs(5));
-    let (outcome, said) = door.ask(&pause(&node), alice());
+    let (outcome, said) = door.ask(&[pause(&node)], alice()).remove(0);
     assert_eq!(outcome, ActOutcome::Taken, "{said}");
     assert!(
         pickup.standing().iter().any(|one| one.by == "CN=alice"),
@@ -158,6 +158,45 @@ fn an_act_through_an_operational_door_is_taken_by_its_node_and_says_who_and_thro
 }
 
 #[test]
+fn one_call_carries_every_object_and_each_is_checked_against_what_was_found() {
+    let at = Folder::new("runtime-act-watch");
+    let storage = storage();
+    let node = scope("checked");
+    let (pickup, _watching) = owner(&at, &storage, &node, &["CN=alice"]);
+    let door = operational(&storage, "op-door", Duration::from_secs(5));
+    let found_active = Order {
+        expected: "active".to_string(),
+        ..pause(&node)
+    };
+    // The same Subscription twice in one call: the first pauses it, so the
+    // second finds it paused, not active as it was found, and does nothing.
+    let answered = door.ask(&[found_active.clone(), found_active], alice());
+    assert_eq!(answered.len(), 2);
+    assert_eq!(answered[0].0, ActOutcome::Taken, "{}", answered[0].1);
+    assert_eq!(answered[1].0, ActOutcome::Refused, "{}", answered[1].1);
+    assert!(
+        answered[1]
+            .1
+            .contains("is paused now, not active as it was found"),
+        "{}",
+        answered[1].1
+    );
+    assert_eq!(
+        pickup.standing_of("Orders"),
+        Some(observe::PauseState::Paused)
+    );
+    let kept = acts(&storage, &node);
+    assert_eq!(
+        kept.len(),
+        2,
+        "each object its own act, audited at its node"
+    );
+    assert_eq!(kept[0].object_type, "subscription");
+    assert_eq!(kept[0].action, SUBSCRIPTION.actions[0].id.wire());
+    assert_eq!(kept[0].expected, "active");
+}
+
+#[test]
 fn a_node_takes_acts_on_itself_without_the_operational_role() {
     let at = Folder::new("runtime-act-watch");
     let storage = storage();
@@ -165,7 +204,7 @@ fn a_node_takes_acts_on_itself_without_the_operational_role() {
     let (_pickup, _watching) = owner(&at, &storage, &node, &["CN=alice"]);
     // A door no operational node keeps, writing through the owning node's
     // Xmip Storage since that node runs here.
-    let (outcome, said) = Door::none().ask(&pause(&node), alice());
+    let (outcome, said) = Door::none().ask(&[pause(&node)], alice()).remove(0);
     assert_eq!(outcome, ActOutcome::Taken, "{said}");
 }
 
@@ -176,7 +215,7 @@ fn the_owning_node_refuses_a_name_its_own_lists_do_not_grant() {
     let node = scope("judged");
     let (pickup, _watching) = owner(&at, &storage, &node, &["CN=bob"]);
     let door = operational(&storage, "judging-door", Duration::from_secs(5));
-    let (outcome, said) = door.ask(&pause(&node), alice());
+    let (outcome, said) = door.ask(&[pause(&node)], alice()).remove(0);
     assert_eq!(outcome, ActOutcome::Refused);
     assert!(
         said.starts_with("REFUSED. CN=alice holds no role at"),
@@ -197,7 +236,7 @@ fn a_certificate_the_owning_node_grants_by_an_alternative_name_is_taken() {
     let node = scope("alternative");
     let (pickup, _watching) = owner(&at, &storage, &node, &["localhost"]);
     let door = operational(&storage, "alternative-door", Duration::from_secs(5));
-    let (outcome, said) = door.ask(&pause(&node), alice());
+    let (outcome, said) = door.ask(&[pause(&node)], alice()).remove(0);
     assert_eq!(outcome, ActOutcome::Taken, "{said}");
     assert!(
         pickup.standing().iter().any(|one| one.by == "CN=alice"),
@@ -217,7 +256,7 @@ fn an_act_for_a_node_not_running_stays_asked_and_is_taken_as_it_starts() {
     let storage = storage();
     let node = scope("later");
     let door = operational(&storage, "waiting-door", Duration::from_millis(50));
-    let (outcome, said) = door.ask(&pause(&node), alice());
+    let (outcome, said) = door.ask(&[pause(&node)], alice()).remove(0);
     assert_eq!(outcome, ActOutcome::Asked);
     assert!(said.contains("not taken yet"), "{said}");
     let asked = acts(&storage, &node).remove(0);

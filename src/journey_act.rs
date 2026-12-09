@@ -1,4 +1,4 @@
-//! An operator's act on a Message that failed, as every step that keeps
+//! An operator's act on a Journey that failed, as every step that keeps
 //! failed Messages takes it (`runtime-model.md` section 13): the Journey
 //! read and read again under the act's claim, what the act leaves of it,
 //! and its audit with who acted, or the failure said and audited. Placed
@@ -8,8 +8,8 @@
 
 use std::collections::BTreeMap;
 
+use action::{Act, JOURNEY};
 use journey::{Attempts, Journey, JourneyEntry, JourneyState};
-use observe::{Act, Noun};
 use persist::storage::XmipStorage;
 use xaudit::program_audit::ProgramAudit;
 use xcore::{
@@ -80,7 +80,7 @@ impl Acting<'_> {
             (at.0.to_string(), at.1.to_string()),
             ("by".to_string(), who.to_string()),
         ]);
-        let action = Noun::Message.action(act);
+        let action = JOURNEY.audit(act);
         let phase = ExecutionPhase::Execute;
         let _ = audit.record(
             &action,
@@ -96,24 +96,21 @@ impl Acting<'_> {
         let said = format!(
             "FAILED: the Message of the Journey {id} is not {}: Xmip Storage did not take it: \
              {problem}",
-            if act == Act::Retry {
-                "retried"
+            if act == Act::Resume {
+                "resumed"
             } else {
                 "dismissed"
             }
         );
         if let Some(audit) = self.audit {
-            let _ = audit.failed(
-                &Noun::Message.action(act),
-                &format!("{}: {said}", self.node),
-            );
+            let _ = audit.failed(&JOURNEY.audit(act), &format!("{}: {said}", self.node));
         }
         said
     }
 }
 
 /// Whether `kept`, the Journey `id`, failed: only a Message that failed is
-/// retried or dismissed.
+/// resumed or dismissed.
 ///
 /// # Errors
 /// REFUSED, in words, where it has not failed.
@@ -123,7 +120,7 @@ pub(crate) fn failed(id: JourneyId, kept: &Journey) -> Result<(), String> {
     }
     Err(format!(
         "REFUSED: the Journey {id} is {:?}, not Failed; only a Message that failed \
-         is retried or dismissed",
+         is resumed or dismissed",
         kept.state
     ))
 }
@@ -151,7 +148,7 @@ pub(crate) fn acted(kept: Journey, act: Act, said: &str) -> Journey {
         .last()
         .map(|held| held.message_id)
         .unwrap_or(MessageId::new(0));
-    let state = if act == Act::Retry {
+    let state = if act == Act::Resume {
         JourneyState::Active
     } else {
         JourneyState::Dismissed
@@ -166,7 +163,7 @@ pub(crate) fn acted(kept: Journey, act: Act, said: &str) -> Journey {
         },
         state,
     );
-    if act == Act::Retry {
+    if act == Act::Resume {
         acted.attempts = Attempts::default();
     }
     acted

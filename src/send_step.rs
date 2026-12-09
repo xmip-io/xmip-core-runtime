@@ -104,7 +104,7 @@
 //! wherever that was sent (the owner, 2026-11-15: *Wait for the disk*;
 //! `crate::sequence::may_go`).
 //!
-//! **A Message that failed waits for an operator** in its queue: Retry
+//! **A Message that failed waits for an operator** in its queue: Resume
 //! sends it again, Dismiss ends it Dismissed, each an act asked at a node's
 //! door and taken by its act watch, audited ([`SendStep::act`],
 //! `crate::act_watch`, `runtime-model.md` section 13). A retry's count is the Journey's `attempts`, kept with its every
@@ -374,7 +374,7 @@ struct State {
     /// Read at their place in a queue and found not to be sent —
     /// unreadable, or finished though still in a queue — passed over by
     /// every scan after; one that failed is passed over by its place's mark
-    /// in the Ledger instead (`persist::storage::Held::failed`). A Retry
+    /// in the Ledger instead (`persist::storage::Held::failed`). A Resume
     /// moves a Message to a new place, where it is read again. By queue, so
     /// a whole read of one forgets what has left it.
     passed: HashMap<u128, HashSet<(JourneyId, u64)>>,

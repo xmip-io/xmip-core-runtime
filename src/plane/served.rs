@@ -4,9 +4,10 @@
 //! (`plane::grant`), and each call answered in turn — the publication,
 //! a wait for its next revision, the cluster's publication a monitoring
 //! node gathered and a wait for its next ([`read`]), and an operator's act,
-//! admitted by the caller's role and audited taken or refused (ADR-0009,
-//! amendments 2026-10-06 and 2026-11-07; ADR-0062).
+//! admitted by the caller's role and audited taken or refused ([`acts`];
+//! ADR-0009, amendments 2026-10-06 and 2026-11-07; ADR-0062).
 
+mod acts;
 mod read;
 
 pub use read::GATHERS_NO_CLUSTER;
@@ -21,12 +22,12 @@ use net::accepting::Taken;
 use net::http::{Request, Response};
 use net::http2::{Boxed, BoxedServer};
 use net::watched::Watched;
-use observe::{Noun, Order};
-use serde_json::{Value, json};
+use serde_json::json;
 use xcore::{ExecutionPhase, Severity};
 
+use acts::{acted, outcome, record, secret_set};
+
 use crate::act_watch::Asker;
-use crate::applied::Applied;
 use crate::plane::call::{self, ACT, NONCES, PUBLICATION, SECRET, SECRETS, UNVOUCH, VOUCH, WAIT};
 use crate::plane::call::{CLUSTER, CLUSTER_WAIT, WATCH};
 use crate::plane::caller;
@@ -296,92 +297,6 @@ const METHODS: [&str; 10] = [
     VOUCH,
     UNVOUCH,
 ];
-
-/// An act, its caller admitted by role already: read, recorded, asked
-/// through the node's door of the node it names (`act_watch::Door`), and
-/// what came of it — `taken`, `refused` by the node or the door, `failed`,
-/// `asked` where its node did not take it within the door's bound, or
-/// `invalid` for no act the noun takes.
-fn acted(serve: &Serve, asker: Asker<'_>, message: &Value) -> Response {
-    let who = asker.who;
-    let text = |key: &str| message[key].as_str().unwrap_or_default().to_string();
-    let (node, target) = (text("node"), text("target"));
-    let Some(noun) = Noun::named(&text("noun")) else {
-        return outcome(
-            "invalid",
-            &format!("REFUSED: '{}' is no noun", text("noun")),
-        );
-    };
-    let act = match noun.act(&text("act")) {
-        Ok(act) => act,
-        Err(refused) => return outcome("invalid", &refused),
-    };
-    let thing = format!("{} '{target}' at {node}", noun.called());
-    record(serve, asker, act.word(), &thing, None);
-    let order = Order {
-        node,
-        noun,
-        target,
-        act,
-        who: who.to_string(),
-    };
-    let (decided, said) = serve.door().ask(&order, asker);
-    outcome(decided.word(), &said)
-}
-
-/// A secret set, its caller admitted by role already as for any act:
-/// audited with its name and never its value, and written through the
-/// node.
-fn secret_set(serve: &Serve, asker: Asker<'_>, message: &Value) -> Response {
-    let text = |key: &str| message[key].as_str().unwrap_or_default();
-    let (node, name) = (text("node"), text("name"));
-    let thing = format!("the secret '{name}' at {node}");
-    record(serve, asker, "set", &thing, None);
-    match crate::secret::set(node, (name, text("kind"), text("value")), asker.who) {
-        Applied::Taken(said) => outcome("taken", &said),
-        Applied::Refused(said) => outcome("refused", &said),
-        Applied::Failed(said) => outcome("failed", &said),
-    }
-}
-
-fn outcome(word: &str, said: &str) -> Response {
-    call::answer(&json!({ "outcome": word, "said": said }))
-}
-
-/// The gate's record, as `GatedOperator` writes it: who, the act, its
-/// target and the role granted the caller, `none` where none is, taken or
-/// refused — and, for a caller a relay called for, the relay it came
-/// through (`through`).
-fn record(serve: &Serve, asker: Asker<'_>, act: &str, target: &str, refused: Option<&String>) {
-    let who = asker.who;
-    let asked = match asker.through {
-        Some(through) => format!("{who} asked through {through} to {act} {target}"),
-        None => format!("{who} asked to {act} {target}"),
-    };
-    let (phase, severity, message) = match refused {
-        None => (
-            ExecutionPhase::Execute,
-            Severity::Information,
-            asked.as_str(),
-        ),
-        Some(refused) => (ExecutionPhase::Failure, Severity::Warning, refused.as_str()),
-    };
-    let mut properties = BTreeMap::from([
-        ("act".to_string(), act.to_string()),
-        ("target".to_string(), target.to_string()),
-        ("who".to_string(), who.to_string()),
-        (
-            "role".to_string(),
-            asker.role.map_or("none", Role::word).to_string(),
-        ),
-    ]);
-    if let Some(through) = asker.through {
-        properties.insert("through".to_string(), through.to_string());
-    }
-    let _ = serve
-        .audit
-        .record(AUDIT_ACTION, phase, severity, Some(message), properties);
-}
 
 /// A connection refused, in the node's audit.
 pub(crate) fn noted(serve: &Serve, peer: &str, message: &str) {

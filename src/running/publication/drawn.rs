@@ -10,7 +10,7 @@
 //! their Group names one (ADR-0052, amendment 2026-12-09), and the Party
 //! facing it on each side over the rest (`party::facing`, while a
 //! publication cannot say which Parties a Receive Location takes; open
-//! problems 33 and 454), each link saying the transport its Locations'
+//! problems 33 and 458), each link saying the transport its Locations'
 //! addresses chose. **Between nodes**, where it
 //! serves Xmip Storage, what each node the cluster's bindings name wrote
 //! into it and took from it; and, while it is the primary of several, what

@@ -1,9 +1,12 @@
 //! The scopes an operator paused on a node running in this process, and
 //! what each holds (ADR-0027 clause 5; ADR-0014, amendment 2026-12-09).
-//! The node takes a scope's pause and resume at its door as it takes a
+//! The node takes a pause and resume at its door as it takes a
 //! Subscription's: asked at any node's door, written to Xmip Storage,
 //! taken by the owning node's act watch and applied here once
-//! (`crate::applied`, [`observe::Noun::Scope`]).
+//! (`crate::applied`). Each is its own type's — a node, a stage, a Receive
+//! Location, a Work Process or a Send Port (`action::HELD`; ADR-0052,
+//! amendment 2026-12-09) — found by its place (`observe::held`), and this
+//! one pause holds them all.
 //!
 //! **A paused scope takes no new work.** A scope is held where it, or a
 //! scope above it up to its node, is paused ([`ScopePause::holds`]); each
@@ -38,12 +41,13 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
+use action::{Act, ObjectType};
 use codec::cursor::Cursor;
 use codec::field::{read_text, text};
 use codec::form::{Form, from_numbered, numbered};
 use codec::writer::ByteWriter;
 use node::{Scope, Stage};
-use observe::{Act, Health, Noun, now_unix_nanos};
+use observe::{Health, held, now_unix_nanos};
 use persist::storage::{AdministrationKind, AdministrationRecord, XmipStorage, named};
 use xaudit::program_audit::ProgramAudit;
 use xcore::lock::Locked;
@@ -203,22 +207,28 @@ impl ScopePause {
             .cloned()
     }
 
-    /// Pause or resume `scope`, by `who`, and say what came of it once what
-    /// is paused is written. Audited.
+    /// Pause or resume `scope`, `of` its type, by `who`, and say what came
+    /// of it once what is paused is written. Audited under its type.
     ///
     /// # Errors
-    /// REFUSED, in words, for an act a scope does not take, a scope on no
-    /// node of its or one that holds no work, and the resume of a scope held
-    /// by a pause above it; FAILED where Xmip Storage did not take what is
-    /// paused, and nothing changed.
-    pub fn act(&self, scope: &str, act: Act, who: &str) -> Result<String, String> {
-        let act = Noun::Scope.act(act.word())?;
+    /// REFUSED, in words, for an act its type does not take, a scope on no
+    /// node of its, one that is not of its type or holds no work, and the
+    /// resume of a scope held by a pause above it; FAILED where Xmip Storage
+    /// did not take what is paused, and nothing changed.
+    pub fn act(&self, of: &ObjectType, scope: &str, act: Act, who: &str) -> Result<String, String> {
+        let act = of.takes(act)?;
         let within = Scope::new(scope);
         let scope = format!("xmip:///{}", within.path());
         if !Scope::new(&self.node).contains(within) {
             return Err(format!(
                 "REFUSED: {scope} is not on {}; a scope is paused at the node it is on",
                 self.node
+            ));
+        }
+        if let Some(is) = held(&scope).filter(|is| is.number != of.number) {
+            return Err(format!(
+                "REFUSED: {scope} is {}, not {}; it is paused and resumed as what it is",
+                is.called, of.called
             ));
         }
         let mut paused = self.lock();
@@ -287,7 +297,7 @@ impl ScopePause {
             self.count.fetch_sub(1, Ordering::AcqRel);
             self.resumed();
         }
-        self.audited(&Noun::Scope.action(act), &scope, who, &said);
+        self.audited(&of.audit(act), &scope, who, &said);
         Ok(said)
     }
 

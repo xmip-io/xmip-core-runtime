@@ -1,4 +1,5 @@
-use observe::{Act, Health, Noun, Order};
+use action::{Act, NODE, Order, RECEIVE_LOCATION, SEND_PORT};
+use observe::Health;
 
 use super::*;
 use crate::applied::{Applied, apply};
@@ -24,6 +25,12 @@ fn opened(storage: &Arc<dyn XmipStorage>, node: &str) -> Arc<ScopePause> {
     ScopePause::open(node, works, Arc::clone(storage), None).expect("opened")
 }
 
+/// `act` on `scope` by `who`, as the type its place says it is
+/// (`observe::held`); a scope that is none of them asked as a node.
+fn act(pause: &ScopePause, scope: &str, act: Act, who: &str) -> Result<String, String> {
+    pause.act(held(scope).unwrap_or(&NODE), scope, act, who)
+}
+
 #[test]
 fn a_paused_scope_holds_itself_and_what_is_beneath_it_until_it_is_resumed() {
     let storage = crate::ledger::in_memory();
@@ -36,7 +43,7 @@ fn a_paused_scope_holds_itself_and_what_is_beneath_it_until_it_is_resumed() {
     );
     assert!(!pause.holds(&port), "nothing paused");
 
-    let said = pause.act(&send, Act::Pause, "alice").expect("paused");
+    let said = act(&pause, &send, Act::Pause, "alice").expect("paused");
     assert!(said.contains("takes no new work"), "{said}");
     assert!(
         pause.holds(&send) && pause.holds(&port),
@@ -47,37 +54,52 @@ fn a_paused_scope_holds_itself_and_what_is_beneath_it_until_it_is_resumed() {
         pause.holding(&port).map(|held| held.by),
         Some("alice".into())
     );
-    let again = pause.act(&send, Act::Pause, "bob").expect("taken");
+    let again = act(&pause, &send, Act::Pause, "bob").expect("taken");
     assert!(again.contains("already paused by alice"), "{again}");
 
-    let said = pause.act(&send, Act::Resume, "alice").expect("resumed");
+    let said = act(&pause, &send, Act::Resume, "alice").expect("resumed");
     assert!(said.contains("takes work again"), "{said}");
     assert!(!pause.holds(&port), "resumed");
-    let not = pause.act(&send, Act::Resume, "alice").expect("taken");
+    let not = act(&pause, &send, Act::Resume, "alice").expect("taken");
     assert!(not.contains("was not paused"), "{not}");
 }
 
-/// The act an operator asks at a node's door is applied here, once, and
-/// says it was taken (`crate::applied`).
+/// The act an operator asks at a node's door is applied here, once, by
+/// each type's own action, and says it was taken (`crate::applied`).
 #[test]
-fn a_pause_asked_of_its_node_is_taken_by_the_one_apply() {
+fn a_pause_asked_of_its_node_by_its_type_is_taken_by_the_one_apply() {
     let storage = crate::ledger::in_memory();
     let node = format!("{}-applied", node());
     let pause = opened(storage, &node);
-    let order = |act: Act| Order {
+    let order = |of: &ObjectType, target: &str, n: usize| Order {
         node: node.clone(),
-        noun: Noun::Scope,
-        target: node.clone(),
-        act,
+        action: of.actions[n].id,
+        target: target.to_string(),
+        expected: String::new(),
         who: "CN=operator".to_string(),
     };
+    let location = format!("{node}/receive/In");
 
-    let paused = apply(&order(Act::Pause));
+    let paused = apply(&order(&NODE, &node, 0));
     assert!(matches!(paused, Applied::Taken(_)), "{paused:?}");
-    assert!(pause.holds(&format!("{node}/receive/In")), "the whole node");
-    let resumed = apply(&order(Act::Resume));
+    assert!(pause.holds(&location), "the whole node");
+    let resumed = apply(&order(&NODE, &node, 1));
     assert!(matches!(resumed, Applied::Taken(_)), "{resumed:?}");
-    assert!(!pause.holds(&format!("{node}/receive/In")));
+    assert!(!pause.holds(&location));
+
+    let paused = apply(&order(&RECEIVE_LOCATION, &location, 0));
+    assert!(matches!(paused, Applied::Taken(_)), "{paused:?}");
+    assert!(pause.holds(&location) && !pause.holds(&format!("{node}/send/Out")));
+    let resumed = apply(&order(&RECEIVE_LOCATION, &location, 1));
+    assert!(matches!(resumed, Applied::Taken(_)), "{resumed:?}");
+
+    let mistyped = apply(&order(&SEND_PORT, &location, 0));
+    let said = mistyped.said();
+    assert!(
+        said.contains("is a Receive Location, not a Send Port"),
+        "{said}"
+    );
+    assert!(!pause.holds(&location), "nothing paused");
 }
 
 #[test]
@@ -86,7 +108,7 @@ fn a_pause_survives_a_restart_of_the_node() {
     let node = format!("{}-restart", node());
     let location = format!("{node}/receive/In");
     let before = opened(storage, &node);
-    before.act(&location, Act::Pause, "alice").expect("paused");
+    act(&before, &location, Act::Pause, "alice").expect("paused");
     drop(before);
 
     let after = opened(storage, &node);
@@ -97,32 +119,36 @@ fn a_pause_survives_a_restart_of_the_node() {
         (location.as_str(), "alice")
     );
     assert!(after.holds(&location), "still paused");
-    after.act(&location, Act::Resume, "alice").expect("resumed");
+    act(&after, &location, Act::Resume, "alice").expect("resumed");
 }
 
 #[test]
-fn a_scope_holding_no_work_another_nodes_and_an_act_no_scope_takes_are_refused() {
+fn a_scope_holding_no_work_another_nodes_and_an_act_its_type_does_not_take_are_refused() {
     let storage = crate::ledger::in_memory();
     let node = format!("{}-refused", node());
     let pause = opened(storage, &node);
 
-    let leaf = pause
-        .act(&format!("{node}/certificate"), Act::Pause, "alice")
-        .expect_err("refused");
+    let leaf =
+        act(&pause, &format!("{node}/certificate"), Act::Pause, "alice").expect_err("refused");
     assert!(leaf.starts_with("REFUSED: nothing at or beneath"), "{leaf}");
-    let elsewhere = pause
-        .act(&crate::fixture::absent_node(), Act::Pause, "alice")
-        .expect_err("refused");
+    let elsewhere =
+        act(&pause, &crate::fixture::absent_node(), Act::Pause, "alice").expect_err("refused");
     assert!(elsewhere.contains("is not on"), "{elsewhere}");
-    let retried = pause.act(&node, Act::Retry, "alice").expect_err("refused");
-    assert!(retried.contains("the acts are pause, resume"), "{retried}");
-
-    pause.act(&node, Act::Pause, "alice").expect("paused");
-    let beneath = pause
-        .act(&format!("{node}/send/Out"), Act::Resume, "alice")
+    let replayed = act(&pause, &node, Act::Replay, "alice").expect_err("refused");
+    assert!(
+        replayed.contains("its actions are Pause, Resume"),
+        "{replayed}"
+    );
+    let as_port = pause
+        .act(&SEND_PORT, &node, Act::Pause, "alice")
         .expect_err("refused");
+    assert!(as_port.contains("is a node, not a Send Port"), "{as_port}");
+
+    act(&pause, &node, Act::Pause, "alice").expect("paused");
+    let beneath =
+        act(&pause, &format!("{node}/send/Out"), Act::Resume, "alice").expect_err("refused");
     assert!(beneath.contains("resume that"), "{beneath}");
-    pause.act(&node, Act::Resume, "alice").expect("resumed");
+    act(&pause, &node, Act::Resume, "alice").expect("resumed");
 }
 
 #[test]
@@ -133,9 +159,7 @@ fn a_pause_storage_did_not_take_changes_nothing() {
     let pause = opened(&storage, &node);
     failing.fail(Operation::WriteAdministration, 1);
 
-    let failed = pause
-        .act(&node, Act::Pause, "alice")
-        .expect_err("not taken");
+    let failed = act(&pause, &node, Act::Pause, "alice").expect_err("not taken");
     assert!(failed.starts_with("FAILED"), "{failed}");
     assert!(pause.paused().is_empty(), "nothing changed");
     assert!(!pause.holds(&format!("{node}/send/Out")));
@@ -150,9 +174,7 @@ fn a_paused_scope_and_what_it_holds_are_published_paused() {
     let node = format!("{}-published", node());
     let pause = opened(storage, &node);
     let fine = || (Health::Fine, "started at tcp://here".to_string());
-    pause
-        .act(&format!("{node}/send"), Act::Pause, "alice")
-        .expect("paused");
+    act(&pause, &format!("{node}/send"), Act::Pause, "alice").expect("paused");
 
     let (port, evidence) = pause.over(&format!("{node}/send/Out"), fine());
     assert_eq!(port, Health::Paused);
@@ -178,9 +200,7 @@ fn a_paused_scope_and_what_it_holds_are_published_paused() {
         stages[0]
     );
 
-    pause
-        .act(&format!("{node}/send"), Act::Resume, "alice")
-        .expect("resumed");
+    act(&pause, &format!("{node}/send"), Act::Resume, "alice").expect("resumed");
     assert_eq!(
         pause.over(&format!("{node}/send/Out"), fine()).0,
         Health::Fine

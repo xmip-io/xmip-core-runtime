@@ -13,9 +13,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
+use action::Act;
 use configure::{OnFailure, SendPortGroup};
 use journey::JourneyState;
-use observe::Act;
 use xcore::JourneyId;
 use xmip_core_runtime::fixture::FarEnd;
 use xmip_core_runtime::ledger::CHUNK;
@@ -35,7 +35,7 @@ use super::sending::{
 /// Three orders carried to the Group `Both` of `Bad` and `Out`, keyed by
 /// the Group alone and failing as `on_failure` says, `Bad` refusing `order
 /// 1` until fixed: what `Bad` and `Out` took while the first delivery's
-/// failure stood, and once its member was retried.
+/// failure stood, and once its member was resumed.
 fn delivered(on_failure: OnFailure, late: bool) -> (Vec<String>, Vec<String>) {
     let storage = memory();
     let fixed = Arc::new(AtomicBool::new(false));
@@ -98,12 +98,12 @@ fn delivered(on_failure: OnFailure, late: bool) -> (Vec<String>, Vec<String>) {
             fixed.store(true, std::sync::atomic::Ordering::Release);
             runtime
                 .send
-                .act(&failed.to_string(), Act::Retry, "alice")
-                .expect("retried");
+                .act(&failed.to_string(), Act::Resume, "alice")
+                .expect("resumed");
             told.wait_for(failed, "completed");
             later();
-            let retried = journey(storage.as_ref(), failed);
-            assert_eq!(retried.state, JourneyState::Completed);
+            let resumed = journey(storage.as_ref(), failed);
+            assert_eq!(resumed.state, JourneyState::Completed);
         });
     };
     if late {

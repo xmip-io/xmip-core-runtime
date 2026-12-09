@@ -3,7 +3,7 @@
 //! ADR-0066, third amendment 2026-11-12).
 //!
 //! The owner chose, 2026-10-22: block by default, skip as the option — a
-//! Message that failed, waiting for an operator, keeps its place until Retry
+//! Message that failed, waiting for an operator, keeps its place until Resume
 //! or Dismiss, and a set's `on_failure = "skip"` lets the rest pass
 //! (`runtime-model.md` section 3, *A claim is not ordering*). One rule,
 //! whichever step ends the Journey and however it failed: the send step's

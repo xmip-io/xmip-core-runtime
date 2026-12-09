@@ -41,7 +41,7 @@
 //! published beside the records (`observe::FailedMessages`): how many wait
 //! in its queue now — zero where none — whether they block its sequence,
 //! and the oldest with why — `[tuning] failed_window` of them, a hundred
-//! by default — so a surface offers Retry and Dismiss
+//! by default — so a surface offers Resume and Dismiss
 //! on each at the Port's scope; apart from them, the last that failed there
 //! since the node started, as history. The rest are read from Xmip Storage
 //! a page at a time (`xmip_failed_messages_v1`).
@@ -49,7 +49,7 @@
 //! **The Instances of each Work Process** the node runs are published beside
 //! them (`observe::WorkProcessInstances`; open problem 192): the newest it
 //! knows, each running, waiting, failed or completed, its values and its
-//! history, and the Messages that failed in its queue with why — Retry and
+//! history, and the Messages that failed in its queue with why — Resume and
 //! Dismiss on each (`crate::work_step::WorkStep::published`). The rest are
 //! read from the Ledger (`xmip_instances_v1`).
 //!

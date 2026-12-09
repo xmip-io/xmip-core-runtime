@@ -3,7 +3,7 @@
 //! pool admits, and none past the last place it has. Only what is due is
 //! read (the owner, 2026-10-19). A Message that failed stays in its queue
 //! for an operator, in a part of the queue's index of its own, never read,
-//! and counted in the queue's index of failed Messages; a Retry moves it to
+//! and counted in the queue's index of failed Messages; a Resume moves it to
 //! a new place. What goes one at a time per key is the sequence's: a
 //! Message that does not head its sequence is passed by its send and taken
 //! up again once it does (`crate::sequence`). Every claim a scan takes

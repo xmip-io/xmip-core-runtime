@@ -6,9 +6,10 @@
 
 use std::time::Duration;
 
+use action::{Act, STAGE};
 use file::temporary::Folder;
 use net::fixture::unheld;
-use observe::{Act, Health};
+use observe::Health;
 use tcp::TcpTransport;
 use transport::Configured;
 use xmip_core_runtime::fixture::started;
@@ -33,7 +34,7 @@ fn a_paused_send_stage_takes_no_new_work_and_its_resume_sends_what_waited() {
 
     let said = running
         .pause()
-        .act(&send, Act::Pause, "alice")
+        .act(&STAGE, &send, Act::Pause, "alice")
         .expect("paused");
     assert!(said.contains("takes no new work"), "{said}");
     deliver(&TcpTransport::loopback(), &receive, b"while paused");
@@ -58,7 +59,7 @@ fn a_paused_send_stage_takes_no_new_work_and_its_resume_sends_what_waited() {
 
     let said = running
         .pause()
-        .act(&send, Act::Resume, "alice")
+        .act(&STAGE, &send, Act::Resume, "alice")
         .expect("resumed");
     assert!(said.contains("takes work again"), "{said}");
     let arrived = far
