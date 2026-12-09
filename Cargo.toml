@@ -13,15 +13,15 @@ path = "src/lib.rs"
 # 2026-11-16).
 crate-type = ["rlib"]
 
-[lints.rust]
-# deny, not forbid, because forbid cannot be lowered anywhere. The runtime's
-# C boundary is one folder, src/ffi/ (ADR-0050, refined 2026-09-25): the
-# loader that opens somebody else's library and calls through its table
-# (ADR-0057, the boundary facing in) and the calls a directory watch makes.
-# The boundary facing out, xmip_operate.h, is xmip-core-operate's (ADR-0050,
-# amendment 2026-11-16). Each file there allows unsafe at its top with its
-# reason; nothing outside the folder may, and test/Unsafe.Test.ps1 holds it.
-unsafe_code = "deny"
+# The workspace's lints, whose unsafe_code is deny. The runtime's C boundary
+# is one folder, src/ffi/ (ADR-0050, refined 2026-09-25): the loader that
+# opens somebody else's library and calls through its table (ADR-0057, the
+# boundary facing in) and the calls a directory watch makes. The boundary
+# facing out, xmip_operate.h, is xmip-core-operate's (ADR-0050, amendment
+# 2026-11-16). Each file there lowers the lint at its top with its reason;
+# nothing outside the folder may, and test/Unsafe.Test.ps1 holds it.
+[lints]
+workspace = true
 
 # What a remote surface needs — `node`, `observe`, `net`, `tls`,
 # `serde_json` and the local endpoint's connecting end — is always linked; every
