@@ -192,6 +192,7 @@ impl Running {
             send,
             work,
             data,
+            stored_since: std::sync::OnceLock::new(),
             process,
             numbered: None,
             attempt,

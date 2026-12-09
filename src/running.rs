@@ -50,7 +50,7 @@ use crate::stopping::Stopping;
 use crate::storage::Reached;
 
 pub mod activation;
-mod certificate_standing;
+pub(crate) mod certificate_standing;
 mod gathering;
 mod operate;
 pub mod publication;
@@ -128,6 +128,10 @@ pub struct Running {
     /// each Work Process it runs (open problem 192).
     work: Arc<crate::work_step::WorkStep>,
     data: PathBuf,
+    /// When the node first measured what its own Xmip Storage keeps, in
+    /// nanoseconds since the epoch, and the bytes then: what how fast it
+    /// grows is told from (ADR-0072, amendment 2026-12-09).
+    stored_since: std::sync::OnceLock<(i64, u64)>,
     /// Which start of the node this is: the process its membership row is
     /// keyed by, drawn as it starts (`crate::membership::process`), and the
     /// start every Location's transport was built on (ADR-0024, amendment

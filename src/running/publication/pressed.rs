@@ -2,7 +2,8 @@
 //! (ADR-0076 clauses 1 and 2; `crate::pressure`): each resource its four
 //! figures and its mood read across the window its publisher keeps, and at
 //! `<node>/storage` the Ledger's sync time and the room left where its
-//! Xmip Storage keeps its files.
+//! Xmip Storage keeps its files, and beside them what it keeps there and
+//! how fast that grows (ADR-0072, amendment 2026-12-09).
 //!
 //! A resource is published where the node uses it: each pool once it is
 //! made, a lane's carries and their bytes where a Receive Location takes
@@ -77,6 +78,15 @@ impl Running {
         let kept = self.data.join(crate::storage::PLACE);
         if let Some(room) = pressure::room(&kept) {
             snapshot.record_count(gauged(&storage, Counted::Room, room, now));
+        }
+        // What it keeps there, and how fast that grew since the node first
+        // measured it (ADR-0072, amendment 2026-12-09).
+        if let Some(stored) = pressure::stored(&kept) {
+            snapshot.record_count(gauged(&storage, Counted::Stored, stored, now));
+            let since = *self.stored_since.get_or_init(|| (now, stored));
+            if let Some(growth) = pressure::growth(since, (now, stored)) {
+                snapshot.record_count(gauged(&storage, Counted::Growth, growth, now));
+            }
         }
     }
 }
