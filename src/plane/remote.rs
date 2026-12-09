@@ -25,18 +25,18 @@ use std::time::Duration;
 use xcore::Clock;
 use xcore::lock::Locked;
 
-use action::ActionId;
 use serde_json::json;
 
 use xcore::wake::Wake;
 
-use crate::plane::call::{ACT, PUBLICATION};
+use crate::plane::call::PUBLICATION;
 use crate::plane::deadline::{self, Deadline};
 use crate::plane::follow;
 use crate::plane::line::{Reach, host_of};
 use crate::plane::local;
 use crate::plane::shared::Shared;
 
+mod act;
 mod asking;
 mod cluster;
 #[cfg(feature = "node")]
@@ -46,6 +46,7 @@ pub(crate) mod relayed;
 mod secret;
 mod wait;
 
+pub use act::Outcome;
 pub(crate) use cluster::Waited;
 pub use cluster::{Clustered, Follows};
 
@@ -82,41 +83,6 @@ pub struct State {
     pub revision: u64,
     pub told: u64,
     pub follows: Follows,
-}
-
-/// What an act came to on the node.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Outcome {
-    /// Taken.
-    Taken,
-    /// Refused by the caller's role (ADR-0009).
-    Denied,
-    /// Refused by the node: no such node, thing or act now.
-    Refused,
-    /// No act the noun takes.
-    Invalid,
-    /// Xmip Storage did not answer the node; nothing changed.
-    Failed,
-    /// Written to Xmip Storage, asked of the node that owns what it acts
-    /// on, and not taken yet within the door's bound: that node takes it as
-    /// soon as it runs (ADR-0014, amendment 2026-11-13).
-    Asked,
-}
-
-impl Outcome {
-    /// The outcome the node's word names: `taken`, `denied`, `invalid`,
-    /// `failed`, `asked`, and refused for any other.
-    #[must_use]
-    pub fn of(word: &str) -> Self {
-        match word {
-            "taken" => Self::Taken,
-            "denied" => Self::Denied,
-            "invalid" => Self::Invalid,
-            "failed" => Self::Failed,
-            "asked" => Self::Asked,
-            _ => Self::Refused,
-        }
-    }
 }
 
 /// A node reached at its operate listener.
@@ -261,43 +227,6 @@ impl Remote {
             .unwrap_or_default()
             .to_string();
         Ok((revision, text))
-    }
-
-    /// `action` on each of `objects` — each its name and the state its
-    /// asker found it in, empty for none — of the node at `node`, in one
-    /// call (ADR-0052, amendment 2026-12-09), as the identity this side's
-    /// certificate proves — or, for `caller` a handle this process holds a
-    /// caller by (`plane::held`), as that caller, the node vouching for it
-    /// (`relayed`); 0 for this side itself: what came of each, in their
-    /// order, and the node's sentence. A call the node refuses whole, by
-    /// role or for no action Xmip declares, says so of every object.
-    ///
-    /// # Errors
-    ///
-    /// Why the node did not answer.
-    pub fn act(
-        &self,
-        caller: u64,
-        node: &str,
-        action: ActionId,
-        objects: &[(&str, &str)],
-    ) -> Result<Vec<(Outcome, String)>, String> {
-        let asked: Vec<serde_json::Value> = objects
-            .iter()
-            .map(|(target, expected)| json!({ "target": target, "expected": expected }))
-            .collect();
-        let message = json!({ "node": node, "action": action.wire(), "objects": asked });
-        let answer = self.relayed(caller, ACT, &message)?;
-        let one = |answer: &serde_json::Value| {
-            (
-                Outcome::of(answer["outcome"].as_str().unwrap_or_default()),
-                answer["said"].as_str().unwrap_or_default().to_string(),
-            )
-        };
-        Ok(match answer["results"].as_array() {
-            Some(results) => results.iter().map(one).collect(),
-            None => vec![one(&answer); objects.len()],
-        })
     }
 
     /// The state now.
