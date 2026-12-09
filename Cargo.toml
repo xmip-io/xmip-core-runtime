@@ -76,8 +76,9 @@ xcluster = { workspace = true, default-features = false }
 configure = { workspace = true, optional = true }
 # Section 25: every Report in one list, and a Quest probing a node's
 # configuration the runtime composes (ADR-0072, amendment 2026-11-10). The
-# list and its answers are the capability's; the runtime hands in the
-# installation and the audit each Quest's last probe is read from.
+# list's seam and its answers are the capability's; the runtime lists the
+# Reports carried into it, names none itself, and hands in the installation
+# and the audit each Quest's last probe is read from.
 report = { workspace = true, optional = true }
 # A Work Process: its compiled program, its engine and its unit; and BPMN
 # 2.0, the default design format the designer reads and compiles
@@ -219,6 +220,13 @@ serial = { workspace = true, features = ["test-support"] }
 # over the engines a node keeps the Ledger in.
 rocksdb = { workspace = true }
 sqlite = { workspace = true }
+# Reports section 25 reads itself, each a module of its own beneath
+# report, so a test proves what the runtime composes for them — the
+# certificates it reads, what a running node publishes — through a Report
+# that reads it, carried as any Report is (ADR-0072, amendment 2026-12-09).
+report-parties = { workspace = true }
+report-expiring = { workspace = true }
+report-throughput = { workspace = true }
 
 # The platform's key store, so a test that kills a process holding the
 # Ledger reopens it under the same data key (ADR-0063 clause 4).
