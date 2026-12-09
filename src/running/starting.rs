@@ -72,7 +72,8 @@ impl Running {
         let base = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
         let certificates = certificate_standing::CertificateStanding::configured(&document, base);
         let operate = document.operate.clone();
-        let own = crate::presenting::OwnCertificate::configured(operate.as_ref(), base);
+        let proxy = document.proxy.clone();
+        let own =crate::presenting::OwnCertificate::configured(operate.as_ref(), base);
         let bound = configure::binding::bound_nodes(&document.applications);
         // Read once more as the storage plan below refuses words that are no
         // role: by then this is the node's declaration.
@@ -110,6 +111,12 @@ impl Running {
         // from its Administration Database as it connects (ADR-0019,
         // amendment 2026-10-29).
         let storage = reaching.open(&linked, &tree.tuning)?;
+        // Every crossing reached and accepted as the infrastructure's
+        // proxies rule it, before the Locations open; a proxy's login read
+        // from Xmip Storage as each tunnel opens (ADR-0078).
+        let secrets = persist::storage::StoredSecrets(Arc::clone(storage.storage()));
+        crate::proxied::lend(proxy.as_ref(), Arc::new(secrets))
+            .map_err(|problems| Refusal::at(StartupPhase::AcceptWork, problems))?;
         // The node's one Clock: what its message path, its Locations, its
         // pickup and its steps tell time by (ADR-0068, amendment 2026-11-15).
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);

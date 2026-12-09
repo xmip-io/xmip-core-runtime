@@ -102,6 +102,9 @@ persist = { workspace = true, optional = true }
 # The key home the runtime store's data key is wrapped in: the key store the
 # node's `[store]` names, among those its program linked (ADR-0063 clause 4).
 secret = { workspace = true, optional = true }
+# The node's reach and accept as the infrastructure's proxies rule them,
+# lent to the process as it starts (`proxied`; ADR-0078).
+proxy = { workspace = true, optional = true }
 # The operate plane (ADR-0067; ADR-0014, amendment 2026-10-12): gRPC on
 # the estate's own HTTP/2 and framing, inside Xmip's own mutual TLS; and
 # the local endpoint's named pipe on Windows (`net::pipe`).
@@ -270,6 +273,7 @@ node = [
     "dep:resilience",
     "dep:persist",
     "dep:secret",
+    "dep:proxy",
     "dep:nix",
 ]
 # A surface that follows nodes on other machines and runs none, the phone
