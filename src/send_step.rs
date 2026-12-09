@@ -238,6 +238,22 @@ pub struct Departure {
 }
 
 impl Departure {
+    /// How long after its document's drop it arrives, now, `wall` on this
+    /// node's clock: from when its transport handed it over, on this
+    /// node's own clock, where its receive cycle handed it on in memory
+    /// (`spent`); else from when its arrival was concluded, as the node
+    /// that received it stamped its identity (`IdentityFacts::transport`),
+    /// against `wall`. None where neither says, or the two clocks put the
+    /// drop after now (ADR-0072, amendment 2026-12-09).
+    #[must_use]
+    pub fn arrived_after(&self, wall: i128) -> Option<Duration> {
+        if let Some(spent) = &self.spent {
+            return Some(spent.begun().elapsed());
+        }
+        let age = self.facts.transport.age_at(wall)?;
+        u64::try_from(age).ok().map(Duration::from_nanos)
+    }
+
     /// What it is sent under waited on until durable, or until its sync
     /// failed, before a write that ends its claim: that write says what came
     /// of it, and a claim's word read over the wire frees its connection for

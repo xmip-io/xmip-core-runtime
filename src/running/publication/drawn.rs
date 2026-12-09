@@ -294,6 +294,9 @@ pub(super) fn counts(
         let scope = format!("{}/{port}", at(Stage::Send));
         counts.push((scope.clone(), Counted::Messages, figures.sent));
         counts.push((scope.clone(), Counted::Failed, figures.failed));
+        if let Some(latency) = figures.latency_us {
+            counts.push((scope.clone(), Counted::Latency, latency));
+        }
         counts.push((scope, Counted::Retrying, figures.waiting));
     }
     counts

@@ -288,6 +288,9 @@ impl SendStep {
                 state.figures.entry(port.clone()).or_default().sent += 1;
                 let timed = state.timed.entry(port).or_default();
                 timed.sent(departure.steps.clone(), departure.handed);
+                if let Some(took) = departure.arrived_after(self.clock.unix_timestamp_nanos()) {
+                    timed.arrived(took);
+                }
             }
             Ended::Failed { reason, .. } => {
                 let port = departure.to.name().to_string();
