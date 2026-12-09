@@ -1,6 +1,7 @@
 //! `xmip_operate.h` section 25 for a node's build: every Report listed,
-//! and a Quest probing a node's configuration (ADR-0072, amendment
-//! 2026-11-10).
+//! a Quest probing a node's configuration (ADR-0072, amendment
+//! 2026-11-10), and a Report of data that already exists read from it
+//! (amendment 2026-12-09).
 //!
 //! The list, each entry's kind and every answer are `xmip-core-report`'s
 //! (`report::catalog`, `report::answer`); the runtime hands in the two
@@ -25,7 +26,7 @@ use std::sync::RwLock;
 use std::time::Duration;
 
 use configure::{ConfiguredLocation, DocumentKind, XmipConfigurationDocument};
-use report::{AtRest, Installation, LastProbes, Report, Reports, Wire, answer};
+use report::{AtRest, Installation, Kind, LastProbes, Report, Reports, Wire, answer};
 use serde::Deserialize;
 use xaudit::audit_query::AuditQuery;
 use xaudit::audit_store;
@@ -38,6 +39,11 @@ use crate::storage::{self, Keeping};
 
 /// The action a probe is audited under, and its last one read back by.
 pub const PROBED: &str = "quest.probe";
+
+/// The action a Report section 25 reads, quick, is audited under
+/// (ADR-0072, amendment 2026-12-09): nothing is read back from it, as a
+/// quick Report has no time to expect.
+pub const READ: &str = "report.read";
 
 /// The audit of `program` whose records go to the directory stated, or
 /// where the audit capability's rule says with none stated: made by the
@@ -215,18 +221,19 @@ impl LastProbes for AuditProbes {
     }
 }
 
-/// The Report asked for opened: its Quest probes the configuration at the
-/// path given, and the probe is audited where its answer fits `room`. A
-/// Report that cannot be opened is refused before anything is read.
+/// The Report asked for opened: what opens it — a Report section 25 reads,
+/// or its Quest — reads or probes the configuration at the path given, and
+/// the opening is audited where its answer fits `room`. A Report that
+/// cannot be opened is refused before anything is read.
 fn open(asked: &Opening, room: usize, audited: Audited<'_>) -> Result<String, Unanswered> {
     let refused = |said: String| Unanswered::Refused(format!("REFUSED: {said}."));
     if asked.program.trim().is_empty() {
         return Err(refused(
-            "open names no program to audit the probe under".to_string(),
+            "open names no program to audit the opening under".to_string(),
         ));
     }
-    listed(|reports| {
-        answer::probe_of(reports, &asked.report, asked.parameter.as_deref()).map(|_| ())
+    let kind = listed(|reports| {
+        answer::probe_of(reports, &asked.report, asked.parameter.as_deref()).map(|(kind, _)| kind)
     })
     .map_err(Unanswered::Refused)?;
     let path = Path::new(&asked.configuration);
@@ -250,7 +257,7 @@ fn open(asked: &Opening, room: usize, audited: Audited<'_>) -> Result<String, Un
     })
     .map_err(Unanswered::Refused)?;
     if answer.len() <= room {
-        record(asked, &installation, took, audited)?;
+        record(asked, kind, &installation, took, audited)?;
     }
     Ok(answer)
 }
@@ -264,7 +271,7 @@ fn configuration(text: &str, node: Option<&str>) -> Result<XmipConfigurationDocu
             configure::parse_toml(&configure::slice(text, node)?)
         }
         (DocumentKind::Cluster, None) => Err(format!(
-            "a cluster's cluster.xmip is probed for one of its nodes; name one of {}",
+            "a cluster's cluster.xmip is opened for one of its nodes; name one of {}",
             configure::cluster::nodes(text)?.join(", ")
         )),
         (DocumentKind::Node, node) => {
@@ -280,10 +287,12 @@ fn configuration(text: &str, node: Option<&str>) -> Result<XmipConfigurationDocu
     }
 }
 
-/// One probe audited: the program's record of it, finished, in the audit
-/// `audited` makes.
+/// One opening audited: the program's record of it, finished, in the audit
+/// `audited` makes; a Quest's as [`PROBED`], which the list reads back, a
+/// Report of data that already exists as [`READ`].
 fn record(
     asked: &Opening,
+    kind: Kind,
     installation: &Composed,
     took: Duration,
     audited: Audited<'_>,
@@ -300,13 +309,25 @@ fn record(
         properties.insert("parameter".to_string(), parameter.clone());
         probed = format!("{probed} for {parameter}");
     }
-    let said = format!(
-        "The {} Report's Quest probed {probed} in {took_ms} ms and changed nothing.",
-        asked.report
-    );
+    let (action, said) = match kind {
+        Kind::Quest => (
+            PROBED,
+            format!(
+                "The {} Report's Quest probed {probed} in {took_ms} ms and changed nothing.",
+                asked.report
+            ),
+        ),
+        Kind::ExistingData => (
+            READ,
+            format!(
+                "The {} Report read {probed} in {took_ms} ms and changed nothing.",
+                asked.report
+            ),
+        ),
+    };
     audited(&asked.program, stated(&asked.directory))
         .record(
-            PROBED,
+            action,
             ExecutionPhase::Finished,
             Severity::Information,
             Some(&said),

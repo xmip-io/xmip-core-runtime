@@ -71,7 +71,8 @@ fn a_nodes_own_configuration_is_probed_every_location_undeclared_and_so_a_gap() 
     .expect("opened");
     let cluster = configure::fixture::test_cluster();
     assert_eq!(answer["node"], json!(cluster.node(0).name));
-    let requirement = &answer["requirement"];
+    assert_eq!(answer["done"], "probed");
+    let requirement = &answer["full"];
     assert_eq!(requirement["state"], "gap");
     assert_eq!(requirement["behind"].as_array().map(Vec::len), Some(2));
     assert_eq!(
@@ -81,8 +82,8 @@ fn a_nodes_own_configuration_is_probed_every_location_undeclared_and_so_a_gap() 
             .iter()
             .map(|action| action["kind"].clone())
             .collect::<Vec<_>>(),
-        [json!("not-yet-available")],
-        "no Location is plain, both are undeclared"
+        [json!("outside")],
+        "no Location is plain, both are undeclared, checked outside Xmip"
     );
 }
 
@@ -113,10 +114,7 @@ fn a_clusters_file_is_sliced_for_the_node_named_and_refused_without_one() {
     }))
     .expect("opened");
     assert_eq!(answer["node"], json!(storing));
-    assert_eq!(
-        answer["requirement"]["state"], "evidence",
-        "sealed on its own"
-    );
+    assert_eq!(answer["full"]["state"], "evidence", "sealed on its own");
 }
 
 #[test]
