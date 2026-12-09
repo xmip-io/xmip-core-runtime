@@ -8,16 +8,25 @@
 //! every crossing each of its nodes makes behind the firewall the file names
 //! beside it (`xmip-core-firewall`; ADR-0072, amendments 2026-12-08 and
 //! 2026-12-09), and what the nodes attempted across it, as the publication
-//! handed in says.
+//! handed in says; the proxy settings the file names beside it and each
+//! node's own `[proxy]` (`xmip-core-proxy`; ADR-0078), each crossing through a
+//! proxy probed through it from here.
 
 use std::path::Path;
+use std::time::Duration;
 
-use configure::{ConfiguredLocation, DocumentKind, XmipConfigurationDocument};
+use configure::{ConfiguredLocation, DocumentKind, ProxyConfiguration, XmipConfigurationDocument};
 use report::{AtRest, Installation, Wire};
 use xcore::settings::Applies;
 use xfirewall::{Crossing, Firewall};
+use xproxy::{Judged, Probed, Proxies};
 
 use crate::storage::{self, Keeping};
+
+/// How long a probe waits on each step through a proxy, the proxy's
+/// answer and the tunnel's, before it says the proxy did not answer: a
+/// bound on an unanswering proxy, never a wait on one that answers.
+const PROBED_WITHIN: Duration = Duration::from_secs(3);
 
 /// The node's configuration `text` holds: its own, or, of a cluster's,
 /// the slice for `node`.
@@ -55,6 +64,8 @@ pub(super) struct Composed {
     crossings: Result<Vec<Crossing>, String>,
     attempted: Option<Vec<observe::Crossing>>,
     firewall: Option<Firewall>,
+    proxies: Result<Option<Proxies>, String>,
+    proxied: Vec<(String, ProxyConfiguration)>,
 }
 
 impl Composed {
@@ -74,12 +85,18 @@ impl Composed {
         if !problems.is_empty() {
             return Err(problems.join("; "));
         }
+        // A node's own file holds its own [proxy]; a cluster's gives each
+        // node's (crossed).
+        let own = configuration.service.node_name.clone();
+        let proxied = configuration.proxy.clone().map(|proxy| (own, proxy));
         Ok(Self {
             configuration,
             kept,
             crossings: Ok(Vec::new()),
             attempted: None,
             firewall: None,
+            proxies: Ok(None),
+            proxied: proxied.into_iter().collect(),
         })
     }
 
@@ -90,10 +107,17 @@ impl Composed {
     /// cannot be read or does not read, or the cluster's work is not placed,
     /// the crossings say why, which the Firewall Quest alone refuses over: a
     /// copy of a cluster's file without its firewall beside it is probed by
-    /// every other Quest all the same.
+    /// every other Quest all the same. The proxy settings beside it and
+    /// each node's own `[proxy]` the same way, the Proxy Quest's alone to
+    /// refuse over.
     pub(super) fn crossed(mut self, text: &str, path: &Path) -> Self {
         if !matches!(configure::document_kind(text), DocumentKind::Cluster) {
             return self;
+        }
+        self.proxies = xproxy::beside(text, path);
+        match xproxy::configured(text) {
+            Ok(proxied) => self.proxied = proxied,
+            Err(unread) => self.proxies = Err(unread),
         }
         let read = xfirewall::beside(text, path);
         self.crossings = read.and_then(|firewall| {
@@ -147,5 +171,22 @@ impl Installation for Composed {
 
     fn attempted(&self) -> Option<&[observe::Crossing]> {
         self.attempted.as_deref()
+    }
+
+    fn proxies(&self) -> Result<Option<&Proxies>, &str> {
+        self.proxies
+            .as_ref()
+            .map(Option::as_ref)
+            .map_err(String::as_str)
+    }
+
+    fn proxied(&self) -> &[(String, ProxyConfiguration)] {
+        &self.proxied
+    }
+
+    /// Through the proxy, from here, the far end's certificate held to the
+    /// operating system's trust store, as a transport holds it.
+    fn probed_through(&self, judged: &Judged) -> Probed {
+        xproxy::probed(judged, None, Some(PROBED_WITHIN))
     }
 }

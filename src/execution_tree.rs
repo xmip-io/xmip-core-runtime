@@ -307,7 +307,12 @@ pub fn validate_startup_configuration(
     errors.extend(document.storage.problems());
     // The proxy IT names for it and the proxies trusted in front of it
     // (ADR-0078).
-    errors.extend(document.proxy.iter().flat_map(configure::ProxyConfiguration::problems));
+    errors.extend(
+        document
+            .proxy
+            .iter()
+            .flat_map(configure::ProxyConfiguration::problems),
+    );
     let password = document
         .storage
         .database

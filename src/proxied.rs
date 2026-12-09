@@ -72,9 +72,8 @@ fn reaching(
     };
     if let Some(settings) = node {
         let reaching = Reaching::new(Source::Node, settings);
-        let login = configured.and_then(|configured| {
-            Some((configured.user.clone()?, configured.secret.clone()?))
-        });
+        let login = configured
+            .and_then(|configured| Some((configured.user.clone()?, configured.secret.clone()?)));
         let Some((user, secret)) = login else {
             return Ok(Some(reaching));
         };
@@ -107,8 +106,9 @@ fn resolved(name: &str) -> Vec<IpAddr> {
 /// and the platform, a login read from `secrets`.
 ///
 /// # Errors
-/// Each source that says a proxy and is none, and each trusted proxy
-/// whose name resolves to no address.
+/// Each source that says a proxy and is none, and each trusted proxy that
+/// tells by no word or ends TLS nowhere; a name that resolves to no address
+/// trusts nothing (`configure::ProxyConfiguration::trusted`).
 pub fn lend(
     configured: Option<&ProxyConfiguration>,
     secrets: Arc<dyn Secrets>,

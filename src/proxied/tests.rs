@@ -65,15 +65,24 @@ fn the_first_source_naming_a_proxy_decides_the_nodes_reach() {
     let decided = reaching(None, environment, platform, Arc::clone(&secrets));
     assert_eq!(
         said_by(decided.expect("read")),
-        Some((Source::Environment, "http://environment.example:8080".to_string()))
+        Some((
+            Source::Environment,
+            "http://environment.example:8080".to_string()
+        ))
     );
     let decided = reaching(None, |_| None, platform, Arc::clone(&secrets));
     assert_eq!(
         said_by(decided.expect("read")),
-        Some((Source::Platform, "socks5://platform.example:1080".to_string()))
+        Some((
+            Source::Platform,
+            "socks5://platform.example:1080".to_string()
+        ))
     );
     let direct = reaching(None, |_| None, || Ok(None), secrets).expect("read");
-    assert!(direct.is_none(), "no source names a proxy: every crossing direct");
+    assert!(
+        direct.is_none(),
+        "no source names a proxy: every crossing direct"
+    );
 }
 
 #[test]
@@ -116,6 +125,11 @@ fn a_proxy_login_is_the_secret_it_names_read_as_each_tunnel_opens() {
     };
     let wrong = unlike.login(&proxy).expect_err("a key, not a password");
     assert!(!wrong.message.contains("drawn-"), "{wrong}");
-    let reaching = reaching(Some(&node), |_| None, || Ok(None), held(SecretKind::Password));
+    let reaching = reaching(
+        Some(&node),
+        |_| None,
+        || Ok(None),
+        held(SecretKind::Password),
+    );
     assert!(format!("{reaching:?}").contains("logins: true"));
 }

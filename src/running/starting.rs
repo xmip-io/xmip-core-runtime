@@ -73,7 +73,7 @@ impl Running {
         let certificates = certificate_standing::CertificateStanding::configured(&document, base);
         let operate = document.operate.clone();
         let proxy = document.proxy.clone();
-        let own =crate::presenting::OwnCertificate::configured(operate.as_ref(), base);
+        let own = crate::presenting::OwnCertificate::configured(operate.as_ref(), base);
         let bound = configure::binding::bound_nodes(&document.applications);
         // Read once more as the storage plan below refuses words that are no
         // role: by then this is the node's declaration.
