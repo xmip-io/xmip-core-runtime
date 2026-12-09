@@ -42,38 +42,15 @@ pub(crate) struct CertificateStanding {
 
 impl CertificateStanding {
     /// The certificates `document`, the configuration whose folder is
-    /// `base`, names: `[operate]`'s, `[provision.receive]`'s and
-    /// `[storage]`'s, each relative to `base`.
+    /// `base`, names ([`named`]), each relative to `base`.
     pub(crate) fn configured(document: &XmipConfigurationDocument, base: &Path) -> Self {
-        let receive = document.provision.get("receive").and_then(|table| {
-            table
-                .given()
-                .into_iter()
-                .find_map(|(key, value)| match value {
-                    xcore::settings::Given::Text(path) if key == "certificate" => Some(path),
-                    _ => None,
-                })
-        });
-        let named = [
-            (
-                "operate",
-                document
-                    .operate
-                    .as_ref()
-                    .and_then(|it| it.certificate.clone()),
-            ),
-            ("receive", receive),
-            ("storage", document.storage.certificate.clone()),
-        ];
         Self {
-            held: named
+            held: named(document)
                 .into_iter()
-                .filter_map(|(word, path)| {
-                    path.map(|path| Held {
-                        word,
-                        path: base.join(path),
-                        read: Mutex::new(None),
-                    })
+                .map(|(word, _, path)| Held {
+                    word,
+                    path: base.join(path),
+                    read: Mutex::new(None),
                 })
                 .collect(),
         }
@@ -99,6 +76,46 @@ impl CertificateStanding {
             record(scope, health, evidence);
         }
     }
+}
+
+/// The certificates `document` names for the node to present, each with
+/// the word its health is published under, the setting that names it and
+/// its path as the configuration gives it: `[operate]`'s,
+/// `[provision.receive]`'s and `[storage]`'s. The one reading the node's
+/// health and the Expiring certificates and secrets Report both take
+/// (ADR-0072, amendment 2026-12-09).
+pub(crate) fn named(
+    document: &XmipConfigurationDocument,
+) -> Vec<(&'static str, &'static str, String)> {
+    let receive = document.provision.get("receive").and_then(|table| {
+        table
+            .given()
+            .into_iter()
+            .find_map(|(key, value)| match value {
+                xcore::settings::Given::Text(path) if key == "certificate" => Some(path),
+                _ => None,
+            })
+    });
+    let named = [
+        (
+            "operate",
+            "operate.certificate",
+            document
+                .operate
+                .as_ref()
+                .and_then(|it| it.certificate.clone()),
+        ),
+        ("receive", "provision.receive.certificate", receive),
+        (
+            "storage",
+            "storage.certificate",
+            document.storage.certificate.clone(),
+        ),
+    ];
+    named
+        .into_iter()
+        .filter_map(|(word, setting, path)| path.map(|path| (word, setting, path)))
+        .collect()
 }
 
 impl Held {

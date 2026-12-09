@@ -21,13 +21,18 @@
 //! runtime's (ADR-0062, amendment 2026-11-16).
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 use std::time::Duration;
 
 use configure::{ConfiguredLocation, DocumentKind, XmipConfigurationDocument};
-use report::{AtRest, Installation, Kind, LastProbes, Report, Reports, Wire, answer};
+use provision::renewal::Standing;
+use report::{
+    AtRest, HeldCertificate, Installation, Kind, LastProbes, ReadCertificate, Report, Reports,
+    Wire, answer,
+};
 use serde::Deserialize;
+use tls::certificate::Certificate;
 use xaudit::audit_query::AuditQuery;
 use xaudit::audit_store;
 use xaudit::program_audit::ProgramAudit;
@@ -245,7 +250,8 @@ fn open(asked: &Opening, room: usize, audited: Audited<'_>) -> Result<String, Un
     })?;
     let configuration = configuration(&text, asked.node.as_deref())
         .map_err(|said| refused(format!("{}: {said}", path.display())))?;
-    let installation = Composed::of(configuration).map_err(refused)?;
+    let base = base_of(path, &text, &configuration.service.node_name);
+    let installation = Composed::of(configuration, &base).map_err(refused)?;
     let (answer, took) = listed(|reports| {
         answer::opened(
             reports,
@@ -341,19 +347,39 @@ fn record(
         })
 }
 
-/// What a Quest probes, as the runtime composes it from a node's
-/// configuration.
+/// The folder the paths of the node's configuration read from `path` are
+/// relative to: a node's own file's folder, as a node starting by it reads
+/// them; for a cluster's `cluster.xmip` sliced for `node`, that node's
+/// folder beside it, where a slice is delivered as `<node>/node.xmip`
+/// (`deployment-model.md` section 8), where there is one, else the cluster
+/// file's own.
+fn base_of(path: &Path, text: &str, node: &str) -> PathBuf {
+    let beside = path
+        .parent()
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    let sliced = beside.join(node);
+    if matches!(configure::document_kind(text), DocumentKind::Cluster) && sliced.is_dir() {
+        sliced
+    } else {
+        beside
+    }
+}
+
+/// What a Report reads and a Quest probes, as the runtime composes it from
+/// a node's configuration.
 struct Composed {
     configuration: XmipConfigurationDocument,
     kept: [(&'static str, Keeping); 3],
+    certificates: Vec<HeldCertificate>,
 }
 
 impl Composed {
-    /// The installation `configuration` describes; refused where it does
+    /// The installation `configuration` describes, its paths relative to
+    /// `base`, each certificate it names read now; refused where it does
     /// not say where its data domains are kept, or a domain's table names
     /// none its database may be kept on, in the words a node starting by it
     /// is refused in.
-    fn of(configuration: XmipConfigurationDocument) -> Result<Self, String> {
+    fn of(configuration: XmipConfigurationDocument, base: &Path) -> Result<Self, String> {
         let mut problems = Vec::new();
         let kept = storage::keeping(&configuration)?.map(|(word, kept)| {
             let kept = kept.unwrap_or_else(|problem| {
@@ -365,11 +391,41 @@ impl Composed {
         if !problems.is_empty() {
             return Err(problems.join("; "));
         }
+        let certificates = certificates(&configuration, base);
         Ok(Self {
             configuration,
             kept,
+            certificates,
         })
     }
+}
+
+/// Each certificate `configuration` names for the node to present, read
+/// now where it names it, relative to `base` — the one naming the node's
+/// health takes (`running::certificate_standing::named`) — with the
+/// standing the capability says of it, or why it did not read.
+fn certificates(configuration: &XmipConfigurationDocument, base: &Path) -> Vec<HeldCertificate> {
+    let now = provision::now();
+    crate::running::certificate_standing::named(configuration)
+        .into_iter()
+        .map(|(presented_for, setting, path)| {
+            let path = base.join(path);
+            let read = std::fs::read_to_string(&path)
+                .map_err(|failure| failure.to_string())
+                .and_then(|text| Certificate::first(&text).map_err(|failure| failure.message))
+                .map(|leaf| ReadCertificate {
+                    subject: leaf.common_name().ok().flatten().unwrap_or_default(),
+                    serial: leaf.serial_hex(),
+                    standing: Standing::at(&leaf, now),
+                });
+            HeldCertificate {
+                presented_for: presented_for.to_string(),
+                setting: setting.to_string(),
+                path: path.display().to_string(),
+                read,
+            }
+        })
+        .collect()
 }
 
 impl Installation for Composed {
@@ -380,6 +436,10 @@ impl Installation for Composed {
     /// Undeclared: no transport declares its wire yet (ADR-0072 Open 1).
     fn wire(&self, _: &ConfiguredLocation, _: Applies) -> Wire {
         Wire::Undeclared
+    }
+
+    fn certificates(&self) -> Vec<HeldCertificate> {
+        self.certificates.clone()
     }
 
     fn at_rest(&self, domain: &str) -> AtRest {

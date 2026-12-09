@@ -49,7 +49,7 @@ use crate::stopping::Stopping;
 use crate::storage::Reached;
 
 pub mod activation;
-mod certificate_standing;
+pub(crate) mod certificate_standing;
 mod gathering;
 mod operate;
 pub mod publication;

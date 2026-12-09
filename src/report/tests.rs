@@ -8,7 +8,7 @@ use xaudit::audit_query::AuditQuery;
 use xaudit::audit_store;
 use xaudit::program_audit::ProgramAudit;
 
-use super::{Composed, PROBED, Unanswered, act, carry, configuration};
+use super::{Composed, PROBED, READ, Unanswered, act, base_of, carry, configuration};
 
 /// A folder of the test's own under the system's temporary directory.
 fn folder(name: &str) -> Folder {
@@ -120,19 +120,30 @@ fn a_clusters_file_is_sliced_for_the_node_named_and_refused_without_one() {
 #[test]
 fn each_data_domain_is_kept_as_the_one_storage_decision_says() {
     let server = node_text("[runtime]\nstorage = \"postgresql\"\nconnection = \"host=db-1\"\n");
-    let composed = Composed::of(configure::parse_toml(&server).expect("parses")).expect("kept");
+    let composed = Composed::of(
+        configure::parse_toml(&server).expect("parses"),
+        Path::new("."),
+    )
+    .expect("kept");
     assert_eq!(composed.at_rest("runtime"), AtRest::Server("postgresql"));
     assert_eq!(composed.at_rest("audit"), AtRest::Sealed);
 
     let listing = node_text("[storage]\nnodes = [\"storage.example:7443\"]\n")
         .replace("roles = \"storage\"", "roles = \"receiving\"");
-    let composed = Composed::of(configure::parse_toml(&listing).expect("parses")).expect("kept");
+    let composed = Composed::of(
+        configure::parse_toml(&listing).expect("parses"),
+        Path::new("."),
+    )
+    .expect("kept");
     assert_eq!(composed.at_rest("administration"), AtRest::StorageNodes);
 
     let neither = node_text("").replace("roles = \"storage\"\n", "");
-    let refused = Composed::of(configure::parse_toml(&neither).expect("parses"))
-        .err()
-        .expect("kept nowhere");
+    let refused = Composed::of(
+        configure::parse_toml(&neither).expect("parses"),
+        Path::new("."),
+    )
+    .err()
+    .expect("kept nowhere");
     assert!(refused.contains("[storage] nodes"), "{refused}");
 }
 
@@ -181,6 +192,102 @@ fn one_probe_is_one_audit_record_and_the_list_expects_what_it_took() {
 }
 
 #[test]
+fn a_report_section_25_reads_is_audited_as_read_and_carries_no_time_to_expect() {
+    let folder = folder("read");
+    let directory = folder.display().to_string();
+    let configuration = written(&folder, &node_text(""));
+    let answer = opened(&json!({
+        "report": "Parties", "configuration": configuration, "program": "xmip",
+        "directory": directory,
+    }))
+    .expect("opened");
+
+    assert_eq!(answer["done"], "read");
+    assert_eq!(answer["row"], "party");
+    assert_eq!(answer["rows"], json!([]));
+    let file = audit_store::stated(Some(&*folder)).expect("a file");
+    let query = AuditQuery::from_pairs([("action", READ)]).expect("a query");
+    let page = audit_store::ask(&file, &query).expect("read");
+    assert_eq!(page.matched, 1);
+    assert_eq!(
+        page.records[0].message.as_deref(),
+        Some(
+            format!(
+                "The Parties Report read node {} in {} ms and changed nothing.",
+                answer["node"].as_str().expect("a node"),
+                answer["took_ms"]
+            )
+            .as_str()
+        )
+    );
+    let list = listing(&json!({ "directory": directory })).expect("listed");
+    let parties = list["reports"]
+        .as_array()
+        .expect("reports")
+        .iter()
+        .find(|entry| entry["name"] == "Parties")
+        .expect("listed");
+    assert_eq!(parties["available"], true);
+    assert_eq!(parties["row"], "party");
+    assert!(parties.get("took_ms").is_none(), "{parties}");
+}
+
+#[test]
+fn each_certificate_the_node_presents_is_read_where_its_configuration_names_it() {
+    let folder = folder("expiring");
+    let node = configure::fixture::test_cluster().node(0).name.clone();
+    provision::node::issue_into(
+        &folder.join("authority"),
+        "test authority",
+        &node,
+        &[],
+        &folder.join("tls"),
+        provision::now(),
+    )
+    .expect("issued");
+    let configuration = written(
+        &folder,
+        &node_text(
+            "[operate]\nlisten = \"127.0.0.1:0\"\ncertificate = \"tls/node.pem\"\n\
+             key = \"tls/node.key\"\nanchors = \"tls/anchors.pem\"\n",
+        ),
+    );
+
+    let answer = opened(&json!({
+        "report": "Expiring certificates and secrets", "configuration": configuration,
+        "row": "operate certificate", "program": "xmip",
+        "directory": folder.display().to_string(),
+    }))
+    .expect("opened");
+
+    let full = &answer["full"];
+    assert_eq!(full["state"], "current", "{full}");
+    assert_eq!(full["behind"][0]["key"], "operate.certificate");
+    assert_eq!(
+        full["behind"][0]["value"],
+        folder.join("tls/node.pem").display().to_string()
+    );
+}
+
+#[test]
+fn a_clusters_file_reads_its_nodes_paths_in_the_nodes_folder_beside_it() {
+    let folder = folder("base");
+    let cluster = configure::fixture::test_cluster();
+    let node = cluster.node(0).name.clone();
+    let text = std::fs::read_to_string(&cluster.path).expect("the test cluster");
+    let path = folder.join("cluster.xmip");
+
+    assert_eq!(base_of(&path, &text, &node), folder.to_path_buf());
+    std::fs::create_dir_all(folder.join(&node)).expect("made");
+    assert_eq!(base_of(&path, &text, &node), folder.join(&node));
+    assert_eq!(
+        base_of(&folder.join("node.xmip"), &node_text(""), &node),
+        folder.to_path_buf(),
+        "a node's own file reads its paths beside it"
+    );
+}
+
+#[test]
 fn a_report_that_cannot_be_opened_is_refused_before_its_configuration_is_read() {
     let folder = folder("before");
     let directory = folder.display().to_string();
@@ -192,9 +299,9 @@ fn a_report_that_cannot_be_opened_is_refused_before_its_configuration_is_read() 
     for (report, configuration, said) in [
         ("Audit", &missing, "xmip_audit_read_v1"),
         (
-            "Parties",
+            "Capacity",
             &missing,
-            "the Parties Report is not yet available",
+            "the Capacity Report is not yet available",
         ),
         (
             "Firewall",
