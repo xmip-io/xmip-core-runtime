@@ -8,13 +8,15 @@
 //! Replay from its Dead Message Queue are its pickup's, a Retry or Dismiss
 //! of a Message its Work Process step's where the Message failed at a Work
 //! Process it runs (ADR-0066, amendment 2026-11-25), else its send step's;
-//! each records itself in the node's audit with who acted.
+//! a pause or resume of a scope its scope pause's (ADR-0014, amendment
+//! 2026-12-09); each records itself in the node's audit with who acted.
 //! A node of this process keeps no Event subscription hub, so an act on
 //! an Event subscription is refused in words.
 
 use observe::{Act, Noun, Order};
 
 use crate::pickup::Pickup;
+use crate::scope_pause::ScopePause;
 use crate::send_step::SendStep;
 use crate::work_step::WorkStep;
 
@@ -84,6 +86,12 @@ pub fn apply(order: &Order) -> Applied {
                     Applied::of(step.act(&order.target, order.act, &order.who))
                 })
         }
+        Noun::Scope => ScopePause::registered()
+            .into_iter()
+            .find(|pause| pause.node() == node)
+            .map_or_else(absent, |pause| {
+                Applied::of(pause.act(&order.target, order.act, &order.who))
+            }),
         Noun::EventSubscription => Applied::Refused(format!(
             "REFUSED: {node} keeps no Event subscription hub; the Event subscription '{}' is \
              another process's",
@@ -112,6 +120,7 @@ mod tests {
             (Noun::Subscription, Act::Pause),
             (Noun::DeadMessage, Act::Replay),
             (Noun::Message, Act::Retry),
+            (Noun::Scope, Act::Pause),
         ] {
             let applied = apply(&order(noun, act));
             let node = crate::fixture::absent_node();

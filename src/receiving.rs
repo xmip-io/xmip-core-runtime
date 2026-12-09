@@ -7,9 +7,10 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread::Scope;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use configure::ConfiguredLocation;
+use node::Stage;
 use schedule::pace::{Ended, Pace};
 use transport::Transport;
 use xaudit::program_audit::ProgramAudit;
@@ -26,6 +27,11 @@ mod turn;
 mod watched;
 
 pub use gate::ReceiveGate;
+
+/// How long a Location an operator paused rests before it looks again
+/// whether it is still held: its resume ends the rest at once, so this
+/// bounds only a resume told to no rest of it (`crate::scope_pause`).
+const HELD: Duration = Duration::from_secs(1);
 
 use crate::budget::Held;
 use crate::pickup::Pickup;
@@ -155,6 +161,17 @@ impl Receiving {
             count: 0,
             heard: BTreeSet::new(),
         };
+        let location = format!(
+            "{}/{}/{}",
+            carrying.node,
+            Stage::Receive.name(),
+            self.configured.name
+        );
+        let pause = runtime.send.pause();
+        let resumed = stopping.nudge();
+        if let Some(pause) = pause {
+            pause.resting(resumed.clone());
+        }
         let mut ended = Ok(());
         let mut drain = Drain::new(!polled, self.pace.drain);
         while ended.is_ok() && drain.asks(stopping) {
@@ -179,6 +196,18 @@ impl Receiving {
             }
             if ended.is_err() {
                 break;
+            }
+            // Paused by an operator: nothing new is asked of the transport,
+            // what arrives staying at its far end; what it carries ends
+            // first, and its resume ends the rest (`crate::scope_pause`).
+            if pause.is_some_and(|pause| pause.holds(&location)) {
+                while ended.is_ok() && carrying.count > 0 {
+                    ended = self.settle(&mut each, &told, &mut carrying);
+                }
+                if ended.is_err() || stopping.rest(HELD, Some(&resumed)) {
+                    break;
+                }
+                continue;
             }
             // No more arrivals are taken than this Location's pool and its
             // lane's carry budget both have room for; the rest stay at the

@@ -157,6 +157,7 @@ impl Running {
         let failures = self.tally.failures();
         let mut snapshot = Snapshot::new();
         let mut record = |scope: String, health: Health, evidence: String| {
+            let (health, evidence) = self.pause.over(&scope, (health, evidence));
             snapshot.record_health(HealthRecord {
                 scope,
                 health,
@@ -233,10 +234,26 @@ impl Running {
             snapshot.record_subscription(subscription);
         }
         for (scope, (health, severity), evidence) in staged {
+            // Paused, where an operator paused it or what holds it
+            // (`crate::scope_pause`; ADR-0052 clause 4).
+            let (said, evidence) = self.pause.over(&scope, (health, evidence));
+            snapshot.record_health(HealthRecord {
+                scope,
+                health: said,
+                severity: if said == health {
+                    severity
+                } else {
+                    said.severity()
+                },
+                evidence,
+                observed_unix_nanos: now,
+            });
+        }
+        for (scope, health, evidence) in self.pause.stages() {
             snapshot.record_health(HealthRecord {
                 scope,
                 health,
-                severity,
+                severity: health.severity(),
                 evidence,
                 observed_unix_nanos: now,
             });

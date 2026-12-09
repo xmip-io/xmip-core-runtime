@@ -101,6 +101,11 @@ pub fn dispatch<'scope, 'env>(
             if failed {
                 step.read_failed((to.name(), *queue), false);
             }
+            // Paused by an operator: nothing new claimed; read again the
+            // moment it is resumed (`crate::scope_pause`).
+            if step.held(to) {
+                continue;
+            }
             // No room: read again the moment a place frees, not at the
             // next scan.
             if step.room(runtime.sends.lane(to)) == 0 {
