@@ -1,14 +1,24 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use audit_file::FileSink;
 use file::temporary::Folder;
-use report::{AtRest, Data, Installation, Report, Reports, answer};
+use observe::{Count, Counted, Publication};
+use std::sync::Once;
+
+use abi::operate::audit::AUDIT_READ_ENTRYPOINT;
+use report::{AtRest, Data, Installation, Listed, RegulationReport, Report, answer};
+use report_expiring::ExpiringReport;
+use report_parties::PartiesReport;
+use report_throughput::ThroughputReport;
 use serde_json::{Value, json};
 use xaudit::audit_query::AuditQuery;
 use xaudit::audit_store;
 use xaudit::program_audit::ProgramAudit;
 
 use super::{Composed, PROBED, READ, Unanswered, act, base_of, carry, configuration};
+use crate::plane::local::{Admitting, running_as};
+use crate::plane::{Board, Grants, Listener, Published};
 
 /// A folder of the test's own under the system's temporary directory.
 fn folder(name: &str) -> Folder {
@@ -40,12 +50,66 @@ fn audited(program: &str, directory: Option<&Path>) -> ProgramAudit {
     ProgramAudit::new(program, FileSink::stated(directory))
 }
 
+/// What these tests carry before they list or open, once and in this
+/// order, as whatever composes Xmip's own carries it
+/// (`operate::reports::carried`): one a reader of its own presents, three
+/// section 25 reads itself, the Regulation Report a Quest probes, and one
+/// not built yet.
+const CARRIED: [&str; 6] = [
+    "Audit",
+    report_throughput::NAME,
+    report_expiring::NAME,
+    report_parties::NAME,
+    "Regulation",
+    "Firewall",
+];
+
+/// Carry [`CARRIED`], the first time a test asks.
+fn carried() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let each: [Box<dyn Report>; 6] = [
+            Box::new(Listed {
+                name: CARRIED[0],
+                covers: "What every Xmip program recorded.",
+                data: Data::Existing(Some(AUDIT_READ_ENTRYPOINT)),
+            }),
+            Box::new(Listed {
+                name: report_throughput::NAME,
+                covers: report_throughput::COVERS,
+                data: Data::Read(&ThroughputReport),
+            }),
+            Box::new(Listed {
+                name: report_expiring::NAME,
+                covers: report_expiring::COVERS,
+                data: Data::Read(&ExpiringReport),
+            }),
+            Box::new(Listed {
+                name: report_parties::NAME,
+                covers: report_parties::COVERS,
+                data: Data::Read(&PartiesReport),
+            }),
+            Box::new(RegulationReport::default()),
+            Box::new(Listed {
+                name: CARRIED[5],
+                covers: "Every port and path a node opens or reaches.",
+                data: Data::Quest(None),
+            }),
+        ];
+        for report in each {
+            carry(report).expect("each carried once");
+        }
+    });
+}
+
 fn opened(arguments: &Value) -> Result<Value, Unanswered> {
+    carried();
     act("open", &arguments.to_string(), usize::MAX, &audited)
         .map(|answer| serde_json::from_str(&answer).expect("JSON"))
 }
 
 fn listing(arguments: &Value) -> Result<Value, Unanswered> {
+    carried();
     act("list", &arguments.to_string(), usize::MAX, &audited)
         .map(|answer| serde_json::from_str(&answer).expect("JSON"))
 }
@@ -232,6 +296,62 @@ fn a_report_section_25_reads_is_audited_as_read_and_carries_no_time_to_expect() 
     assert!(parties.get("took_ms").is_none(), "{parties}");
 }
 
+/// A Report of what a running node publishes reads it from the node
+/// running on this computer, at the local endpoint its configuration
+/// names; one not running here is refused in why (ADR-0072, amendment
+/// 2026-12-09).
+#[test]
+fn what_a_running_node_publishes_is_read_at_its_local_endpoint() {
+    let folder = folder("published");
+    let endpoint = format!("xmip-runtime-report-{}", std::process::id());
+    let text = node_text(&format!("[operate]\nlocal = \"{endpoint}\"\n"));
+    let opening = json!({
+        "report": "Throughput and latency", "configuration": written(&folder, &text),
+        "program": "xmip", "directory": folder.display().to_string(),
+    });
+    match opened(&opening) {
+        Err(Unanswered::Refused(said)) => {
+            assert!(said.contains("is not running here"), "{said}");
+        }
+        other => panic!("not refused: {other:?}"),
+    }
+
+    let audit = ProgramAudit::new("runtime-report-test", Some(FileSink::new(&*folder)));
+    let me = running_as().expect("this process's account");
+    let none: &[String] = &[];
+    let board = Arc::new(Board::default());
+    let _listener = Listener::local(
+        &endpoint,
+        Admitting::default(),
+        Arc::clone(&board) as Arc<dyn Published>,
+        Grants::listed([std::slice::from_ref(&me), none, none]),
+        &audit,
+        Arc::new(xcore::SystemClock),
+    )
+    .expect("it serves");
+    let node = configure::fixture::test_cluster().node_scope(0);
+    let taken = Count {
+        scope: format!("{node}/receive/in"),
+        counted: Counted::Streams,
+        value: 4,
+        window_start_unix_nanos: 1,
+        window_end_unix_nanos: 1,
+        observed_unix_nanos: 1,
+    };
+    board.post(
+        Publication {
+            node,
+            counts: vec![taken],
+            ..Publication::default()
+        }
+        .to_toml(),
+    );
+    let answer = opened(&opening).expect("read");
+    assert_eq!(answer["done"], "read");
+    assert_eq!(answer["rows"][0]["name"], "receive/in");
+    assert_eq!(answer["rows"][0]["detail"], "4 Streams taken");
+}
+
 #[test]
 fn each_certificate_the_node_presents_is_read_where_its_configuration_names_it() {
     let folder = folder("expiring");
@@ -299,11 +419,6 @@ fn a_report_that_cannot_be_opened_is_refused_before_its_configuration_is_read() 
     for (report, configuration, said) in [
         ("Audit", &missing, "xmip_audit_read_v1"),
         (
-            "Capacity",
-            &missing,
-            "the Capacity Report is not yet available",
-        ),
-        (
             "Firewall",
             &cluster,
             "the Firewall Report is not yet available",
@@ -351,13 +466,12 @@ fn an_audit_that_cannot_be_read_leaves_every_report_listed_and_says_why() {
     std::fs::create_dir_all(&file).expect("a folder in its place");
     let list = listing(&json!({ "directory": folder.display().to_string() })).expect("listed");
     drop(folder);
-    let standard = Reports::standard();
-    let every: Vec<&str> = standard.iter().map(Report::name).collect();
-    // Xmip's own, in order; a test carrying one of its own may add it after.
-    assert_eq!(names(&list)[..every.len()], every[..]);
+    // Those carried first, in order; a test carrying one of its own may add
+    // it after.
+    assert_eq!(names(&list)[..CARRIED.len()], CARRIED[..]);
     let unread = list["unread"].as_str().expect("said why");
     assert!(unread.starts_with("FAILED: "), "{unread}");
-    let at = every.iter().position(|name| *name == "Regulation");
+    let at = CARRIED.iter().position(|name| *name == "Regulation");
     let regulation = &list["reports"][at.expect("listed")];
     assert_eq!(regulation["expect"], answer::UNREAD);
     assert!(regulation.get("took_ms").is_none());
@@ -430,19 +544,18 @@ impl Report for Carried {
 }
 
 #[test]
-fn a_carried_report_is_listed_after_xmips_and_a_second_of_its_name_refused() {
+fn a_carried_report_is_listed_after_those_carried_before_and_a_second_of_its_name_refused() {
+    carried();
     carry(Box::new(Carried)).expect("carried");
     let folder = folder("carried");
     let list = listing(&json!({ "directory": folder.display().to_string() })).expect("listed");
     drop(folder);
     let names = names(&list);
-    let standard = Reports::standard();
-    let own: Vec<&str> = standard.iter().map(Report::name).collect();
     assert_eq!(names.last(), Some(&"Carried by a module"), "{names:?}");
     assert_eq!(
         names[..names.len() - 1],
-        own[..],
-        "Xmip's own first, in order"
+        CARRIED[..],
+        "those carried before it first, in order"
     );
     let refused = carry(Box::new(Carried)).expect_err("held already");
     assert!(refused.contains("'Carried by a module'"), "{refused}");

@@ -74,6 +74,10 @@ pub struct PortFigures {
     /// memory and taken from its queue apart, in words (`super::Steps`);
     /// empty before one was sent.
     pub steps: String,
+    /// The median from a document's drop to its arrival over its latest
+    /// sends on this node, in microseconds (`super::steps::Kept`); none
+    /// before one was sent (ADR-0072, amendment 2026-12-09).
+    pub latency_us: Option<u64>,
 }
 
 /// A Message that failed, waiting in its Send Port's queue for an
@@ -218,7 +222,9 @@ impl SendStep {
             figures.blocked = window.count > 0 && state.ports.get(port) == Some(&true);
         }
         for (port, timed) in &state.timed {
-            figures.entry(port.clone()).or_default().steps = timed.words();
+            let figures = figures.entry(port.clone()).or_default();
+            figures.steps = timed.words();
+            figures.latency_us = timed.latency_us();
         }
         figures
     }

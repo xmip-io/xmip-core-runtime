@@ -3,9 +3,15 @@
 //! 2026-11-10), and a Report of data that already exists read from it
 //! (amendment 2026-12-09).
 //!
-//! The list, each entry's kind and every answer are `xmip-core-report`'s
-//! (`report::catalog`, `report::answer`); the runtime hands in the two
-//! things the capability cannot know (ADR-0068). When each Quest last
+//! The list's seam, each entry's kind and every answer are
+//! `xmip-core-report`'s (`report::catalog`, `report::answer`). The runtime
+//! lists exactly the Reports carried into it, in the order carried
+//! ([`carry`], through the seam `report::Report`), and names none itself:
+//! each Report built is a module of its own beneath the capability, a
+//! technology a platform service does not depend on, so Xmip's own are
+//! composed above them and carried in by xmip-core-operate before it acts
+//! (`operate::reports`; amendment 2026-12-09). The runtime hands in the
+//! two things the capability cannot know (ADR-0068). When each Quest last
 //! probed is read back from the audit its probe was recorded in, through
 //! the audit capability's one reader and query ([`AuditProbes`]); no second
 //! store keeps it. What a Quest probes is composed here ([`Composed`]): a
@@ -14,18 +20,18 @@
 //! apart by what each holds and never by the file's name — each Location's
 //! wire as its technology declares it, which no transport does yet
 //! (ADR-0072 Open 1), and each data domain kept where
-//! [`storage::keeping`] decides, the one decision a node starts by. A
-//! module adds a Report or a Quest with [`carry`]. The export is
+//! [`storage::keeping`] decides, the one decision a node starts by. The export is
 //! xmip-core-operate's `ffi/report.rs`, which hands in the audit a probe is
 //! recorded in ([`Audited`]): the sink is the program's, never the
 //! runtime's (ADR-0062, amendment 2026-11-16).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use configure::{ConfiguredLocation, DocumentKind, XmipConfigurationDocument};
+use observe::Publication;
 use provision::renewal::Standing;
 use report::{
     AtRest, HeldCertificate, Installation, Kind, LastProbes, ReadCertificate, Report, Reports,
@@ -40,6 +46,7 @@ use xcore::lock::ReadWriteLocked;
 use xcore::settings::Applies;
 use xcore::{ExecutionPhase, Severity};
 
+use crate::plane::remote::Remote;
 use crate::storage::{self, Keeping};
 
 /// The action a probe is audited under, and its last one read back by.
@@ -55,8 +62,7 @@ pub const READ: &str = "report.read";
 /// program that runs, with the sink it links.
 pub type Audited<'a> = &'a dyn Fn(&str, Option<&Path>) -> ProgramAudit;
 
-/// Every Report: Xmip's own and each one carried, once the first is
-/// carried; Xmip's own alone until then.
+/// Every Report carried, in the order carried: none until the first is.
 static CARRIED: RwLock<Option<Reports>> = RwLock::new(None);
 
 /// Why an act was not answered.
@@ -69,15 +75,16 @@ pub enum Unanswered {
     Failed(String),
 }
 
-/// Carry `report`: from now on it is listed after Xmip's own, and opened
-/// as they are.
+/// Carry `report`: from now on it is listed after every one carried before
+/// it, and opened as they are. Xmip's own are carried first, by whatever
+/// composes them above the Reports (`operate::reports::carried`).
 ///
 /// # Errors
 /// Where a Report of its name is listed already, saying so.
 pub fn carry(report: Box<dyn Report>) -> Result<(), String> {
     CARRIED
         .write_locked()
-        .get_or_insert_with(Reports::standard)
+        .get_or_insert_with(Reports::default)
         .hold(report)
 }
 
@@ -86,7 +93,7 @@ fn listed<Read>(read: impl FnOnce(&Reports) -> Read) -> Read {
     let carried = CARRIED.read_locked();
     match carried.as_ref() {
         Some(reports) => read(reports),
-        None => read(&Reports::standard()),
+        None => read(&Reports::default()),
     }
 }
 
@@ -440,6 +447,35 @@ impl Installation for Composed {
 
     fn certificates(&self) -> Vec<HeldCertificate> {
         self.certificates.clone()
+    }
+
+    /// What the node publishes now, read from it running on this computer
+    /// at its local endpoint, by the one rule its registration names that
+    /// endpoint by (`registration::local_endpoint`), asked once and never
+    /// again: a node not running here is said at once.
+    fn publication(&self) -> Result<Publication, String> {
+        let node = &self.configuration.service.node_name;
+        let configured = self
+            .configuration
+            .operate
+            .as_ref()
+            .and_then(|operate| operate.local.as_deref());
+        let endpoint = crate::registration::local_endpoint(node, configured);
+        let clock: Arc<dyn xcore::Clock> = Arc::new(xcore::SystemClock);
+        let remote = Remote::local_retrying(&endpoint, Duration::ZERO, Vec::new(), clock)
+            .map_err(|failure| format!("node {node}'s local endpoint {endpoint}: {failure}"))?;
+        // Nothing is connected until the node is asked: a node not running
+        // here is told by the one asking, at once, on every platform.
+        let read = remote.publication();
+        remote.end();
+        let (_, text) = read.map_err(|failure| {
+            format!(
+                "node {node} is not running here, or did not answer at its local endpoint \
+                 {endpoint}: {failure}"
+            )
+        })?;
+        Publication::read(&text)
+            .map_err(|failure| format!("what node {node} published does not read: {failure}"))
     }
 
     fn at_rest(&self, domain: &str) -> AtRest {
