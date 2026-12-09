@@ -24,6 +24,7 @@ use crate::sending::Sends;
 /// matched and every Send Port it reaches, in the order they were asked,
 /// which of them a paused Subscription holds, and where the rest wait to be
 /// sent — those this node claimed among them — and when it is durable.
+#[derive(Debug)]
 pub struct Published {
     pub journeys: Vec<Journey>,
     pub holding: Holding,
@@ -45,6 +46,15 @@ pub struct Publisher<'a> {
     pub sends: &'a Sends,
     /// The cluster its sequences are named in (`crate::sequence`).
     pub cluster: &'a str,
+}
+
+impl fmt::Debug for Publisher<'_> {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("Publisher")
+            .field("origin", self.origin)
+            .field("cluster", &self.cluster)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A Journey a Publication opens: the Subscription that matched and where

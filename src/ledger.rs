@@ -156,6 +156,15 @@ pub fn read_message(
         .map_err(|why| format!("the Message {id}: {why}"))
 }
 
+impl std::fmt::Debug for Chunks {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("Chunks")
+            .field("stream", &self.stream)
+            .field("length", &self.length)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Content for Chunks {
     fn reader(&self) -> io::Result<Box<dyn Read + Send + '_>> {
         let from = Chunked::Ledger(self.stream);
@@ -195,12 +204,13 @@ pub fn write_stream(
         chunks: 0,
     };
     let mut digest = StreamDigest::default();
-    let mut pending = fill(content, chunk)?;
+    let unread = |failed: io::Error| format!("the Stream could not be read: {failed}");
+    let mut pending = fill(content, chunk).map_err(unread)?;
     loop {
         let next = if pending.len() < chunk {
             None
         } else {
-            Some(fill(content, chunk)?).filter(|next| !next.is_empty())
+            Some(fill(content, chunk).map_err(unread)?).filter(|next| !next.is_empty())
         };
         kept.length += pending.len() as u64;
         digest.update(&pending);
@@ -233,7 +243,7 @@ pub fn write_stream(
 /// Up to `chunk` bytes of `content`: fewer only at its end. Held as they
 /// come, never set aside ahead of what arrived — a small Stream costs its
 /// size, not a chunk.
-fn fill(content: &mut dyn Read, chunk: usize) -> Result<Vec<u8>, String> {
+fn fill(content: &mut dyn Read, chunk: usize) -> io::Result<Vec<u8>> {
     // Room for a read of the standard library's buffer size first, so a
     // small Stream is read in one read and the one that finds its end —
     // each an I/O counted around (`xcore::spent::on_io`) — never grown one
@@ -241,10 +251,7 @@ fn fill(content: &mut dyn Read, chunk: usize) -> Result<Vec<u8>, String> {
     // a whole chunk's room is the operating system's heap's larger and
     // slower kind of block.
     let mut bytes = Vec::with_capacity(chunk.min(8 * 1024));
-    content
-        .take(chunk as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|failed| format!("the Stream could not be read: {failed}"))?;
+    content.take(chunk as u64).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -257,6 +264,10 @@ fn fill(content: &mut dyn Read, chunk: usize) -> Result<Vec<u8>, String> {
 /// without.
 #[cfg(any(test, feature = "test-support"))]
 #[must_use]
+#[expect(
+    clippy::expect_used,
+    reason = "test support: storage in memory that does not open fails the test that asked for it"
+)]
 pub fn in_memory() -> &'static Arc<dyn XmipStorage> {
     use persist::fixture::Memory;
     let keys = secret::Held::new(secret::fixture::Memory::default());
@@ -275,6 +286,8 @@ pub fn in_memory() -> &'static Arc<dyn XmipStorage> {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
 
     fn storage() -> &'static dyn XmipStorage {
@@ -312,7 +325,7 @@ mod tests {
                 read.extend(written.bytes);
             }
             assert_eq!(read, content, "{chunk}");
-            assert!(storage.read_chunk(stream, chunks).expect("read").is_none());
+            assert_matches!(storage.read_chunk(stream, chunks).expect("read"), None);
         }
     }
 
@@ -343,7 +356,7 @@ mod tests {
             chunks: 1,
         }
         .stream(storage, None);
-        assert!(missing.load().is_err(), "a Stream the Ledger does not hold");
+        assert_matches!(missing.load(), Err(_), "a Stream the Ledger does not hold");
     }
 
     #[test]
@@ -368,7 +381,7 @@ mod tests {
         assert_eq!((kept.length, kept.chunks), (0, 1));
         let only = storage.read_chunk(stream, 0).expect("read").expect("there");
         assert_eq!(only.bytes, [] as [u8; 0]);
-        assert!(storage.read_chunk(stream, 1).expect("read").is_none());
+        assert_matches!(storage.read_chunk(stream, 1).expect("read"), None);
         let kept = kept.stream(kept_in, None);
         assert_eq!(kept.load().expect("read back"), b"");
     }
