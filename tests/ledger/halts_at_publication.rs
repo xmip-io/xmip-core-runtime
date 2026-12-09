@@ -238,6 +238,17 @@ impl XmipStorage for HaltsAtPublication {
         self.0.read_members()
     }
 
+    fn write_crossings(
+        &self,
+        crossings: &[persist::storage::CrossingRecord],
+    ) -> Result<(), PersistError> {
+        self.0.write_crossings(crossings)
+    }
+
+    fn read_crossings(&self) -> Result<Vec<persist::storage::CrossingRecord>, PersistError> {
+        self.0.read_crossings()
+    }
+
     fn ask_act(&self, act: &ActRecord) -> Result<ActRecord, PersistError> {
         self.0.ask_act(act)
     }
