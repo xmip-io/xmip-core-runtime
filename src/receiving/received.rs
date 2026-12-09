@@ -59,7 +59,7 @@ mod tests {
             Acknowledgement::at_most_once("a test"),
         )
         .with_headers(Headers::of("http").text([("Authorization", "Bearer t-1")]))
-        .from_peer(peer)
+        .observing_peer(peer)
         .detected();
 
         let (received, _) = received(arrived);
