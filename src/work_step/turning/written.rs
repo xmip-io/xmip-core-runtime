@@ -14,7 +14,7 @@
 //! **A flow's error no scope caught is written as the Instance stood before
 //! the turn** (ADR-0066, amendment 2026-11-25): failed with the code and
 //! why, holding the keys the turn took, its history saying which Journey
-//! failed it, and nothing the turn made, so an operator's Retry takes the
+//! failed it, and nothing the turn made, so an operator's Resume takes the
 //! turn again from there and no Message it published goes out twice.
 
 use journey::{Journey, JourneyState};

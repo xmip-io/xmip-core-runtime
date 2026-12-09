@@ -15,8 +15,8 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::time::Duration;
 
+use action::Act;
 use journey::{Journey, JourneyState};
-use observe::Act;
 use persist::fixture::Memory;
 use persist::storage::{Embedded, XmipStorage, named};
 use receive::ReceivedStream;

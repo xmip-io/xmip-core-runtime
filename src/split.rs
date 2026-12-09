@@ -3,7 +3,7 @@
 //! as soon as it is complete.
 //!
 //! ADR-0031, amendments 2026-10-22 and 2026-10-27: debatching runs in the
-//! receive and in an Xmip Work Process, *one splitting implementation,
+//! receive and in a Xmip Work Process, *one splitting implementation,
 //! placed once, called from both*; and a debatch is all or nothing (the
 //! owner, 2026-10-27: *If one fails, they all fail*), its records in the
 //! order they had in the inbound Stream or Message. So each record is

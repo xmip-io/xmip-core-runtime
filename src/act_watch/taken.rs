@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use observe::{Noun, Order};
+use action::{ActionId, Order};
 use persist::storage::{ActOutcome, ActRecord};
 use xcore::{ExecutionPhase, Severity};
 
@@ -43,18 +43,10 @@ impl ActWatch {
         }
     }
 
-    /// What this node makes of `act`: refused where it names no noun or no
-    /// act the noun takes, or where its caller is not listed here as an
-    /// Operator or above; otherwise what the one apply answers.
+    /// What this node makes of `act`: refused where its caller is not
+    /// listed here as an Operator or above; otherwise what the one apply
+    /// answers of its action, found by its typed identifier.
     fn decided(&self, act: &ActRecord) -> (ActOutcome, String) {
-        let Some(noun) = Noun::named(&act.noun) else {
-            let said = format!("REFUSED: '{}' is no noun", act.noun);
-            return (ActOutcome::Refused, said);
-        };
-        let word = match noun.act(&act.word) {
-            Ok(word) => word,
-            Err(refused) => return (ActOutcome::Refused, refused),
-        };
         // What the caller presented, as the door wrote it: read by the one
         // rule the door admitted it by.
         let presented = act.certificate.clone().map_or_else(
@@ -73,9 +65,9 @@ impl ActWatch {
         }
         let order = Order {
             node: act.node.clone(),
-            noun,
+            action: ActionId::from_wire(act.action),
             target: act.target.clone(),
-            act: word,
+            expected: act.expected.clone(),
             who: act.who.clone(),
         };
         match apply(&order) {
@@ -119,7 +111,7 @@ impl ActWatch {
             ("act".to_string(), act.word.clone()),
             (
                 "target".to_string(),
-                format!("{} '{}'", act.noun, act.target),
+                format!("{} '{}'", act.object_type, act.target),
             ),
             ("who".to_string(), act.who.clone()),
             ("role".to_string(), act.role.clone()),
@@ -147,6 +139,6 @@ fn asked(act: &ActRecord) -> String {
         .unwrap_or_default();
     format!(
         "{} asked at {}{through} to {} {} '{}' at {}",
-        act.who, act.door, act.word, act.noun, act.target, act.node
+        act.who, act.door, act.word, act.object_type, act.target, act.node
     )
 }

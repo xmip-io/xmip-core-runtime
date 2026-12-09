@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use action::JOURNEY;
 use file::temporary::Folder;
 use xmip_core_runtime::fixture::{Authority, absent_node};
 use xmip_core_runtime::plane::local::running_as;
@@ -19,10 +20,11 @@ use super::browsing::{browser, listening, reached};
 use super::endpoint::{account_as, node};
 
 /// An act for `caller` through `surface`, as a web host takes one.
-fn retry(surface: &Remote, caller: u64) -> (Outcome, String) {
+fn resume(surface: &Remote, caller: u64) -> (Outcome, String) {
     surface
-        .act(caller, &absent_node(), ("message", "j1", "retry"))
+        .act(caller, &absent_node(), JOURNEY.actions[0].id, &[("j1", "")])
         .expect("it answers")
+        .remove(0)
 }
 
 #[test]
@@ -52,7 +54,7 @@ fn a_relayed_act_is_the_browsers_by_its_own_role_proven_by_its_handshake_and_aud
     let listener = listening(&authority);
 
     let (alice, name, connected) = browser(&listener, &authority, "alice");
-    let (outcome, said) = retry(&operator, alice);
+    let (outcome, said) = resume(&operator, alice);
     assert_eq!(
         outcome,
         Outcome::Refused,
@@ -61,14 +63,14 @@ fn a_relayed_act_is_the_browsers_by_its_own_role_proven_by_its_handshake_and_aud
     let kept = std::fs::read_to_string(&audit).expect("read");
     assert!(kept.contains(&name), "who is the browser: {kept}");
     assert!(kept.contains("\"through\""), "and through the host: {kept}");
-    let (outcome, said) = retry(&observer, alice);
+    let (outcome, said) = resume(&observer, alice);
     assert_eq!(outcome, Outcome::Denied);
     assert!(said.starts_with(&format!("REFUSED. {name}")), "{said}");
 
     // Let go: no one, in this process and at the nodes alike.
     connected.join().expect("ended");
     assert!(held::release(alice));
-    let (outcome, said) = retry(&operator, alice);
+    let (outcome, said) = resume(&operator, alice);
     assert_eq!(outcome, Outcome::Denied);
     assert!(said.starts_with("REFUSED. Nothing proved"), "{said}");
 }
@@ -103,10 +105,10 @@ fn an_account_that_is_no_relay_or_a_listener_the_node_does_not_trust_acts_for_no
     let listener = listening(&authority);
 
     let (bob, _, connected) = browser(&listener, &authority, "bob");
-    let (outcome, said) = retry(&untold, bob);
+    let (outcome, said) = resume(&untold, bob);
     assert_eq!(outcome, Outcome::Denied);
     assert!(said.contains("was not proven to"), "{said}");
-    let (outcome, said) = retry(&unbound, bob);
+    let (outcome, said) = resume(&unbound, bob);
     assert_eq!(outcome, Outcome::Denied);
     assert!(said.starts_with("REFUSED."), "{said}");
     connected.join().expect("ended");
@@ -139,7 +141,7 @@ fn two_browsers_acting_at_once_through_one_surface_each_reach_the_node_as_their_
             let (surface, handle, who) = (Arc::clone(&shared), *handle, who.clone());
             std::thread::spawn(move || {
                 for _ in 0..25 {
-                    let (outcome, said) = retry(&surface, handle);
+                    let (outcome, said) = resume(&surface, handle);
                     assert_eq!(outcome, Outcome::Denied);
                     assert!(said.starts_with(&format!("REFUSED. {who} ")), "{said}");
                 }

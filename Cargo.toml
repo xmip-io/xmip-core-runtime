@@ -63,6 +63,9 @@ xaudit = { workspace = true, optional = true }
 # filter are the event crate's (ADR-0065). xevent, as xaudit, because the
 # export's own file is ffi/event.rs.
 xevent = { workspace = true, optional = true }
+# The act asked of a node, which the act watch takes, and the type that
+# declares it (ADR-0052, amendment 2026-12-09).
+action = { workspace = true }
 observe = { workspace = true }
 # Who a cluster's members are, `xcluster::Membership`, which the operate
 # plane's gatherer is handed (`plane::gather`; ADR-0052, amendment

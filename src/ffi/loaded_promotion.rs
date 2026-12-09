@@ -7,7 +7,7 @@
 //! in any language that exports the table — Rust, C, or .NET published
 //! with NativeAOT over `Xmip.Module`. This is the host side of it: a step
 //! entry opened once with its settings in their transfer form, the content
-//! handed in through an `XmipReader`, and each value the unit hands the
+//! handed in through a `XmipReader`, and each value the unit hands the
 //! host's sink copied out as the `ScalarValue` it is.
 //!
 //! A node does not run a step entry yet (`configure::step::unrun`): this is

@@ -334,7 +334,7 @@ fn a_paused_subscription_holds_at_the_node_and_its_resume_sends_what_it_held_in_
             .starts_with("[[xmip_applications.subscriptions]]")
     );
     pickup
-        .act("onward", observe::Act::Pause, "alice")
+        .act("onward", action::Act::Pause, "alice")
         .expect("paused");
     // Each held before the next is sent: TCP's connections arrive in no
     // order of their own (`Arrivals::Unordered`), so the order held is
@@ -353,7 +353,7 @@ fn a_paused_subscription_holds_at_the_node_and_its_resume_sends_what_it_held_in_
     }
 
     pickup
-        .act("onward", observe::Act::Resume, "alice")
+        .act("onward", action::Act::Resume, "alice")
         .expect("resumed");
     for n in 1..=3 {
         let arrived = far

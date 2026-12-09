@@ -5,7 +5,7 @@
 //! holds, until its earliest deadline — failed with its code and why, or
 //! completed; its own values; its history of Messages; and, beside them,
 //! the Messages that failed in its queue, each by the Journey an operator's
-//! Retry or Dismiss names.
+//! Resume or Dismiss names.
 //!
 //! **Read from the Ledger** ([`WorkStep::instances`]): the Process Instance
 //! table searched by the Work Process, newest written first — one search
