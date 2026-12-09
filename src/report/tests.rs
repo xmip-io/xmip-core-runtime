@@ -71,7 +71,8 @@ fn a_nodes_own_configuration_is_probed_every_location_undeclared_and_so_a_gap() 
     .expect("opened");
     let cluster = configure::fixture::test_cluster();
     assert_eq!(answer["node"], json!(cluster.node(0).name));
-    let requirement = &answer["requirement"];
+    assert_eq!(answer["done"], "probed");
+    let requirement = &answer["full"];
     assert_eq!(requirement["state"], "gap");
     assert_eq!(requirement["behind"].as_array().map(Vec::len), Some(2));
     assert_eq!(
@@ -81,8 +82,8 @@ fn a_nodes_own_configuration_is_probed_every_location_undeclared_and_so_a_gap() 
             .iter()
             .map(|action| action["kind"].clone())
             .collect::<Vec<_>>(),
-        [json!("not-yet-available")],
-        "no Location is plain, both are undeclared"
+        [json!("outside")],
+        "no Location is plain, both are undeclared, checked outside Xmip"
     );
 }
 
@@ -113,10 +114,7 @@ fn a_clusters_file_is_sliced_for_the_node_named_and_refused_without_one() {
     }))
     .expect("opened");
     assert_eq!(answer["node"], json!(storing));
-    assert_eq!(
-        answer["requirement"]["state"], "evidence",
-        "sealed on its own"
-    );
+    assert_eq!(answer["full"]["state"], "evidence", "sealed on its own");
 }
 
 #[test]
@@ -138,6 +136,46 @@ fn each_data_domain_is_kept_as_the_one_storage_decision_says() {
         .err()
         .expect("kept nowhere");
     assert!(refused.contains("[storage] nodes"), "{refused}");
+}
+
+/// The Reports reading a cluster's file whole open on it for any node of
+/// it, each answering a row per thing it presents and probed as a Quest;
+/// on a node's own file each is refused, naming the cluster's.
+#[test]
+fn the_reports_reading_a_clusters_file_whole_open_on_it_and_refuse_a_nodes_own() {
+    let cluster = configure::fixture::test_cluster();
+    let folder = folder("whole");
+    let directory = folder.display().to_string();
+    let own = written(&folder, &node_text(""));
+    // A node's row each, or at least one.
+    for (report, rows) in [
+        ("Security", cluster.nodes.len()),
+        ("Resilience", 0),
+        ("Dependency", 0),
+    ] {
+        let answer = opened(&json!({
+            "report": report, "configuration": cluster.path.display().to_string(),
+            "node": cluster.node(1).name, "program": "xmip", "directory": directory,
+        }))
+        .expect("opened");
+        let held = answer["rows"].as_array().expect("rows").len();
+        assert!(held > 0 && (rows == 0 || held == rows), "{report}: {answer}");
+        assert!(
+            answer["title"]
+                .as_str()
+                .is_some_and(|title| title.contains(&cluster.name)),
+            "{answer}"
+        );
+        let Err(Unanswered::Refused(refused)) = opened(&json!({
+            "report": report, "configuration": own, "program": "xmip", "directory": directory,
+        })) else {
+            panic!("{report} on a node's own file is refused");
+        };
+        assert!(refused.contains("cluster.xmip"), "{report}: {refused}");
+    }
+    let file = audit_store::stated(Some(&*folder)).expect("a file");
+    let query = AuditQuery::from_pairs([("action", PROBED)]).expect("a query");
+    assert_eq!(audit_store::ask(&file, &query).expect("read").matched, 3);
 }
 
 #[test]
