@@ -19,7 +19,7 @@ use xmip_core_runtime::storage::Planned;
 use xmip_core_runtime::tuning::Tuning;
 
 /// Far longer than anything here takes.
-const LONG: Duration = Duration::from_secs(60);
+const LONG: Duration = Duration::from_mins(1);
 
 /// How many stops are timed.
 const ROUNDS: usize = 20;
@@ -88,6 +88,10 @@ fn stopped_with_storage_gone(authority: &Authority, behind: &Arc<dyn XmipStorage
     let deadline = Instant::now() + LONG;
     while reached.answers().is_ok() {
         assert!(Instant::now() < deadline, "never known gone");
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "asked only so its client learns Storage is gone, which the loop reads"
+        )]
         let _ = reached.storage().read_members();
     }
 

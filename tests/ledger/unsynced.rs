@@ -8,6 +8,7 @@
 //! amendment 2026-10-20: the write-ahead log is written to its file by a
 //! sync).
 
+use std::assert_matches;
 use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
@@ -113,8 +114,9 @@ fn a_receive_killed_between_its_answer_and_its_sync_leaves_exactly_what_was_dura
     );
     drop(runtime);
     let node = test_node(&place);
-    assert!(
-        node.read_message(message).expect("read").is_some(),
+    assert_matches!(
+        node.read_message(message).expect("read"),
+        Some(_),
         "the Message durable before is there"
     );
     drop(node);

@@ -134,7 +134,7 @@ fn a_send_that_cannot_hold_back_reaches_no_far_end_before_its_claim_is_durable()
     let (beneath, hooks) = hooked();
     let id = published(&beneath);
     let failing = Failing::over(Arc::clone(&beneath));
-    let storage: Arc<dyn XmipStorage> = Arc::clone(&failing) as _;
+    let storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
     // The far end notes whether a send reached it before the claim's sync
     // was let go.
     let (released, early) = (

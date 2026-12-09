@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use persist::storage::XmipStorage;
 use xmip_core_runtime::work_step::{Turned, dispatch, turn_due};
 
-use super::child_process::ChildProcess;
+use super::child_process::{ChildProcess, held_until_killed};
 use super::sending::memory;
 use super::work_design::{carried, published, working};
 use super::{STARTED, directory, say, test_node};
@@ -112,9 +112,7 @@ pub(crate) fn work_until_killed(storage: &Arc<dyn XmipStorage>) {
             );
         }
         say("waiting");
-        loop {
-            std::thread::park();
-        }
+        held_until_killed()
     });
 }
 

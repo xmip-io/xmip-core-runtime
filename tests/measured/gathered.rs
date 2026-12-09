@@ -38,6 +38,8 @@ use observe::{
 };
 use xmip_core_runtime::plane::gather::{Gathered, Heard, Said};
 
+use super::printed;
+
 /// How many things the view draws, as `SnapshotReadCostTest` draws them.
 const DRAWN: usize = 176;
 
@@ -228,7 +230,7 @@ fn timed(what: &str, members: &[Drawn], moved: impl Fn(&Gathered) -> bool) {
     }
     // Printed, and held by nothing: the wall clock counts other programs'
     // turns on the processors too.
-    let _ = xcore::latency::spread(&format!("{what}, by the wall clock"), took);
+    printed(&format!("{what}, by the wall clock"), took);
     let spread = xcore::latency::spread(&format!("{what}, processor time"), worked);
     assert!(
         spread.fastest_of_five < Duration::from_millis(1),

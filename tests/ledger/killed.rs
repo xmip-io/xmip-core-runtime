@@ -2,6 +2,8 @@
 //! Message, nor the chunks it wrote, never synced; and every Message
 //! acknowledged before a kill is there after it.
 
+use std::assert_matches;
+
 use journey::Journey;
 use message::Message;
 use xcore::{JourneyId, MessageId, StreamId};
@@ -102,16 +104,14 @@ fn a_receive_killed_after_its_chunks_and_before_publication_leaves_no_message() 
     // process, as a write not yet durable does (ADR-0018, amendment
     // 2026-10-20: the write-ahead log is written to its file by a sync).
     let node = test_node(&place);
-    assert!(
-        node.read_chunk(StreamId::new(stream), 0)
-            .expect("read")
-            .is_none(),
+    assert_matches!(
+        node.read_chunk(StreamId::new(stream), 0).expect("read"),
+        None,
         "a chunk no Publication made durable is not kept"
     );
-    assert!(
-        node.read_message(MessageId::new(message))
-            .expect("read")
-            .is_none(),
+    assert_matches!(
+        node.read_message(MessageId::new(message)).expect("read"),
+        None,
         "no Message was published, so none is kept"
     );
     drop(node);

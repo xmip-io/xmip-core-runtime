@@ -3,6 +3,7 @@
 //! the local endpoint proven and answered; and a read of a node known
 //! unreachable said at once.
 
+use std::assert_matches;
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -149,8 +150,9 @@ fn a_connection_on_this_machine_is_proven_and_answered_within_the_millisecond() 
     board.post("source = \"one\"\n".to_string());
     let watching = endpoint::account_as(Role::Observer, &[]);
     let (_listener, _, called) = endpoint::node(&board, watching, &audited);
-    assert!(
-        endpoint::surface(&called).publication().is_ok(),
+    assert_matches!(
+        endpoint::surface(&called).publication(),
+        Ok(_),
         "the first answers"
     );
 
@@ -170,7 +172,7 @@ fn a_connection_on_this_machine_is_proven_and_answered_within_the_millisecond() 
             Remote::local_retrying(&called, WAIT, vec![Duration::from_millis(50)], clock)
                 .and_then(|surface| surface.publication())
         });
-        assert!(answered.is_ok(), "{answered:?}");
+        assert_matches!(answered, Ok(_));
     }
     rounds.hold("a connection on the local endpoint, proven and answered");
 }

@@ -14,6 +14,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
+use xcore::lock::Locked;
 
 use schedule::pace::Pace;
 use transport::{Arrivals, Directions, Transport, TransportError, Waiting};
@@ -27,7 +28,7 @@ use super::sending::PATIENCE;
 use super::{directory, test_node};
 
 /// A rest no passing Location may take.
-const NEVER: Duration = Duration::from_secs(60);
+const NEVER: Duration = Duration::from_mins(1);
 
 /// A short rest the Location must take.
 const REST: Duration = Duration::from_millis(40);
@@ -66,7 +67,12 @@ impl Transport for Idle {
 
     fn receive_up_to(&self, _most: usize) -> transport::Result<Vec<transport::Arrived>> {
         let asked = self.asked.fetch_add(1, Ordering::AcqRel) + 1;
-        if let Some(first) = self.first.lock().expect("lock").take() {
+        let first = self.first.locked().take();
+        if let Some(first) = first {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the word finds nobody only once the test stopped waiting for it"
+            )]
             let _ = first.send(());
         }
         if self.stop_at == Some(asked) {

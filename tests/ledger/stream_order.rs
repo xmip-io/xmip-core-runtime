@@ -148,7 +148,7 @@ fn a_burst_behind_one_sequence_is_handed_over_one_by_one_past_a_page() {
     let storage = memory();
     let (far, taken) = FarEnd::answering(taking());
     let mut sending = sender(node(), far, out(|_| {}));
-    sending.tuning.send_scan = Duration::from_secs(600);
+    sending.tuning.send_scan = Duration::from_mins(10);
     let sent: Vec<String> = (0..BURST).map(|at| format!("stream {at:03}")).collect();
     on_working_node(
         &storage,
@@ -190,7 +190,7 @@ fn a_stream_read_before_its_publication_is_handed_on_is_handed_over_all_the_same
     let held = Arc::clone(&holding);
     let (far, taken) = FarEnd::answering(Box::new(move |_| held.hold()));
     let mut sending = sender(node(), far, out(|_| {}));
-    sending.tuning.send_scan = Duration::from_secs(600);
+    sending.tuning.send_scan = Duration::from_mins(10);
     let sent = ["stream 0", "stream 1", "stream 2"];
     on_working_node(
         &storage,
@@ -217,7 +217,15 @@ fn a_stream_read_before_its_publication_is_handed_on_is_handed_over_all_the_same
                     reads.after(
                         Operation::Publish,
                         Box::new(move || {
+                            #[expect(
+                                clippy::let_underscore_must_use,
+                                reason = "the word finds nobody only once the reader gave up waiting, and the test then fails on its order"
+                            )]
                             let _ = written.send(());
+                            #[expect(
+                                clippy::let_underscore_must_use,
+                                reason = "no answer comes only once the reader gave up, and the publication goes on as it would"
+                            )]
                             let _ = told_read.recv();
                         }),
                     );
@@ -262,5 +270,9 @@ fn read_between(
         || !runtime.send.takes(last),
         "a claim the read began answered",
     );
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the word finds nobody only once the publication it holds has ended"
+    )]
     let _ = read.send(());
 }

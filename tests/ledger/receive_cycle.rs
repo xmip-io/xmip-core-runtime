@@ -184,8 +184,7 @@ pub(crate) fn on_working_node<T>(
                     .groups
                     .iter()
                     .find(|declared| &declared.name == group)
-                    .map(|declared| declared.send_ports.clone())
-                    .unwrap_or_default();
+                    .map_or_default(|declared| declared.send_ports.clone());
             }
             configured
         })

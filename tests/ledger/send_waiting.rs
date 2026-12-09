@@ -128,7 +128,7 @@ fn a_far_end_that_always_fails_holds_no_place_a_healthy_port_needs() {
                 let held = storage.read_held(queue, 0, 1024).expect("read");
                 for kept in &held.held {
                     let left = held.due_in(kept).expect("its due time kept");
-                    assert!(left > Duration::from_secs(1800), "{left:?}");
+                    assert!(left > Duration::from_mins(30), "{left:?}");
                 }
             });
         },

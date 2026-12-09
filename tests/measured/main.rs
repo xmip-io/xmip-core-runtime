@@ -49,8 +49,8 @@
 //! `tests/running/node.rs`, `tests/plane/certified.rs`, `endpoint.rs` and
 //! `browsing.rs`, and `tests/ledger/loopback.rs`, `receive_cycle.rs`, `sending.rs`,
 //! `work_design.rs`, `work_turning.rs` and `said.rs`. Each is written for every test of its
-//! own program, so what this program does not use of it is allowed here as
-//! dead.
+//! own program, so where this program leaves some of it unused, that is
+//! expected here as dead.
 //!
 //! Every figure is held by `xcore::latency`, as rust-style.md section 5c
 //! says: a wait that works as it wakes by `Rounds`, or by one of its halves
@@ -59,34 +59,36 @@
 //! measured against in the same rounds. The median and the tail are printed
 //! and held by nothing.
 
-#[allow(dead_code)]
+#![expect(
+    clippy::expect_used,
+    reason = "a test's helper: a failed expect is the test failing"
+)]
+#![expect(clippy::panic, reason = "a test's helper: a panic is the test failing")]
+
+#[expect(dead_code, reason = "written for its own program, partly used here")]
 #[path = "../plane/browsing.rs"]
 mod browsing;
-#[allow(dead_code)]
 #[path = "../plane/certified.rs"]
 mod certified;
-#[allow(dead_code)]
 #[path = "../plane/endpoint.rs"]
 mod endpoint;
-#[allow(dead_code)]
 #[path = "../ledger/loopback.rs"]
 mod loopback;
-#[allow(dead_code)]
+#[expect(dead_code, reason = "written for its own program, partly used here")]
 #[path = "../running/node.rs"]
 mod node;
-#[allow(dead_code)]
+#[expect(dead_code, reason = "written for its own program, partly used here")]
 #[path = "../ledger/receive_cycle.rs"]
 mod receive_cycle;
-#[allow(dead_code)]
 #[path = "../ledger/said.rs"]
 mod said;
-#[allow(dead_code)]
+#[expect(dead_code, reason = "written for its own program, partly used here")]
 #[path = "../ledger/sending.rs"]
 mod sending;
-#[allow(dead_code)]
+#[expect(dead_code, reason = "written for its own program, partly used here")]
 #[path = "../ledger/work_design.rs"]
 mod work_design;
-#[allow(dead_code)]
+#[expect(dead_code, reason = "written for its own program, partly used here")]
 #[path = "../ledger/work_turning.rs"]
 mod work_turning;
 
@@ -107,4 +109,16 @@ mod woken;
 mod work_drain;
 mod work_turn;
 
+use std::time::Duration;
+
 use said::say;
+
+/// The spread of `taken` printed under `what`, for information: the median
+/// and the tail said beside what a test holds, and held by nothing.
+fn printed(what: &str, taken: Vec<Duration>) {
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a spread said for information is held by nothing"
+    )]
+    let _ = xcore::latency::spread(what, taken);
+}

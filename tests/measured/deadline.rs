@@ -1,6 +1,7 @@
 //! How long a local call may wait (`plane::deadline`), measured: a node
 //! that does not answer within the wait is unreachable at once after.
 
+use std::assert_matches;
 use std::time::{Duration, Instant};
 
 use xcore::fastest::FIVE;
@@ -25,7 +26,7 @@ fn a_node_that_does_not_answer_within_the_wait_is_unreachable_at_once_after() {
         let name = format!("xmip-deadline-test-{}-{round}", std::process::id());
         let hung = Hung::at(&name);
         let clock = std::sync::Arc::new(xcore::SystemClock);
-        let surface = Remote::local_retrying(&name, within, vec![Duration::from_secs(60)], clock)
+        let surface = Remote::local_retrying(&name, within, vec![Duration::from_mins(1)], clock)
             .expect("a surface");
         let asked = Instant::now();
         let said = surface.publication().expect_err("no answer");
@@ -46,7 +47,7 @@ fn a_node_that_does_not_answer_within_the_wait_is_unreachable_at_once_after() {
     // processor time in any (xcore::latency::at_once).
     let (again, fastest, spent) =
         xcore::latency::at_once("a hung node, asked again", || surface.publication());
-    assert!(again.is_err());
+    assert_matches!(again, Err(_));
     assert!(fastest < Duration::from_millis(1), "said in {fastest:?}");
     assert!(
         spent < Duration::from_millis(1),

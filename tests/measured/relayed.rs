@@ -37,6 +37,7 @@ use xmip_core_runtime::secure_listener::SecureListener;
 
 use super::browsing::{browsed, listening, reached};
 use super::endpoint::{account_as, node};
+use super::{printed, say};
 
 /// How many of each are made: six fives.
 const ROUNDS: usize = 6 * FIVE;
@@ -66,7 +67,15 @@ fn hosted(nodes: usize) -> (Duration, Vec<Duration>) {
     let account = running_as().expect("this process's account");
     let board = Arc::new(Board::default());
     // Each node's audit folder, dropped after the nodes kept below.
+    #[expect(
+        clippy::collection_is_never_read,
+        reason = "each folder is kept for its drop, after the nodes'"
+    )]
     let mut audited = Vec::new();
+    #[expect(
+        clippy::collection_is_never_read,
+        reason = "each node is kept listening until the measurement ends"
+    )]
     let mut kept: Vec<(Listener, Remote)> = Vec::new();
     for _ in 0..nodes {
         let folder = file::temporary::Folder::new("runtime-measured-relayed");
@@ -96,10 +105,10 @@ fn hosted(nodes: usize) -> (Duration, Vec<Duration>) {
     let following = format!("a browser's session at a host following {nodes} node(s)");
     let proven = spread(&format!("{following}, started"), proven).fastest_of_five;
     let plainly = spread(&format!("{following}, started unproven"), plainly).fastest_of_five;
-    println!(
+    say(&format!(
         "{following}: {:?} added by proving, the fastest of five each, said only",
         proven.saturating_sub(plainly)
-    );
+    ));
     let own = spread(&format!("{following}, the host's own share"), own);
     (own.fastest_of_five, idle)
 }
@@ -126,6 +135,10 @@ fn handshake(
         let tcp = net::connect(address, Some(Duration::from_secs(5))).expect("connected");
         let mut stream = tls::client_with("localhost", tcp, client).expect("tls");
         stream.write_all(b"x").expect("said");
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "no word comes only once the host's side failed, which fails the test there"
+        )]
         let _ = waiting.recv();
     });
     // bounded: the browser connects on loopback on the thread above, or fails
@@ -135,6 +148,10 @@ fn handshake(
     tcp.set_write_timeout(within).expect("bounded");
     let (_, recorded) =
         tls::possession::handshaken(tcp, Arc::clone(host), binding).expect("handshaken");
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the word finds nobody only once the browser ended, which its join says"
+    )]
     let _ = served.send(());
     browser.join().expect("the browser");
     let transcript = recorded.transcript().expect("a transcript");
@@ -183,8 +200,8 @@ fn checked() -> Duration {
         chain.push(began.elapsed());
     }
     let checking = "a node's check of a browser it has not seen";
-    let _ = spread(&format!("{checking}: the possession proof"), proof);
-    let _ = spread(&format!("{checking}: the chain and gate"), chain);
+    printed(&format!("{checking}: the possession proof"), proof);
+    printed(&format!("{checking}: the chain and gate"), chain);
     spread(&format!("{checking}, of its own"), whole).fastest_of_five
 }
 

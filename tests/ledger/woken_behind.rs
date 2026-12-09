@@ -17,6 +17,7 @@
 //! node moves it, and that no second scan came before it was taken up: so
 //! only the wait can have taken it up.
 
+use std::assert_matches;
 use std::sync::Arc;
 
 use expression::Expression;
@@ -27,12 +28,14 @@ use xmip_core_runtime::fixture::FarEnd;
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::{Carried, ReceiveCycle, carry};
 use xmip_core_runtime::tuning::Tuning;
-use xmip_core_runtime::work_step::{Turned, dispatch, turn_due};
+use xmip_core_runtime::work_step::{Turned, turn_due};
 
 use super::receive_cycle::{Sender, on_working_node};
-use super::sending::{dispatching, journey, memory_node, out, sender, taking, took, until};
+use super::sending::{
+    MemoryNode, dispatching, journey, memory_node, out, sender, taking, took, until,
+};
 use super::work_design::{ABSORB, from_client, route_header, running, sending_nothing, stream};
-use super::work_turning::{Closing, HOUR};
+use super::work_turning::{HOUR, turning};
 
 /// The test cluster's second node: the one waiting on what another moves.
 fn other() -> String {
@@ -86,7 +89,7 @@ fn sequence_of(carried: &Carried) -> (u128, journey::Journey) {
 #[test]
 fn a_message_behind_a_stream_another_node_ends_is_sent_at_once_by_the_node_sending_its_port() {
     let node = memory_node();
-    let storage: Arc<dyn XmipStorage> = Arc::clone(&node) as _;
+    let storage: Arc<dyn XmipStorage> = Arc::<MemoryNode>::clone(&node);
     let routes = absorbed_or_direct();
     let (far, taken) = FarEnd::answering(taking());
     let mut sending = sender(other(), far, out(|_| {}));
@@ -137,7 +140,7 @@ fn a_message_behind_a_stream_another_node_ends_is_sent_at_once_by_the_node_sendi
 #[test]
 fn a_message_behind_a_stream_another_node_sends_takes_its_turn_at_once_where_it_runs() {
     let node = memory_node();
-    let storage: Arc<dyn XmipStorage> = Arc::clone(&node) as _;
+    let storage: Arc<dyn XmipStorage> = Arc::<MemoryNode>::clone(&node);
     let routes = absorbed_or_direct();
     let runner = Sender {
         tuning: Tuning {
@@ -153,9 +156,7 @@ fn a_message_behind_a_stream_another_node_sends_takes_its_turn_at_once_where_it_
         (CHUNK, &routes),
         runs,
         |works, works_pickup, _| {
-            std::thread::scope(|scope| {
-                scope.spawn(|| dispatch(scope, works, works_pickup));
-                let _closing = Closing(works.work);
+            turning(works, works_pickup, || {
                 until(|| works.work.scans() == 1, "the first scan made");
                 let receives = (sending_nothing(), Vec::new());
                 on_working_node(
@@ -219,7 +220,7 @@ fn a_turn_its_instance_does_not_take_waits_on_the_instance_as_it_read_it() {
         let instance = first.journeys[0].journey_id().value();
         assert_ne!(second.journeys[0].journey_id().value(), instance);
         let turned = turn_due(works, pickup);
-        assert!(matches!(turned[0], Turned::Done), "{turned:?}");
+        assert_matches!(turned[0], Turned::Done, "{turned:?}");
         let Turned::Waits { on, .. } = &turned[1] else {
             panic!("{turned:?}");
         };

@@ -137,7 +137,7 @@ fn location(name: &str, backlog: Backlog, gate: &ReceiveGate, most: usize) -> Re
         transport: Box::new(backlog),
         limits: Limits {
             most,
-            idle: Duration::from_secs(60),
+            idle: Duration::from_mins(1),
         },
         pace: Pace {
             poll: Duration::from_millis(1),
@@ -149,6 +149,10 @@ fn location(name: &str, backlog: Backlog, gate: &ReceiveGate, most: usize) -> Re
 
 /// Two Locations, `items` Streams of `length` bytes behind each, served on
 /// a node run by `tuning` until both backlogs are taken and told.
+#[expect(
+    clippy::large_types_passed_by_value,
+    reason = "the node served keeps `tuning`, moved into its sender, never copied"
+)]
 fn serve_two(test: &str, tuning: Tuning, (items, length): (usize, u64), most: usize) -> Counts {
     let at = directory(test);
     let storage = test_node(&at.join("node"));
@@ -228,7 +232,7 @@ fn receives_take_no_more_than_their_pool_and_the_node_have_room_for() {
     };
     let pool_most = 2 * node_most;
     let counts = serve_two("roomed-places", tuning, (4 * node_most, 16), pool_most);
-    let asked = counts.asked.locked();
+    let asked = std::mem::take(&mut *counts.asked.locked());
     assert!(
         asked.iter().all(|most| (1..=pool_most).contains(most)),
         "each receive asked within its pool: {asked:?}"
@@ -265,7 +269,8 @@ fn held_within_the_node_byte_budget() {
         ),
         ..Tuning::default()
     };
-    let budget = NodeBudget::of(&tuning).small.received.most() as usize;
+    let budget = usize::try_from(NodeBudget::of(&tuning).small.received.most())
+        .expect("a budget this machine holds");
     let items = hardware_threads();
     let (most, counts) = xcore::held::above(|| {
         serve_two(
@@ -275,7 +280,7 @@ fn held_within_the_node_byte_budget() {
             2 * hardware_threads(),
         )
     });
-    let whole = 2 * items * LENGTH as usize;
+    let whole = 2 * items as u64 * LENGTH;
     eprintln!(
         "ROOMED {} Streams of {LENGTH} bytes, {whole} in all, held {most} bytes at most, the \
          node's budget {budget}",

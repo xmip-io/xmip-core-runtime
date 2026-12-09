@@ -13,6 +13,7 @@ use persist::storage::{
 };
 use xcore::{AuditId, JourneyId, MessageId, StreamId};
 
+use super::child_process::held_until_killed;
 use super::say;
 
 /// Xmip Storage that lets every Stream chunk through and halts the receive
@@ -56,9 +57,7 @@ impl XmipStorage for HaltsAtPublication {
 
     fn publish(&self, publication: Publication) -> Result<(Vec<Claim>, Durable), PersistError> {
         say(&format!("halting {}", publication.message.message.value()));
-        loop {
-            std::thread::park();
-        }
+        held_until_killed()
     }
 
     fn read_held(&self, queue: u128, from: u64, most: u32) -> Result<HeldQueue, PersistError> {

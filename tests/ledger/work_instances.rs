@@ -19,6 +19,7 @@
 //! - a deadline due raises the order overdue, and a Resume takes the timer's
 //!   turn again, its Journey waiting as it did (193).
 
+use std::assert_matches;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -79,7 +80,7 @@ fn an_order_loops_back_to_its_wait_counting_its_deliveries_in_its_own_values() {
             ordered.waits_for, "message or time",
             "its key, until its deadline"
         );
-        assert!(ordered.until_unix_nanos.is_some());
+        assert_matches!(ordered.until_unix_nanos, Some(_));
         assert_eq!(
             ordered.correlations,
             [["PerClient".to_string(), "A-1001".to_string()]]

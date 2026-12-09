@@ -26,14 +26,13 @@ use xmip_core_runtime::fixture::{Failing, FarEnd, Operation};
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::{ReceiveCycle, carry};
 use xmip_core_runtime::tuning::Tuning;
-use xmip_core_runtime::work_step::dispatch;
 
 use super::receive_cycle::{Sender, on_node, on_runtime};
 use super::sending::{
-    dispatching, memory, memory_node, onward, order, out, sender, taking, took, until,
+    MemoryNode, dispatching, memory, memory_node, onward, order, out, sender, taking, took, until,
 };
 use super::work_design::{carried, published, routing, sending_nothing};
-use super::work_turning::{Closing, HOUR};
+use super::work_turning::{HOUR, turning};
 
 /// The test cluster's second node: the one that takes up what the first
 /// published.
@@ -46,7 +45,7 @@ fn a_message_another_node_publishes_is_sent_at_once_by_the_node_sending_its_port
     let storage = memory();
     // The sending node's Xmip Storage, counting what it is asked.
     let failing = Failing::over(Arc::clone(&storage));
-    let counted: Arc<dyn XmipStorage> = Arc::clone(&failing) as _;
+    let counted: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
     let (far, taken) = FarEnd::answering(taking());
     let mut sending = sender(other(), far, out(|_| {}));
     sending.tuning.send_scan = HOUR;
@@ -76,8 +75,8 @@ fn a_message_another_node_publishes_is_sent_at_once_by_the_node_sending_its_port
 #[test]
 fn a_nodes_own_publications_into_a_queue_it_sends_wake_no_read_of_it() {
     let node = memory_node();
-    let failing = Failing::over(Arc::clone(&node) as _);
-    let storage: Arc<dyn XmipStorage> = Arc::clone(&failing) as _;
+    let failing = Failing::over(Arc::<MemoryNode>::clone(&node));
+    let storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
     let (far, taken) = FarEnd::answering(taking());
     let mut sending = sender(other(), far, out(|_| {}));
     sending.tuning.send_scan = HOUR;
@@ -122,9 +121,7 @@ fn a_clients_messages_another_node_publishes_take_their_turns_at_once_where_it_r
         ..sending_nothing()
     };
     routing(&storage, (true, runner), |runs, pickup, _| {
-        std::thread::scope(|scope| {
-            scope.spawn(|| dispatch(scope, runs, pickup));
-            let _closing = Closing(runs.work);
+        turning(runs, pickup, || {
             // Its first scan found nothing; the next is an hour away.
             until(|| runs.work.scans() == 1, "the first scan made");
             routing(

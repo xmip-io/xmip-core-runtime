@@ -15,7 +15,7 @@ use xmip_core_runtime::fixture::FarEnd;
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::send_step::{Departure, Ended, dispatch};
 
-use super::child_process::ChildProcess;
+use super::child_process::{ChildProcess, held_until_killed};
 use super::receive_cycle::{node, on_node};
 use super::send_killed::{acknowledged, every_acknowledged, receive_saying, sent_through};
 use super::sending::{in_order, onward, out, sender};
@@ -33,9 +33,7 @@ pub(crate) fn send_in_order_until_killed(storage: &Arc<dyn XmipStorage>) {
             "sending {} fence {fence}",
             String::from_utf8_lossy(bytes)
         ));
-        loop {
-            std::thread::park();
-        }
+        held_until_killed()
     }));
     let sending = sender(node(), far.fencing(fences), out(in_order(OnFailure::Block)));
     on_node(

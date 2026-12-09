@@ -8,10 +8,11 @@ use std::time::Instant;
 use net::fixture::unheld;
 use tcp::TcpTransport;
 use transport::Transport;
-use xcore::latency::{PlainWake, spread, worked_beside_a_plain_wake};
+use xcore::latency::{PlainWake, worked_beside_a_plain_wake};
 use xmip_core_runtime::fixture::started;
 
 use super::node::{count_anew, deliver, given, linked, node, path_text, written};
+use super::printed;
 
 #[test]
 fn a_node_carries_every_message_from_its_receive_location_to_the_far_end() {
@@ -74,7 +75,7 @@ fn a_node_carries_every_message_from_its_receive_location_to_the_far_end() {
         assert_eq!(arrived.bytes, payload.as_bytes());
         idle.push(plain.round().1);
     }
-    let _ = spread("a Message end to end, for information", times);
+    printed("a Message end to end, for information", times);
 
     let outcomes = running.stop();
     let carried = u64::from(MESSAGES) + 1;

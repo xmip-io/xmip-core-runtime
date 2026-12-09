@@ -5,6 +5,7 @@
 //! landing stopped — closes the child's input, and a child ends when its
 //! input closes. Nothing a test starts outlives the test.
 
+use std::assert_matches;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -115,7 +116,10 @@ impl ChildProcess {
         if self.ended.is_some() {
             return;
         }
-        // An error here is a child already ended; the wait says which.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "an error here is a child already ended, and the wait that follows says which"
+        )]
         let _ = self.process.kill();
         match self.process.wait() {
             Ok(status) => self.waited(status),
@@ -144,11 +148,23 @@ fn live() -> std::sync::MutexGuard<'static, BTreeSet<u32>> {
 
 /// In a child: the process ended when the test that started it closes its
 /// input — on purpose, or because the test program ended however it did.
+#[expect(
+    clippy::exit,
+    reason = "a child ends with the test that started it, from whichever thread hears it end"
+)]
 pub(crate) fn ending_with_its_test() {
     std::thread::spawn(|| {
         let _ = std::io::stdin().lines().count();
         std::process::exit(0);
     });
+}
+
+/// In a child: this thread held for good, as a step the kill cuts short
+/// mid-act, until the test kills the child.
+pub(crate) fn held_until_killed() -> ! {
+    loop {
+        std::thread::park();
+    }
 }
 
 #[test]
@@ -161,7 +177,7 @@ fn a_child_is_ended_when_its_test_panics_and_when_its_test_program_ends() {
         child.heard("received ", STARTED);
         panic!("a test failing while its child runs");
     }));
-    assert!(caught.is_err(), "the test panicked");
+    assert_matches!(caught, Err(_), "the test panicked");
     let id = started.expect("the child started");
     assert!(
         !ChildProcess::is_live(id),
@@ -173,8 +189,9 @@ fn a_child_is_ended_when_its_test_panics_and_when_its_test_program_ends() {
     let mut child = ChildProcess::start("receive", &place);
     child.heard("received ", STARTED);
     let ended = child.closed();
-    assert!(
-        ended.is_some(),
+    assert_matches!(
+        ended,
+        Some(_),
         "the child ended within {ENDING:?} of its input closing"
     );
     assert!(!ChildProcess::is_live(child.id()));

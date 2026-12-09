@@ -136,7 +136,7 @@ fn a_sequenced_turn_whose_flow_panics_keeps_the_dispatching_going() {
 /// asked). It completes, claimed again, and unwound once.
 fn a_claim_that_panics_is_let_go_of_and_taken_up_again(in_order: bool) {
     let failing = Failing::over(memory());
-    let storage: Arc<dyn XmipStorage> = Arc::clone(&failing) as _;
+    let storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
     failing.before(Operation::Claim, Box::new(|| panic!("a claim that panics")));
     let routes = routes_to(&["Absorb"]);
     let node: Sender = if in_order {

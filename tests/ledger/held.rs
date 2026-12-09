@@ -11,53 +11,25 @@
 //!   again from its place: nothing after it is taken first and nothing is
 //!   passed over.
 
-use std::io::Cursor;
-use std::sync::Arc;
+use std::assert_matches;
 use std::time::Duration;
 
 use action::Act;
 use journey::{Journey, JourneyState};
-use persist::fixture::Memory;
-use persist::storage::{Embedded, XmipStorage, named};
-use receive::ReceivedStream;
+use persist::storage::{XmipStorage, named};
 use route::Subscriber;
-use secret::{Held, KekName};
 use xcore::JourneyId;
-use xmip_core_runtime::fixture::{Failing, Operation};
+use xmip_core_runtime::fixture::Operation;
 use xmip_core_runtime::held_work::pick_up;
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::{ReceiveCycle, Runtime, carry};
 use xmip_core_runtime::pickup::{Pickup, Released};
 
 use super::receive_cycle::{node, on_runtime};
+use super::sending::{interleaving, order};
 
 /// A wait long enough for a queue that could not be read to be read again.
 const AGAIN: Duration = Duration::from_millis(500);
-
-/// A test Storage node in memory, and Xmip Storage failing on demand over
-/// it.
-fn failing() -> (Arc<Failing>, Arc<dyn XmipStorage>) {
-    let keys = Held::new(secret::fixture::Memory::default());
-    let kek = KekName::new("storage").expect("a name");
-    let node = Embedded::open(
-        Memory::default(),
-        Memory::default(),
-        Memory::default(),
-        &keys,
-        &kek,
-    )
-    .expect("opened");
-    let failing = Failing::over(Arc::new(node));
-    let storage: Arc<dyn XmipStorage> = failing.clone();
-    (failing, storage)
-}
-
-fn order(number: u32) -> ReceivedStream {
-    ReceivedStream::new(
-        Cursor::new(format!("order {number}").into_bytes()),
-        "tcp://127.0.0.1:1",
-    )
-}
 
 /// What `onward`'s queue in the Ledger holds: how many, and their places.
 fn queue(storage: &dyn XmipStorage) -> (u64, Vec<u64>) {
@@ -93,7 +65,7 @@ fn resumed(pickup: &Pickup) {
 
 #[test]
 fn a_hold_xmip_storage_does_not_take_fails_the_receive_cycle_and_holds_nothing() {
-    let (failing, storage) = failing();
+    let (failing, storage) = interleaving();
     on_runtime(&storage, CHUNK, |runtime, pickup, gate| {
         paused(pickup);
         failing.fail(Operation::Publish, 1);
@@ -116,7 +88,7 @@ fn a_hold_xmip_storage_does_not_take_fails_the_receive_cycle_and_holds_nothing()
 
 #[test]
 fn a_held_message_picked_up_moves_to_its_send_ports_queue_in_one_write() {
-    let (_, storage) = failing();
+    let (_, storage) = interleaving();
     on_runtime(&storage, CHUNK, |runtime, pickup, gate| {
         paused(pickup);
         let carried = carry(runtime, pickup, gate, order(1));
@@ -149,8 +121,9 @@ fn a_held_message_picked_up_moves_to_its_send_ports_queue_in_one_write() {
         // so a node that does takes it up at once.
         let other = configure::fixture::test_cluster().node_scope(1);
         let taken = storage.claim(id, &other, 1, Duration::from_secs(30));
-        assert!(
-            taken.expect("claimed").is_some(),
+        assert_matches!(
+            taken.expect("claimed"),
+            Some(_),
             "free for a node that sends it"
         );
     });
@@ -158,7 +131,7 @@ fn a_held_message_picked_up_moves_to_its_send_ports_queue_in_one_write() {
 
 #[test]
 fn what_cannot_be_read_or_moved_is_read_again_from_its_place_and_nothing_is_passed_over() {
-    let (failing, storage) = failing();
+    let (failing, storage) = interleaving();
     on_runtime(&storage, CHUNK, |runtime, pickup, gate| {
         paused(pickup);
         for number in 1..=2 {
@@ -175,7 +148,7 @@ fn what_cannot_be_read_or_moved_is_read_again_from_its_place_and_nothing_is_pass
         // The first Message cannot be read: it and what follows it are
         // read again, in their order, and neither is passed over.
         failing.fail(Operation::ReadJourney, 1);
-        assert!(pick_up(runtime, pickup, &released[0]).is_err());
+        assert_matches!(pick_up(runtime, pickup, &released[0]), Err(_));
         for one in &released {
             pickup.again(one);
         }
@@ -184,7 +157,7 @@ fn what_cannot_be_read_or_moved_is_read_again_from_its_place_and_nothing_is_pass
 
         // A move Xmip Storage did not take: read again too, still held.
         failing.fail(Operation::HandOn, 1);
-        assert!(pick_up(runtime, pickup, &again[0]).is_err());
+        assert_matches!(pick_up(runtime, pickup, &again[0]), Err(_));
         assert_eq!(queue(storage.as_ref()), (2, vec![0, 1]), "still held");
         for one in &again {
             pickup.again(one);

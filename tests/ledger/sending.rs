@@ -4,9 +4,9 @@
 //! `send_killed.rs` run their nodes with.
 
 use std::io::Cursor;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::mem::DropGuard;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use xcore::lock::Locked;
 
 use configure::{DesignedSendPort, OnFailure, SendPortGroup};
 use journey::{Journey, JourneyEntry, JourneyState};
@@ -17,6 +17,8 @@ use receive::ReceivedStream;
 use route::Subscriber;
 use secret::{Held, KekName};
 use transport::TransportError;
+use xcore::lock::Locked;
+use xcore::wake::Watched;
 use xcore::{Clock, ExecutionId, JourneyId, MessageId};
 use xmip_core_runtime::fixture::{Answer, Failing, FarEnd};
 use xmip_core_runtime::message_path::Runtime;
@@ -36,9 +38,12 @@ pub(crate) fn memory() -> Arc<dyn XmipStorage> {
     memory_node()
 }
 
+/// The Storage node [`memory_node`] opens.
+pub(crate) type MemoryNode = Embedded<Memory, Memory>;
+
 /// [`memory`] as the Storage node it is, for a test that asks it who waits
 /// on a queue (`Embedded::waiting_on`).
-pub(crate) fn memory_node() -> Arc<Embedded<Memory, Memory>> {
+pub(crate) fn memory_node() -> Arc<MemoryNode> {
     let keys = Held::new(secret::fixture::Memory::default());
     let kek = KekName::new("storage").expect("a name");
     Arc::new(
@@ -84,7 +89,7 @@ pub(crate) fn telling(clock: &Arc<Pinned>) -> Arc<dyn XmipStorage> {
 /// lets another writer in, on demand.
 pub(crate) fn interleaving() -> (Arc<Failing>, Arc<dyn XmipStorage>) {
     let failing = Failing::over(memory());
-    let storage: Arc<dyn XmipStorage> = failing.clone();
+    let storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
     (failing, storage)
 }
 
@@ -282,19 +287,16 @@ impl Told {
 
 /// A gate a test opens once: whatever waits on it goes on.
 #[derive(Default)]
-pub(crate) struct Gate(Mutex<bool>, Condvar);
+pub(crate) struct Gate(Watched<bool>);
 
 impl Gate {
     pub(crate) fn wait(&self) {
-        let mut open = self.0.locked();
-        while !*open {
-            open = self.1.wait(open).unwrap_or_else(PoisonError::into_inner);
-        }
+        drop(self.0.lock().wait_while(|open| !*open));
     }
 
     pub(crate) fn open(&self) {
-        *self.0.locked() = true;
-        self.1.notify_all();
+        *self.0.lock() = true;
+        self.0.notify_all();
     }
 }
 
@@ -326,22 +328,14 @@ pub(crate) fn dispatching<T>(runtime: &Runtime<'_>, run: impl FnOnce(&Told) -> T
     let tell = &tell;
     std::thread::scope(|scope| {
         let dispatched = scope.spawn(move || dispatch(scope, runtime, tell));
-        let closed = Closing(runtime);
+        // The send step closed however the test got past here.
+        let closed = DropGuard::new(runtime, |runtime: &Runtime<'_>| runtime.send.close());
         let returned = run(&told);
         let closing = Instant::now();
         drop(closed);
         dispatched.join().expect("dispatched");
         (returned, closing.elapsed())
     })
-}
-
-/// A send step closed when this is dropped, however the test got there.
-struct Closing<'a, 'r>(&'a Runtime<'r>);
-
-impl Drop for Closing<'_, '_> {
-    fn drop(&mut self) {
-        self.0.send.close();
-    }
 }
 
 /// The Journey `id` as the Ledger keeps it.

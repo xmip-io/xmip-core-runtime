@@ -15,6 +15,7 @@
 //! - a Sequential Send Port keeps its order, and a Message of it that
 //!   failed blocks its sequence, or is set aside, as `on_failure` says.
 
+use std::assert_matches;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -55,8 +56,9 @@ fn a_send_that_fails_is_written_failed_with_why_and_its_sender_was_acknowledged(
                 let said = &failed.entries().last().expect("its send").outcome;
                 assert!(said.contains("the far end refused it"), "{said}");
                 let message = failed.messages()[0].message_id;
-                assert!(
-                    storage.read_message(message).expect("read").is_some(),
+                assert_matches!(
+                    storage.read_message(message).expect("read"),
+                    Some(_),
                     "kept"
                 );
                 assert_eq!(waiting(runtime), [id], "kept in its queue for an operator");
@@ -153,8 +155,8 @@ fn a_send_port_with_retry_off_tries_a_retryable_failure_once_and_fails_it() {
                 let failed = journey(storage.as_ref(), id);
                 assert_eq!(failed.state, JourneyState::Failed);
                 assert_eq!(failed.attempts.tries, 1, "tried once");
-                let tried = failed.entries().iter().filter(|e| e.action == "send");
-                assert_eq!(tried.count(), 1, "one try recorded, never Recovering");
+                let recorded = failed.entries().iter().filter(|e| e.action == "send");
+                assert_eq!(recorded.count(), 1, "one try recorded, never Recovering");
                 assert_eq!(tries.load(Ordering::Relaxed), 1);
                 let figures = &runtime.send.figures()["Out"];
                 assert_eq!((figures.failed, figures.waiting), (1, 0));
@@ -212,7 +214,7 @@ fn a_retry_waiting_for_its_backoff_holds_no_thread_no_claim_and_no_place() {
         .due_in(waits.expect("in its queue"))
         .expect("its due time kept");
     assert!(
-        left > Duration::from_secs(1800),
+        left > Duration::from_mins(30),
         "an hour from its try: {left:?}"
     );
 }
@@ -251,8 +253,8 @@ fn a_retry_due_is_tried_again_on_the_active_location_and_sent() {
                 assert_eq!(took(&taken), ["order 1"]);
                 let sent = journey(storage.as_ref(), id);
                 assert_eq!(sent.state, JourneyState::Completed);
-                let tried: Vec<&str> = sent.entries().iter().map(|e| e.action.as_str()).collect();
-                assert_eq!(tried, ["send", "send", "send"], "each try recorded");
+                let acts: Vec<&str> = sent.entries().iter().map(|e| e.action.as_str()).collect();
+                assert_eq!(acts, ["send", "send", "send"], "each try recorded");
             });
         },
     );

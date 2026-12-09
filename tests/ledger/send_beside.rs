@@ -39,7 +39,7 @@ fn carried_one_sequence(streams: u32, behind: u32) -> (Vec<String>, u64, u64) {
     let held = Arc::clone(&holding);
     let (far, taken) = FarEnd::answering(Box::new(move |_| held.hold()));
     let mut sending = sender(node(), far, out(|_| {}));
-    sending.tuning.send_scan = Duration::from_secs(3600);
+    sending.tuning.send_scan = Duration::from_hours(1);
     // A claim that lapsed under a loaded machine is given back untried: a
     // lease that outlasts the test.
     sending.tuning.send_lease = Duration::from_secs(30);

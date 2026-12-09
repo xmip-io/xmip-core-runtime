@@ -13,44 +13,28 @@
 //!   leaves the entry;
 //! - the queue is listed oldest first, in pages.
 
+use std::assert_matches;
 use std::io::Cursor;
 use std::sync::Arc;
 use std::time::Duration;
 
 use journey::Journey;
-use persist::fixture::Memory;
-use persist::storage::{Ask, Embedded, Query, Span, XmipStorage, dead_message_queue, named};
+use persist::storage::{Ask, Query, Span, XmipStorage, dead_message_queue, named};
 use receive::ReceivedStream;
 use route::Subscription;
-use secret::{Held, KekName};
 use xcore::{AuditId, MessageId};
 use xmip_core_runtime::configured_subscription::ConfiguredSubscription;
-use xmip_core_runtime::fixture::{Failing, Operation};
+use xmip_core_runtime::fixture::Operation;
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::{ReceiveCycle, carry};
 use xmip_core_runtime::outcome::Arrived;
 use xmip_core_runtime::pickup::Pickup;
 
 use super::receive_cycle::{node, on_runtime_with, subscription};
+use super::sending::interleaving;
 
 /// The operator acting in these tests.
 const WHO: &str = "an operator";
-
-fn failing() -> (Arc<Failing>, Arc<dyn XmipStorage>) {
-    let keys = Held::new(secret::fixture::Memory::default());
-    let kek = KekName::new("storage").expect("a name");
-    let node = Embedded::open(
-        Memory::default(),
-        Memory::default(),
-        Memory::default(),
-        &keys,
-        &kek,
-    )
-    .expect("opened");
-    let failing = Failing::over(Arc::new(node));
-    let storage: Arc<dyn XmipStorage> = failing.clone();
-    (failing, storage)
-}
 
 fn invoice(number: u32) -> ReceivedStream {
     ReceivedStream::new(
@@ -101,7 +85,7 @@ fn unmatched(storage: &Arc<dyn XmipStorage>, count: u32) -> Vec<MessageId> {
 
 #[test]
 fn a_message_nothing_matched_is_kept_with_why_and_listed_oldest_first() {
-    let (_, storage) = failing();
+    let (_, storage) = interleaving();
     let messages = unmatched(&storage, 5);
     let pickup = taken_up(&storage, &[elsewhere()]);
     let (count, dead) = pickup.dead_messages(2).expect("read");
@@ -122,7 +106,7 @@ fn a_message_nothing_matched_is_kept_with_why_and_listed_oldest_first() {
     );
     assert_eq!(first.validation[0][0], "transport identity");
     let message = storage.read_message(messages[0]).expect("read");
-    assert!(message.is_some(), "the Message with its entry");
+    assert_matches!(message, Some(_), "the Message with its entry");
 
     let queue = dead_message_queue(&node());
     let page = storage
@@ -134,7 +118,7 @@ fn a_message_nothing_matched_is_kept_with_why_and_listed_oldest_first() {
 
 #[test]
 fn a_publication_xmip_storage_did_not_take_keeps_neither_message_nor_entry() {
-    let (failing, storage) = failing();
+    let (failing, storage) = interleaving();
     failing.fail(Operation::Publish, 1);
     on_runtime_with(&storage, CHUNK, &[elsewhere()], |runtime, pickup, gate| {
         let carried = carry(runtime, pickup, gate, invoice(0));
@@ -146,7 +130,7 @@ fn a_publication_xmip_storage_did_not_take_keeps_neither_message_nor_entry() {
 
 #[test]
 fn a_replay_once_a_subscription_matches_opens_its_journeys_and_takes_the_entry_out_once() {
-    let (failing, storage) = failing();
+    let (failing, storage) = interleaving();
     let messages = unmatched(&storage, 2);
     let first = messages[0].to_string();
 
@@ -180,7 +164,7 @@ fn a_replay_once_a_subscription_matches_opens_its_journeys_and_takes_the_entry_o
     let queue = storage.read_held(held, 0, 8).expect("read");
     assert_eq!(queue.count, 1, "held for the node to pick up");
     let journey = queue.held[0].hold.journey;
-    assert!(storage.read_journey(journey).expect("read").is_some());
+    assert_matches!(storage.read_journey(journey).expect("read"), Some(_));
     let standing = after.standing();
     let onward = standing
         .iter()
@@ -207,7 +191,7 @@ fn a_replay_once_a_subscription_matches_opens_its_journeys_and_takes_the_entry_o
     let row = storage
         .read_kept_audit_stream(kept.id, stream)
         .expect("read");
-    assert!(row.is_some(), "its Stream beside it");
+    assert_matches!(row, Some(_), "its Stream beside it");
 
     let again = after.replay(&first, WHO).expect("asked again");
     assert!(again.contains("replayed already"), "{again}");
