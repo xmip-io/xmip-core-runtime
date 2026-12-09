@@ -85,6 +85,11 @@ fn an_order_loops_back_to_its_wait_counting_its_deliveries_in_its_own_values() {
             [["PerClient".to_string(), "A-1001".to_string()]]
         );
         assert_eq!(history(&ordered), ["started"]);
+        assert_eq!(
+            (ordered.started_unix_nanos, ordered.stopped_unix_nanos),
+            (ordered.history[0].at_unix_nanos, None),
+            "started by its first Message, and not stopped while it waits"
+        );
 
         carried(on, "A-1001", 1);
         turned(runtime, pickup);
@@ -109,6 +114,12 @@ fn an_order_loops_back_to_its_wait_counting_its_deliveries_in_its_own_values() {
             history(&done)[3..],
             ["arrived", "made", "made", "published"],
             "checked, marked and confirmed"
+        );
+        assert_eq!(done.started_unix_nanos, ordered.started_unix_nanos);
+        assert_eq!(
+            done.stopped_unix_nanos,
+            done.history.last().map(|entry| entry.at_unix_nanos),
+            "stopped at the last Message it handled"
         );
         let published = runtime.work.published();
         assert_eq!(
