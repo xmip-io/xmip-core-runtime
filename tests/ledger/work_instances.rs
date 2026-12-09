@@ -22,7 +22,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use observe::Act;
+use action::Act;
 use xcore::JourneyId;
 use xmip_core_runtime::message_path::Runtime;
 use xmip_core_runtime::pickup::Pickup;

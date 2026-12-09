@@ -25,9 +25,8 @@
 
 use std::str::FromStr;
 
+use action::{Act, JOURNEY};
 use journey::{Journey, JourneyState};
-use observe::Act;
-use observe::action::JOURNEY;
 use persist::storage::{Claim, InstanceKey, InstanceRecord, InstanceWrite, Turn, Wait};
 use process::{Handling, Instance, form};
 use xcore::{IdGenerator, JourneyId, UuidV7Generator};

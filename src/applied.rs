@@ -2,7 +2,7 @@
 //! act its act watch took, asked at any node's door and written to Xmip
 //! Storage (`crate::act_watch`; ADR-0014, amendment 2026-11-13).
 //!
-//! The action is its type's (`observe::action`; ADR-0052, amendment
+//! The action is its type's (`xmip-core-action`; ADR-0052, amendment
 //! 2026-12-09), found by its typed identifier: only an act a node takes
 //! ([`ActionKind::Act`]) is applied here, and every other kind is refused
 //! in its own words. The object is checked first against what its asker
@@ -22,9 +22,9 @@
 use std::str::FromStr;
 use std::sync::Arc;
 
+use action::{Act, ActionKind, ObjectType, Order};
+use action::{EVENT_SUBSCRIPTION, JOURNEY, MESSAGE, SUBSCRIPTION};
 use journey::Journey;
-use observe::action::{EVENT_SUBSCRIPTION, JOURNEY, MESSAGE, SUBSCRIPTION};
-use observe::{Act, ActionKind, ObjectType, Order};
 use xcore::JourneyId;
 
 use crate::pickup::Pickup;
@@ -182,7 +182,7 @@ fn now(order: &Order, of: &ObjectType) -> Result<Option<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use observe::ActionId;
+    use action::ActionId;
 
     fn order(action: ActionId) -> Order {
         Order {
@@ -218,14 +218,14 @@ mod tests {
 
     #[test]
     fn only_an_act_is_taken_at_a_door_and_every_other_kind_says_why() {
-        for of in observe::action::TYPES {
+        for of in action::TYPES {
             for action in of.actions.iter().filter(|a| a.kind != ActionKind::Act) {
                 let said = apply(&order(action.id)).said().to_string();
                 assert!(said.contains("is not taken at a node's door"), "{said}");
                 assert!(said.contains(action.kind.word()), "{said}");
             }
         }
-        let none = apply(&order(ActionId::of(observe::action::MODULE_TYPES, 1)));
+        let none = apply(&order(ActionId::of(action::MODULE_TYPES, 1)));
         assert!(
             none.said().contains("is none Xmip declares"),
             "{}",

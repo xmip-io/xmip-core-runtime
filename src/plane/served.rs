@@ -16,12 +16,12 @@ use std::net::{SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
+use action::{ActionId, Order};
 use context::AuthenticatedIdentity;
 use net::accepting::Taken;
 use net::http::{Request, Response};
 use net::http2::{Boxed, BoxedServer};
 use net::watched::Watched;
-use observe::{ActionId, Order};
 use serde_json::{Value, json};
 use xcore::{ExecutionPhase, Severity};
 
@@ -298,7 +298,7 @@ const METHODS: [&str; 10] = [
 ];
 
 /// An act on one or more objects of one type, its caller admitted by role
-/// already: its action found by its typed identifier (`observe::action`;
+/// already: its action found by its typed identifier (`xmip-core-action`;
 /// ADR-0052, amendment 2026-12-09), each object recorded and asked through
 /// the node's door of the node it names (`act_watch::Door`) in the one
 /// call, and what came of each — `taken`, `refused` by the node or the

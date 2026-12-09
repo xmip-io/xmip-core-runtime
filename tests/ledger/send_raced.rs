@@ -14,8 +14,8 @@
 //!   sends nothing from here: the Message stays Completed, out of its
 //!   queue, delivered once.
 
+use action::Act;
 use journey::JourneyState;
-use observe::Act;
 use route::Subscriber;
 use xmip_core_runtime::fixture::{FarEnd, Operation};
 use xmip_core_runtime::ledger::CHUNK;

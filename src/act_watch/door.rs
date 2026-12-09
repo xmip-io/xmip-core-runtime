@@ -22,8 +22,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use action::Order;
 use node::Scope;
-use observe::Order;
 use persist::storage::{ActOutcome, ActRecord, Position, Waiter, Watched, XmipStorage};
 use xcore::{Clock, IdGenerator, SystemClock, UuidV7Generator};
 

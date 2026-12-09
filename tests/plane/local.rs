@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::endpoint::{account_as, endpoint, node, surface};
+use action::{JOURNEY, SUBSCRIPTION};
 use file::temporary::Folder;
-use observe::action::{JOURNEY, SUBSCRIPTION};
 use xmip_core_runtime::fixture::absent_node;
 use xmip_core_runtime::plane::{Board, Outcome, Remote, Role};
 

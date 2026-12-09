@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use observe::{ActionId, Order};
+use action::{ActionId, Order};
 use persist::storage::{ActOutcome, ActRecord};
 use xcore::{ExecutionPhase, Severity};
 

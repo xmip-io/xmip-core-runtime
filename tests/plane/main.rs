@@ -25,10 +25,10 @@ use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use action::{JOURNEY, SUBSCRIPTION};
 use audit_file::FileSink;
 use certified::{node, remote};
 use endpoint::listing;
-use observe::action::{JOURNEY, SUBSCRIPTION};
 use xaudit::program_audit::ProgramAudit;
 use xmip_core_runtime::fixture::{Authority, absent_node};
 use xmip_core_runtime::plane::{Board, Grants, Listener, Outcome, Remote, Role};

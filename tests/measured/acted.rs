@@ -30,12 +30,11 @@
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
+use action::{Order, SUBSCRIPTION};
 use audit_file::FileSink;
 use authenticate::x509::Chain;
 use expression::Expression;
 use node::{Capability, NodeRole};
-use observe::Order;
-use observe::action::SUBSCRIPTION;
 use persist::fixture::Memory;
 use persist::storage::{ActOutcome, ActRecord, Embedded, Position, Waiter, Watched, XmipStorage};
 use route::Subscriber;

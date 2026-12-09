@@ -8,9 +8,8 @@
 
 use std::collections::BTreeMap;
 
+use action::{Act, JOURNEY};
 use journey::{Attempts, Journey, JourneyEntry, JourneyState};
-use observe::Act;
-use observe::action::JOURNEY;
 use persist::storage::XmipStorage;
 use xaudit::program_audit::ProgramAudit;
 use xcore::{

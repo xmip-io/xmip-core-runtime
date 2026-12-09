@@ -18,10 +18,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
+use action::Act;
 use audit_file::FileSink;
 use configure::OnFailure;
 use journey::JourneyState;
-use observe::Act;
 use transport::TransportError;
 use xaudit::program_audit::ProgramAudit;
 use xcore::JourneyId;

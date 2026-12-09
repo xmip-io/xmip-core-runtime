@@ -13,9 +13,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
+use action::Act;
 use configure::{OnFailure, SendPortGroup};
 use journey::JourneyState;
-use observe::Act;
 use xcore::JourneyId;
 use xmip_core_runtime::fixture::FarEnd;
 use xmip_core_runtime::ledger::CHUNK;

@@ -6,8 +6,8 @@
 
 use std::sync::Arc;
 
+use action::{JOURNEY, SUBSCRIPTION};
 use file::temporary::Folder;
-use observe::action::{JOURNEY, SUBSCRIPTION};
 use xmip_core_runtime::fixture::{Authority, absent_node};
 use xmip_core_runtime::plane::local::running_as;
 use xmip_core_runtime::plane::vouched::Relaying;

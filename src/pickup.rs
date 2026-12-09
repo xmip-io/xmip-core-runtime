@@ -28,7 +28,7 @@
 //!
 //! **A Subscription is not removed here.** It is configuration: added and
 //! removed in the TOML of the Xmip Application that draws it. Pause and
-//! resume are its actions ([`observe::action::SUBSCRIPTION`]); a remove is
+//! resume are its actions ([`action::SUBSCRIPTION`]); a remove is
 //! refused in words, and so is an act on a Subscription not configured.
 //!
 //! **The Dead Message Queue** of the node is read and replayed here too
@@ -43,8 +43,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use xcore::lock::Locked;
 
-use observe::action::SUBSCRIPTION;
-use observe::{Act, PauseState, Subscription as Published, now_unix_nanos};
+use action::{Act, SUBSCRIPTION};
+use observe::{PauseState, Subscription as Published, now_unix_nanos};
 use persist::storage::{AdministrationKind, AdministrationRecord, XmipStorage, named};
 use route::Subscriber;
 use xaudit::program_audit::ProgramAudit;

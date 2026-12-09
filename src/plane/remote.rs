@@ -25,7 +25,7 @@ use std::time::Duration;
 use xcore::Clock;
 use xcore::lock::Locked;
 
-use observe::ActionId;
+use action::ActionId;
 use serde_json::json;
 
 use xcore::wake::Wake;

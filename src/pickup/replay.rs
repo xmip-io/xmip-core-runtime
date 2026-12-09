@@ -19,9 +19,8 @@
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
+use action::{Act, MESSAGE};
 use journey::{Journey, JourneyMessageRef};
-use observe::Act;
-use observe::action::MESSAGE;
 use persist::storage::{AuditEntry, DeadEntry, Replay, Replayed, dead_message_queue};
 use route::{Promoted, publish};
 use xaudit::audit_record::AuditRecord;
@@ -233,7 +232,7 @@ impl Pickup {
     }
 
     /// Whether the Message `message` has a Journey now, in the words its
-    /// type's state is said in (`observe::action::MESSAGE`): `no Journey`
+    /// type's state is said in (`action::MESSAGE`): `no Journey`
     /// while this node's Dead Message Queue keeps it, `has Journeys` once a
     /// Replay opened them; none where the queue never kept it.
     ///
