@@ -14,8 +14,11 @@
 //! Replay of a Message from its Dead Message Queue are its pickup's, a
 //! Resume or Dismiss of a Journey its Work Process step's where the
 //! Journey failed at a Work Process it runs (ADR-0066, amendment
-//! 2026-11-25), else its send step's; each records itself in the node's
-//! audit with who acted. A node of this process keeps no Event
+//! 2026-11-25), else its send step's; a pause or resume of what takes work
+//! — a node, a stage, a Receive Location, a Work Process or a Send Port,
+//! each its own type (`action::HELD`) — its scope pause's, the one that
+//! holds them all (ADR-0014, amendment 2026-12-09); each records itself in
+//! the node's audit with who acted. A node of this process keeps no Event
 //! subscription hub, so an act on an Event subscription is refused in
 //! words.
 
@@ -23,11 +26,12 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use action::{Act, ActionKind, ObjectType, Order};
-use action::{EVENT_SUBSCRIPTION, JOURNEY, MESSAGE, SUBSCRIPTION};
+use action::{EVENT_SUBSCRIPTION, HELD, JOURNEY, MESSAGE, SUBSCRIPTION};
 use journey::Journey;
 use xcore::JourneyId;
 
 use crate::pickup::Pickup;
+use crate::scope_pause::ScopePause;
 use crate::send_step::SendStep;
 use crate::work_step::WorkStep;
 
@@ -112,6 +116,12 @@ pub fn apply(order: &Order) -> Applied {
                     Applied::of(step.act(target, act, &order.who))
                 })
         }
+        n if HELD.iter().any(|held| held.number == n) => ScopePause::registered()
+            .into_iter()
+            .find(|pause| pause.node() == node)
+            .map_or_else(absent, |pause| {
+                Applied::of(pause.act(of, target, act, &order.who))
+            }),
         n if n == EVENT_SUBSCRIPTION.number => Applied::Refused(format!(
             "REFUSED: {node} keeps no Event subscription hub; the Event subscription '{target}' \
              is another process's"
@@ -196,11 +206,15 @@ mod tests {
 
     #[test]
     fn a_node_not_in_this_process_is_refused_in_words() {
+        let held = HELD.iter().map(|of| of.actions[0].id);
         for action in [
             SUBSCRIPTION.actions[0].id,
             MESSAGE.actions[0].id,
             JOURNEY.actions[0].id,
-        ] {
+        ]
+        .into_iter()
+        .chain(held)
+        {
             let applied = apply(&order(action));
             let node = crate::fixture::absent_node();
             assert_eq!(

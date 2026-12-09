@@ -1,0 +1,39 @@
+//! A Work Process an operator paused, as the Work Process step keeps to it
+//! (`crate::scope_pause`; ADR-0014, amendment 2026-12-09): held, it takes
+//! no turn, its Messages waiting in its queue in the Ledger; resumed, every
+//! queue it runs is read at once.
+
+use std::sync::Arc;
+
+use node::Stage;
+
+use super::WorkStep;
+use crate::scope_pause::ScopePause;
+
+impl WorkStep {
+    /// Whether the Work Process at `at` is held: it, or a scope above it
+    /// on this node, is paused.
+    pub(super) fn paused_at(&self, at: usize) -> bool {
+        self.pause.get().is_some_and(|pause| {
+            pause.holds(&format!(
+                "{}/{}/{}",
+                self.node,
+                Stage::Process.name(),
+                self.running[at].name
+            ))
+        })
+    }
+
+    /// The node's scope pause, kept to from now on
+    /// ([`ScopePause::links`]).
+    pub(crate) fn paused_by(&self, pause: Arc<ScopePause>) {
+        let _ = self.pause.set(pause);
+    }
+
+    /// A scope on its node resumed: every queue it runs read now.
+    pub(crate) fn resumed(&self) {
+        for running in &self.running {
+            self.ask(running.queue);
+        }
+    }
+}

@@ -157,6 +157,7 @@ impl Running {
         let failures = self.tally.failures();
         let mut snapshot = Snapshot::new();
         let mut record = |scope: String, health: Health, evidence: String| {
+            let (health, evidence) = self.pause.over(&scope, (health, evidence));
             snapshot.record_health(HealthRecord {
                 scope,
                 health,
@@ -233,10 +234,26 @@ impl Running {
             snapshot.record_subscription(subscription);
         }
         for (scope, (health, severity), evidence) in staged {
+            // Paused, where an operator paused it or what holds it
+            // (`crate::scope_pause`; ADR-0052 clause 4).
+            let (said, evidence) = self.pause.over(&scope, (health, evidence));
+            snapshot.record_health(HealthRecord {
+                scope,
+                health: said,
+                severity: if said == health {
+                    severity
+                } else {
+                    said.severity()
+                },
+                evidence,
+                observed_unix_nanos: now,
+            });
+        }
+        for (scope, health, evidence) in self.pause.stages() {
             snapshot.record_health(HealthRecord {
                 scope,
                 health,
-                severity,
+                severity: health.severity(),
                 evidence,
                 observed_unix_nanos: now,
             });
@@ -278,21 +295,30 @@ impl Running {
         let copied = self.storage.followers();
         // Each Location by the endpoint it is drawn as — a Send Location
         // beneath its Port, as its Port — and the transport its address
-        // chose: what its Party's link says it runs over.
-        let transports: Vec<(String, String)> = self
-            .locations
-            .iter()
-            .map(|(_, beneath, configured, _)| {
-                let endpoint = beneath.split('/').next().unwrap_or(beneath);
-                (endpoint.to_string(), configured.scheme())
-            })
-            .collect();
+        // chose: what its Party's link says it runs over; and each Send
+        // Location's endpoint by the Party it delivers to, where one is named.
+        let mut transports: Vec<(String, String)> = Vec::new();
+        let mut delivered: Vec<(String, String)> = Vec::new();
+        for (stage, beneath, configured, _) in &self.locations {
+            let endpoint = beneath.split('/').next().unwrap_or(beneath).to_string();
+            let party = self
+                .delivered
+                .iter()
+                .find(|(name, _)| *stage == Stage::Send && *name == configured.name);
+            if let Some((_, party)) = party
+                && !delivered.iter().any(|(one, _)| *one == endpoint)
+            {
+                delivered.push((endpoint.clone(), party.clone()));
+            }
+            transports.push((endpoint, configured.scheme()));
+        }
         let seen = Seen {
             placed: Some(&placed),
             peers: &peers,
             bound: &self.bound,
             copied: &copied,
             transports: &transports,
+            delivered: &delivered,
             roles: &self.roles,
             standing: self.storage.elected(),
         };

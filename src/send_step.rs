@@ -115,7 +115,7 @@
 //! ([`figures`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 use xcore::clock::nanos;
 use xcore::lock::Locked;
@@ -135,6 +135,7 @@ use crate::generation::ReceivedWork;
 use crate::outcome::Measured;
 use crate::pool::Limits;
 use crate::queue_watch::{QueueWatch, Woken};
+use crate::scope_pause::ScopePause;
 use crate::sending::{Destination, Sends, queue};
 use crate::sequence::{Heads, Queued, TakenUp};
 use crate::stream_share::StreamShare;
@@ -154,6 +155,7 @@ mod found;
 mod handing;
 mod message_act;
 mod pass;
+mod paused;
 mod reading;
 mod registered;
 mod renewal;
@@ -352,6 +354,9 @@ pub struct SendStep {
     /// (ADR-0068, amendment 2026-11-15); a wait the operating system makes,
     /// and a span only reported, read `Instant`.
     clock: Arc<dyn Clock>,
+    /// The node's scope pause, which holds a Send Port an operator paused
+    /// (`paused.rs`): none, and nothing is held.
+    pause: OnceLock<Arc<ScopePause>>,
 }
 
 #[derive(Default)]
@@ -508,6 +513,7 @@ impl SendStep {
             // the same write does not wake it (`persist::storage::Waiter`).
             watch: QueueWatch::of(node),
             heads: Mutex::default(),
+            pause: OnceLock::new(),
         }
     }
 
@@ -547,7 +553,10 @@ impl SendStep {
         departing: &[(&Journey, &Subscriber)],
         ids: &dyn IdGenerator,
     ) -> LinedUp {
-        let sent_here = |to: &Subscriber| sends.serves(to) && !sequential(sends, to);
+        // A Send Port an operator paused claims nothing new: what is bound
+        // for it waits unclaimed in its queue (`crate::scope_pause`).
+        let sent_here =
+            |to: &Subscriber| sends.serves(to) && !sequential(sends, to) && !self.held(to);
         let lanes: Vec<Option<Lane>> = departing
             .iter()
             .map(|(_, to)| sent_here(to).then(|| sends.lane(to)))

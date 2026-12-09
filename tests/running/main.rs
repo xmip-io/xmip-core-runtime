@@ -13,15 +13,17 @@
 //! node hands its Locations one sharing, so two naming one device share its
 //! port, `sharing.rs`'s (ADR-0064, amendment 2026-11-15). That a node
 //! listens when it says it started, and a port that is taken refuses its
-//! start, is `listening.rs`'s (the owner, 2026-11-16, *Bind at open*). How
-//! long a node takes to carry a Message is the module's timing program's
-//! (`tests/measured`).
+//! start, is `listening.rs`'s (the owner, 2026-11-16, *Bind at open*). That
+//! a scope an operator paused takes no new work until it is resumed is
+//! `paused.rs`'s (ADR-0014, amendment 2026-12-09). How long a node takes to
+//! carry a Message is the module's timing program's (`tests/measured`).
 
 mod activated;
 mod drawing;
 mod listening;
 mod node;
 mod own_share;
+mod paused;
 mod ready;
 mod sharing;
 
