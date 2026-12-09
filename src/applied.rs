@@ -53,18 +53,6 @@ impl Applied {
         }
     }
 
-    /// Taken as `Ok`, anything else as `Err`, each with its sentence.
-    ///
-    /// # Errors
-    ///
-    /// The sentence of a refusal or a failure.
-    pub fn into_result(self) -> Result<String, String> {
-        match self {
-            Self::Taken(said) => Ok(said),
-            Self::Refused(said) | Self::Failed(said) => Err(said),
-        }
-    }
-
     /// What an act's own answer says: FAILED for a failure, a refusal
     /// otherwise.
     fn of(answer: Result<String, String>) -> Self {

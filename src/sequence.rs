@@ -91,12 +91,6 @@ impl PointKind {
             Self::SendLocation => "send-location",
         }
     }
-
-    /// Whether its sequence holds the Stream end to end.
-    #[must_use]
-    pub const fn end_to_end(self) -> bool {
-        matches!(self, Self::ReceiveLocation | Self::ReceivePort)
-    }
 }
 
 /// One point a Correlation governs.
