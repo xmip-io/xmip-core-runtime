@@ -95,7 +95,7 @@ fn every_member() -> Gathered {
 
 #[test]
 fn a_monitoring_node_answers_the_cluster_from_its_gathered_view_within_the_millisecond() {
-    let text = written(&every_member());
+    let text = written(&every_member()).expect("the view is written");
     println!(
         "the view of the test cluster's members: {} bytes",
         text.len()
@@ -152,10 +152,11 @@ fn a_view_of_the_test_clusters_members_is_written_within_the_millisecond() {
         let from = ProcessorTime::thread();
         let written_once = publication.to_toml();
         text.push(from.elapsed());
-        assert_ne!(written_once, "", "a view written");
+        assert_matches!(&written_once, Ok(once) if !once.is_empty(), "a view written");
         let from = ProcessorTime::thread();
-        drop(written(&view));
+        let again = written(&view);
         all.push(from.elapsed());
+        assert_matches!(again, Ok(_), "a view written again");
     }
     printed("the records gathered and ordered", whole);
     printed("the drawing taken", drawn);

@@ -215,7 +215,11 @@ fn posted(shared: &Shared) {
         };
         let view = gatherer.gathered();
         if (replaced, view.revision) != last {
-            shared.board.post(written(&view));
+            // A view that cannot be said is not posted: the board keeps the
+            // last one that could be, never an empty text in its place.
+            if let Ok(text) = written(&view) {
+                shared.board.post(text);
+            }
             last = (replaced, view.revision);
         }
         let moved = || shared.stopping() || shared.replaced.now() != replaced;
@@ -227,8 +231,11 @@ fn posted(shared: &Shared) {
 
 /// `view` as the text a publication file holds: at the cluster's scope,
 /// its source the gatherer's.
-#[must_use]
-pub fn written(view: &Gathered) -> String {
+///
+/// # Errors
+///
+/// Where the view cannot be written as TOML (`Publication::to_toml`).
+pub fn written(view: &Gathered) -> Result<String, String> {
     Publication::whole(&view.topology.source, &view.root, &view.snapshot)
         .with_topology(Some(view.topology.clone()))
         .with_naming(view.naming.clone())

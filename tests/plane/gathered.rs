@@ -49,7 +49,9 @@ fn published(place: usize, leaf: &str) -> String {
         evidence: "published".to_string(),
         observed_unix_nanos: 7,
     });
-    Publication::whole("plane-test", &scope, &snapshot).to_toml()
+    Publication::whole("plane-test", &scope, &snapshot)
+        .to_toml()
+        .expect("written")
 }
 
 /// The test cluster's node at `place`, receiving, operated at `operate`,

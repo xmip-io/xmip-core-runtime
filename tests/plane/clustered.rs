@@ -42,7 +42,9 @@ fn published(place: usize, leaf: &str) -> String {
         evidence: "published".to_string(),
         observed_unix_nanos: 7,
     });
-    Publication::whole("clustered-test", &scope, &snapshot).to_toml()
+    Publication::whole("clustered-test", &scope, &snapshot)
+        .to_toml()
+        .expect("written")
 }
 
 /// A node's listener publishing `own`, every surface the authority signs

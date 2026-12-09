@@ -13,7 +13,6 @@
 //! 2026-12-03; ADR-0076).
 
 use codec::civil::CivilTime;
-use observe::topology::draw::joined;
 use observe::{Health, HealthRecord};
 
 use super::gathered::{Heard, Said};
@@ -38,7 +37,7 @@ pub fn reached(root: &str, heard: &Heard, now: i64) -> HealthRecord {
         }
     };
     HealthRecord {
-        scope: joined(&[root, "/node/", &heard.node, "/", REACHED]),
+        scope: [root, "/node/", heard.node.as_str(), "/", REACHED].concat(),
         health,
         severity: health.severity(),
         evidence,

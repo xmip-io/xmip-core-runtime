@@ -121,7 +121,8 @@ fn what_a_running_node_publishes_is_read_at_its_local_endpoint() {
             counts: vec![taken],
             ..Publication::default()
         }
-        .to_toml(),
+        .to_toml()
+        .expect("written"),
     );
     let answer = opened(&opening).expect("read");
     assert_eq!(answer["done"], "read");
