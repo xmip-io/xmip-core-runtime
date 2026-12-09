@@ -1,9 +1,9 @@
 //! An operator's acts on a Message that failed (`runtime-model.md` section
-//! 13: Retry and Dismiss):
+//! 13: Resume and Dismiss):
 //!
-//! - Retry sends it again from its Send Port's queue, once its fault is
+//! - Resume sends it again from its Send Port's queue, once its fault is
 //!   fixed, and audits who acted;
-//! - on a Sequential Send Port that blocks behind it, Retry keeps its place,
+//! - on a Sequential Send Port that blocks behind it, Resume keeps its place,
 //!   so its sequence goes on in order from it, and Dismiss ends it
 //!   Dismissed and lets the next of its sequence go;
 //! - an act on a Message that has not failed, or on none, is refused in
@@ -52,7 +52,7 @@ pub(super) fn broken_for(refused: u32, fixed: &Arc<AtomicBool>) -> Answer {
 }
 
 #[test]
-fn a_retry_sends_a_failed_message_again_once_its_fault_is_fixed_and_is_audited() {
+fn a_resume_sends_a_failed_message_again_once_its_fault_is_fixed_and_is_audited() {
     let at = directory("journey-act");
     let storage = memory();
     let fixed = Arc::new(AtomicBool::new(false));
@@ -71,26 +71,26 @@ fn a_retry_sends_a_failed_message_again_once_its_fault_is_fixed_and_is_audited()
                 let id = carry(runtime, pickup, gate, order(1)).journeys[0].journey_id();
                 told.wait_for(id, "failed");
                 let refused = runtime.send.act(&id.to_string(), Act::Replay, "alice");
-                assert!(refused.is_err_and(|said| said.contains("retry, dismiss")));
+                assert!(refused.is_err_and(|said| said.contains("Resume, Dismiss")));
 
                 fixed.store(true, Ordering::Release);
                 let said = runtime
                     .send
-                    .act(&id.to_string(), Act::Retry, "alice")
-                    .expect("retried");
-                assert!(said.contains("retried by alice"), "{said}");
+                    .act(&id.to_string(), Act::Resume, "alice")
+                    .expect("resumed");
+                assert!(said.contains("resumed by alice"), "{said}");
                 told.wait_for(id, "completed");
                 let sent = journey(storage.as_ref(), id);
                 assert_eq!(sent.state, JourneyState::Completed);
                 let acts: Vec<&str> = sent.entries().iter().map(|e| e.action.as_str()).collect();
-                assert_eq!(acts, ["send", "retry", "send"], "its history kept");
+                assert_eq!(acts, ["send", "resume", "send"], "its history kept");
                 assert_eq!(took(&taken), ["order 1"]);
                 assert_eq!(waiting(runtime), [] as [JourneyId; 0]);
 
-                let again = runtime.send.act(&id.to_string(), Act::Retry, "alice");
+                let again = runtime.send.act(&id.to_string(), Act::Resume, "alice");
                 assert!(
                     again.is_err_and(|said| said.starts_with("REFUSED") && said.contains("Failed")),
-                    "a Completed Journey is not retried"
+                    "a Completed Journey is not resumed"
                 );
                 let none = JourneyId::new(7).to_string();
                 let unknown = runtime.send.act(&none, Act::Dismiss, "alice");
@@ -100,7 +100,7 @@ fn a_retry_sends_a_failed_message_again_once_its_fault_is_fixed_and_is_audited()
     );
     xaudit::keeper::settle();
     let text = std::fs::read_to_string(at.join(xaudit::audit_store::FILE_NAME)).expect("kept");
-    assert!(text.contains("action = \"message.retry\""), "{text}");
+    assert!(text.contains("action = \"journey.resume\""), "{text}");
     assert!(text.contains("\"by\" = \"alice\""), "{text}");
 }
 
@@ -146,7 +146,7 @@ fn blocked_then(act: Act) -> (Vec<String>, JourneyState, Vec<JourneyId>) {
                         told.wait_for(*id, "completed");
                     }
                 }
-                if act == Act::Retry {
+                if act == Act::Resume {
                     told.wait_for(ids[2], "completed");
                 }
                 state = journey(storage.as_ref(), ids[2]).state;
@@ -158,8 +158,8 @@ fn blocked_then(act: Act) -> (Vec<String>, JourneyState, Vec<JourneyId>) {
 }
 
 #[test]
-fn a_retry_of_a_message_a_sequential_port_blocks_behind_keeps_its_order() {
-    let (took, state, left) = blocked_then(Act::Retry);
+fn a_resume_of_a_message_a_sequential_port_blocks_behind_keeps_its_order() {
+    let (took, state, left) = blocked_then(Act::Resume);
     let all: Vec<String> = (1..=6).map(|n| format!("order {n}")).collect();
     assert_eq!(took, all, "in order, from it");
     assert_eq!(state, JourneyState::Completed);
@@ -243,9 +243,9 @@ fn a_scan_whose_read_came_before_a_failure_was_settled_takes_nothing_of_it() {
                 armed.store(false, Ordering::Release);
                 drop(release);
                 fixed.store(true, Ordering::Release);
-                let said = runtime.send.act(&id.to_string(), Act::Retry, "alice");
-                let said = said.expect("retried, not refused");
-                assert!(said.contains("retried by alice"), "{said}");
+                let said = runtime.send.act(&id.to_string(), Act::Resume, "alice");
+                let said = said.expect("resumed, not refused");
+                assert!(said.contains("resumed by alice"), "{said}");
                 told.wait_for(id, "completed");
             });
         },

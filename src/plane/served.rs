@@ -21,7 +21,7 @@ use net::accepting::Taken;
 use net::http::{Request, Response};
 use net::http2::{Boxed, BoxedServer};
 use net::watched::Watched;
-use observe::{Noun, Order};
+use observe::{ActionId, Order};
 use serde_json::{Value, json};
 use xcore::{ExecutionPhase, Severity};
 
@@ -297,36 +297,52 @@ const METHODS: [&str; 10] = [
     UNVOUCH,
 ];
 
-/// An act, its caller admitted by role already: read, recorded, asked
-/// through the node's door of the node it names (`act_watch::Door`), and
-/// what came of it — `taken`, `refused` by the node or the door, `failed`,
-/// `asked` where its node did not take it within the door's bound, or
-/// `invalid` for no act the noun takes.
+/// An act on one or more objects of one type, its caller admitted by role
+/// already: its action found by its typed identifier (`observe::action`;
+/// ADR-0052, amendment 2026-12-09), each object recorded and asked through
+/// the node's door of the node it names (`act_watch::Door`) in the one
+/// call, and what came of each — `taken`, `refused` by the node or the
+/// door, `failed`, or `asked` where its node did not take it within the
+/// door's bound; `invalid` for no action Xmip declares.
 fn acted(serve: &Serve, asker: Asker<'_>, message: &Value) -> Response {
-    let who = asker.who;
-    let text = |key: &str| message[key].as_str().unwrap_or_default().to_string();
-    let (node, target) = (text("node"), text("target"));
-    let Some(noun) = Noun::named(&text("noun")) else {
-        return outcome(
-            "invalid",
-            &format!("REFUSED: '{}' is no noun", text("noun")),
-        );
+    let node = message["node"].as_str().unwrap_or_default();
+    let wire = message["action"]
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok());
+    let Some((action, of, declared)) = wire
+        .map(ActionId::from_wire)
+        .and_then(|id| id.declared().map(|(of, declared)| (id, of, declared)))
+    else {
+        return outcome("invalid", "REFUSED: no action Xmip declares");
     };
-    let act = match noun.act(&text("act")) {
-        Ok(act) => act,
-        Err(refused) => return outcome("invalid", &refused),
-    };
-    let thing = format!("{} '{target}' at {node}", noun.called());
-    record(serve, asker, act.word(), &thing, None);
-    let order = Order {
-        node,
-        noun,
-        target,
-        act,
-        who: who.to_string(),
-    };
-    let (decided, said) = serve.door().ask(&order, asker);
-    outcome(decided.word(), &said)
+    let objects = message["objects"].as_array().map_or(&[][..], Vec::as_slice);
+    let orders: Vec<Order> = objects
+        .iter()
+        .map(|object| {
+            let text = |key: &str| object[key].as_str().unwrap_or_default().to_string();
+            Order {
+                node: node.to_string(),
+                action,
+                target: text("target"),
+                expected: text("expected"),
+                who: asker.who.to_string(),
+            }
+        })
+        .collect();
+    for order in &orders {
+        let thing = format!("{} '{}' at {node}", of.called, order.target);
+        record(serve, asker, &declared.word(), &thing, None);
+    }
+    let results: Vec<Value> = serve
+        .door()
+        .ask(&orders, asker)
+        .into_iter()
+        .zip(&orders)
+        .map(|((decided, said), order)| {
+            json!({ "target": order.target, "outcome": decided.word(), "said": said })
+        })
+        .collect();
+    call::answer(&json!({ "results": results }))
 }
 
 /// A secret set, its caller admitted by role already as for any act:

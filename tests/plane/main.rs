@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 use audit_file::FileSink;
 use certified::{node, remote};
 use endpoint::listing;
+use observe::action::{JOURNEY, SUBSCRIPTION};
 use xaudit::program_audit::ProgramAudit;
 use xmip_core_runtime::fixture::{Authority, absent_node};
 use xmip_core_runtime::plane::{Board, Grants, Listener, Outcome, Remote, Role};
@@ -45,8 +46,14 @@ fn an_act_is_the_certificates_and_is_refused_to_an_observer() {
     let surface = remote(&authority, &listener);
 
     let (outcome, said) = surface
-        .act(0, &absent_node(), ("subscription", "orders", "pause"))
-        .expect("it answers");
+        .act(
+            0,
+            &absent_node(),
+            SUBSCRIPTION.actions[0].id,
+            &[("orders", "")],
+        )
+        .expect("it answers")
+        .remove(0);
     assert_eq!(outcome, Outcome::Denied);
     assert!(
         // Decided by its method before the call is read (ADR-0009, amendment
@@ -62,8 +69,14 @@ fn an_act_is_the_certificates_and_is_refused_to_an_observer() {
     );
 
     let (outcome, said) = surface
-        .act(0, &absent_node(), ("subscription", "orders", "remove"))
-        .expect("it answers");
+        .act(
+            0,
+            &absent_node(),
+            SUBSCRIPTION.actions[1].id,
+            &[("orders", "")],
+        )
+        .expect("it answers")
+        .remove(0);
     // Who may ask is decided first: an Observer is told so, whatever it asks.
     assert_eq!(outcome, Outcome::Denied, "{said}");
 }
@@ -76,8 +89,9 @@ fn an_operator_acts_as_the_certificate_and_the_node_answers() {
     let surface = remote(&authority, &listener);
 
     let (outcome, said) = surface
-        .act(0, &absent_node(), ("message", "j1", "retry"))
-        .expect("it answers");
+        .act(0, &absent_node(), JOURNEY.actions[0].id, &[("j1", "")])
+        .expect("it answers")
+        .remove(0);
     assert_eq!(outcome, Outcome::Refused);
     // A listener no node keeps a door on carries no act to another node.
     let refused = format!("REFUSED: no node at {} runs in this process", absent_node());

@@ -20,7 +20,8 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use journey::{Journey, JourneyMessageRef};
-use observe::{Act, Noun};
+use observe::Act;
+use observe::action::MESSAGE;
 use persist::storage::{AuditEntry, DeadEntry, Replay, Replayed, dead_message_queue};
 use route::{Promoted, publish};
 use xaudit::audit_record::AuditRecord;
@@ -138,7 +139,7 @@ impl Pickup {
             Ok(Some(record)) => record,
             Ok(None) => {
                 let problem = format!("the Ledger holds no record of the Message {id} to audit");
-                self.failed("dead-message.replay", &problem);
+                self.failed(&MESSAGE.audit(Act::Replay), &problem);
                 return Err(format!(
                     "FAILED: the Message {id} is not replayed: {problem}"
                 ));
@@ -200,7 +201,7 @@ impl Pickup {
             audit_id: AuditId::new(ids.next_u128()),
             origin: crate::running::origin(self.audit.as_ref(), &self.node),
             scope: None,
-            action: Noun::DeadMessage.action(Act::Replay),
+            action: MESSAGE.audit(Act::Replay),
             phase: ExecutionPhase::Finished,
             severity: Severity::Information,
             timestamp_unix_nanos: SystemClock.unix_timestamp_nanos(),
@@ -220,7 +221,7 @@ impl Pickup {
             ("by".to_string(), who.to_string()),
             ("journeys".to_string(), opened.to_string()),
         ]);
-        let action = Noun::DeadMessage.action(Act::Replay);
+        let action = MESSAGE.audit(Act::Replay);
         let phase = ExecutionPhase::Execute;
         let _ = audit.record(
             &action,
@@ -231,9 +232,31 @@ impl Pickup {
         );
     }
 
+    /// Whether the Message `message` has a Journey now, in the words its
+    /// type's state is said in (`observe::action::MESSAGE`): `no Journey`
+    /// while this node's Dead Message Queue keeps it, `has Journeys` once a
+    /// Replay opened them; none where the queue never kept it.
+    ///
+    /// # Errors
+    /// FAILED where Xmip Storage did not answer.
+    pub fn journeys_of(&self, message: &str) -> Result<Option<&'static str>, String> {
+        let Ok(id) = MessageId::from_str(message) else {
+            return Ok(None);
+        };
+        match self
+            .storage
+            .read_dead_message(dead_message_queue(&self.node), id)
+        {
+            Ok(DeadEntry::Kept(_)) => Ok(Some("no Journey")),
+            Ok(DeadEntry::Replayed) => Ok(Some("has Journeys")),
+            Ok(DeadEntry::Never) => Ok(None),
+            Err(error) => Err(format!("FAILED: Xmip Storage did not answer: {error}")),
+        }
+    }
+
     /// FAILED, said and audited: nothing of the Replay was written.
     fn not_replayed(&self, id: MessageId, problem: &str) -> String {
-        self.failed("dead-message.replay", problem);
+        self.failed(&MESSAGE.audit(Act::Replay), problem);
         format!("FAILED: the Message {id} is not replayed: Xmip Storage did not answer: {problem}")
     }
 }

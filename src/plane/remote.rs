@@ -25,6 +25,7 @@ use std::time::Duration;
 use xcore::Clock;
 use xcore::lock::Locked;
 
+use observe::ActionId;
 use serde_json::json;
 
 use xcore::wake::Wake;
@@ -262,11 +263,14 @@ impl Remote {
         Ok((revision, text))
     }
 
-    /// `act` on the `noun` called `target` of the node at `node`, as the
-    /// identity this side's certificate proves — or, for `caller` a handle
-    /// this process holds a caller by (`plane::held`), as that caller, the
-    /// node vouching for it (`relayed`); 0 for this side itself: what came
-    /// of it, and the node's sentence.
+    /// `action` on each of `objects` — each its name and the state its
+    /// asker found it in, empty for none — of the node at `node`, in one
+    /// call (ADR-0052, amendment 2026-12-09), as the identity this side's
+    /// certificate proves — or, for `caller` a handle this process holds a
+    /// caller by (`plane::held`), as that caller, the node vouching for it
+    /// (`relayed`); 0 for this side itself: what came of each, in their
+    /// order, and the node's sentence. A call the node refuses whole, by
+    /// role or for no action Xmip declares, says so of every object.
     ///
     /// # Errors
     ///
@@ -275,15 +279,25 @@ impl Remote {
         &self,
         caller: u64,
         node: &str,
-        (noun, target, act): (&str, &str, &str),
-    ) -> Result<(Outcome, String), String> {
-        let message = json!({ "node": node, "noun": noun, "target": target, "act": act });
+        action: ActionId,
+        objects: &[(&str, &str)],
+    ) -> Result<Vec<(Outcome, String)>, String> {
+        let asked: Vec<serde_json::Value> = objects
+            .iter()
+            .map(|(target, expected)| json!({ "target": target, "expected": expected }))
+            .collect();
+        let message = json!({ "node": node, "action": action.wire(), "objects": asked });
         let answer = self.relayed(caller, ACT, &message)?;
-        let said = answer["said"].as_str().unwrap_or_default().to_string();
-        Ok((
-            Outcome::of(answer["outcome"].as_str().unwrap_or_default()),
-            said,
-        ))
+        let one = |answer: &serde_json::Value| {
+            (
+                Outcome::of(answer["outcome"].as_str().unwrap_or_default()),
+                answer["said"].as_str().unwrap_or_default().to_string(),
+            )
+        };
+        Ok(match answer["results"].as_array() {
+            Some(results) => results.iter().map(one).collect(),
+            None => vec![one(&answer); objects.len()],
+        })
     }
 
     /// The state now.

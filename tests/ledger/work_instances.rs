@@ -11,12 +11,12 @@
 //!   Message of its key until its deadline, its values, its history of
 //!   Messages, completed — from the Ledger and in what it publishes (192);
 //! - a turn whose unit failed leaves the Instance as it stood, failed with
-//!   its code and why, a later Message of its key waiting on it; Retry takes
+//!   its code and why, a later Message of its key waiting on it; Resume takes
 //!   that turn again once the unit is mended, and the order completes in the
 //!   order its deliveries came (193);
 //! - Dismiss ends the Instance the Message failed, and an act on a Message
 //!   that has not failed is refused in words (193);
-//! - a deadline due raises the order overdue, and a Retry takes the timer's
+//! - a deadline due raises the order overdue, and a Resume takes the timer's
 //!   turn again, its Journey waiting as it did (193).
 
 use std::sync::Arc;
@@ -124,7 +124,7 @@ fn an_order_loops_back_to_its_wait_counting_its_deliveries_in_its_own_values() {
 }
 
 #[test]
-fn a_failed_turn_keeps_its_instance_for_an_operator_and_a_retry_takes_it_again_in_order() {
+fn a_failed_turn_keeps_its_instance_for_an_operator_and_a_resume_takes_it_again_in_order() {
     let storage = memory();
     let broken = Arc::new(AtomicBool::new(true));
     working(&storage, running("PT1H", &broken), |on| {
@@ -153,7 +153,7 @@ fn a_failed_turn_keeps_its_instance_for_an_operator_and_a_retry_takes_it_again_i
         assert_eq!(listed.failed_count, 1);
         assert_eq!(
             listed.failed[0].journey, first,
-            "what Retry and Dismiss name"
+            "what Resume and Dismiss name"
         );
 
         carried(on, "A-1001", 2);
@@ -169,19 +169,19 @@ fn a_failed_turn_keeps_its_instance_for_an_operator_and_a_retry_takes_it_again_i
         broken.store(false, Ordering::Release);
         let said = runtime
             .work
-            .act(&first, Act::Retry, "operator")
-            .expect("retried");
-        assert!(said.contains("retried by operator"), "{said}");
-        // The later delivery waits on the Instance until the retried turn
-        // takes it on: the next pass turns the retried, then the later.
+            .act(&first, Act::Resume, "operator")
+            .expect("resumed");
+        assert!(said.contains("resumed by operator"), "{said}");
+        // The later delivery waits on the Instance until the resumed turn
+        // takes it on: the next pass turns the resumed, then the later.
         let _ = turn_due(runtime, pickup);
         let _ = turn_due(runtime, pickup);
         let done = the_instance(runtime);
         assert_eq!(done.state, "completed");
         assert_eq!(value(&done, "Delivered"), Some("3"));
         let whats = history(&done);
-        assert!(whats.contains(&"retried"), "{whats:?}");
-        let again = runtime.work.act(&first, Act::Retry, "operator");
+        assert!(whats.contains(&"resumed"), "{whats:?}");
+        let again = runtime.work.act(&first, Act::Resume, "operator");
         assert!(
             again.is_err_and(|said| said.starts_with("REFUSED")),
             "no longer failed"
@@ -221,13 +221,13 @@ fn a_dismiss_ends_the_instance_its_message_failed_and_keeps_its_history() {
         assert!(again.contains("dismissed already"), "{again}");
         let none = runtime
             .work
-            .act(&JourneyId::new(7).to_string(), Act::Retry, "operator");
+            .act(&JourneyId::new(7).to_string(), Act::Resume, "operator");
         assert!(none.is_err_and(|said| said.contains("no Journey")));
     });
 }
 
 #[test]
-fn a_deadline_due_raises_the_order_overdue_and_a_retry_takes_the_timers_turn_again() {
+fn a_deadline_due_raises_the_order_overdue_and_a_resume_takes_the_timers_turn_again() {
     let storage = memory();
     let broken = Arc::new(AtomicBool::new(false));
     working(&storage, running("PT0S", &broken), |on| {
@@ -247,13 +247,13 @@ fn a_deadline_due_raises_the_order_overdue_and_a_retry_takes_the_timers_turn_aga
         assert_eq!(history(&overdue), ["started", "due", "failed"]);
         runtime
             .work
-            .act(&order, Act::Retry, "operator")
-            .expect("retried");
+            .act(&order, Act::Resume, "operator")
+            .expect("resumed");
         turned(runtime, pickup);
         let again = the_instance(runtime);
         assert_eq!(
             history(&again),
-            ["started", "due", "failed", "retried", "due", "failed"],
+            ["started", "due", "failed", "resumed", "due", "failed"],
             "its timer's turn taken again, still overdue"
         );
     });

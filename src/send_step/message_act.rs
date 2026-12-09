@@ -1,15 +1,15 @@
-//! An operator's acts on a Message that failed: Retry and Dismiss
-//! (`runtime-model.md` section 13: *Retry resumes the Message from the
-//! failed audited stage its Journey records … an authorized operator may
-//! retry after automatic retries are exhausted and the underlying fault is
-//! fixed*; *Dismiss intentionally ends a Message's travel without deleting
-//! its Journey's history*; ADR-0013, amendment 2026-08-26, `Dismissed`).
+//! An operator's acts on a Journey that failed: Resume and Dismiss
+//! (`runtime-model.md` section 13; ADR-0013, *Replay means*: a Failed
+//! Journey is resumed from the last checkpoint before it stopped, which is
+//! what Retry did, so the one act is Resume; ADR-0052, amendment
+//! 2026-12-09). *Dismiss intentionally ends a Message's travel without
+//! deleting its Journey's history* (ADR-0013, amendment 2026-08-26).
 //!
 //! **Each is one hand-on under a claim**, through Xmip Storage, so it is the
 //! one writer of its Message's Journey while it acts and a repeat after a
 //! lost answer writes nothing twice:
 //!
-//! - **Retry** writes the Journey Active again, its tries begun anew, and
+//! - **Resume** writes the Journey Active again, its tries begun anew, and
 //!   moves the Message to the end of its Send Port's queue, from where the Send pool
 //!   takes it up as it takes up every Message; where it blocks a Sequential
 //!   Send Port (`on_failure = "block"`) it keeps its place, so its sequence
@@ -29,7 +29,8 @@
 use std::str::FromStr;
 
 use journey::{Journey, JourneyState};
-use observe::{Act, Noun};
+use observe::Act;
+use observe::action::JOURNEY;
 use persist::storage::HandOn;
 use route::Subscriber;
 use xcore::{IdGenerator, JourneyId, UuidV7Generator};
@@ -39,7 +40,7 @@ use crate::journey_act::{Acting, acted, claimed_by_another, dismissed, failed};
 use crate::ledger::journey_record;
 
 impl SendStep {
-    /// Retry or dismiss the Message whose Journey is `journey`, by `who`,
+    /// Resume or dismiss the Message whose Journey is `journey`, by `who`,
     /// and say what came of it once it is written. Audited.
     ///
     /// # Errors
@@ -48,7 +49,7 @@ impl SendStep {
     /// FAILED where Xmip Storage did not answer or take it, and nothing
     /// changed.
     pub fn act(&self, journey: &str, act: Act, who: &str) -> Result<String, String> {
-        let act = Noun::Message.act(act.word())?;
+        let act = JOURNEY.takes(act)?;
         let id = JourneyId::from_str(journey)
             .map_err(|_| format!("REFUSED: '{journey}' names no Journey"))?;
         let acting = self.acting();
@@ -73,12 +74,12 @@ impl SendStep {
         }
         let queue = self.queue(&Subscriber::SendPort(port.clone()));
         let said = match act {
-            Act::Retry => format!(
-                "The Message of the Journey {id} retried by {who}; sent again from {port}'s queue"
+            Act::Resume => format!(
+                "The Message of the Journey {id} resumed by {who}; sent again from {port}'s queue"
             ),
             _ => dismissed(id, who),
         };
-        let retry = act == Act::Retry;
+        let resume = act == Act::Resume;
         let after = acted(kept, act, &said);
         let hand_on = HandOn {
             claim: claim.clone(),
@@ -86,15 +87,15 @@ impl SendStep {
             messages: Vec::new(),
             next: Vec::new(),
             // Dismissed, it lets go of its queue and of its places in its
-            // Send Port's sequences, so the rest may pass; retried, of
+            // Send Port's sequences, so the rest may pass; resumed, of
             // neither (`crate::sequence::let_go`).
-            leaves: (!retry)
+            leaves: (!resume)
                 .then_some(queue)
                 .into_iter()
                 .chain(crate::sequence::let_go(&after))
                 .collect(),
             queued: Vec::new(),
-            requeued: if retry && !blocks {
+            requeued: if resume && !blocks {
                 vec![queue]
             } else {
                 Vec::new()
