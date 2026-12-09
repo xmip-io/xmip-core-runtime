@@ -2,27 +2,28 @@
 //! each answered on one of its threads (`plane::workers`) within its counts
 //! — one past them closed as it is accepted and told to the audit once, the
 //! handshake of one taken bounded in all (`tls::bounded`) — and each kept
-//! among its connections until it has ended, so a stop ends every one
-//! reading.
+//! among its connections until it has ended, its end told by its thread
+//! as it comes (`xcore::ending`), so a stop ends every one reading and is
+//! woken as each ends.
 
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-use xcore::lock::Locked;
+use std::time::Instant;
 
 use net::accepting::{Counts, Refused};
+use xcore::ending::Ending;
+use xcore::lock::Locked;
 
 use super::{Serve, WAKE};
 use crate::plane::limits::OPERATE;
-use crate::plane::local::{Acceptor, Cancel};
+use crate::plane::local::{Acceptor, CANCELLED_AGAIN, Cancel};
 use crate::plane::served::{answer, answer_local, noted};
 use crate::plane::workers::Workers;
 
-/// A connection being answered, whether it has ended, and what ends a read
-/// it waits in.
+/// A connection being answered, its end as the thread answering it tells
+/// it, and what ends a read it waits in.
 pub(super) struct Connection {
-    done: Arc<AtomicBool>,
+    done: Arc<Ending>,
     cancel: Option<Cancel>,
 }
 
@@ -59,17 +60,18 @@ fn refused(serve: &Serve, peer: &str, refused: Refused) {
 
 pub(super) type Connections = Arc<Served>;
 
-/// A connection ended: a read it waits in cancelled until it has ended — a
-/// pipe has no timeout to look between — waiting at most [`WAKE`]; one
+/// A connection ended: a read it waits in cancelled, and again each
+/// [`CANCELLED_AGAIN`] until it has ended — a pipe has no timeout to look
+/// between — woken the moment it ends and waiting at most [`WAKE`]; one
 /// that has not by then is left to end alone.
 pub(super) fn ended(connection: &Connection) {
     let until = Instant::now() + WAKE;
-    while !connection.done.load(Ordering::SeqCst) && Instant::now() < until {
+    connection.done.ended_by_asking(until, CANCELLED_AGAIN, || {
         if let Some(cancel) = &connection.cancel {
             cancel.cancel();
         }
-        std::thread::sleep(Duration::from_micros(200));
-    }
+        true
+    });
 }
 
 /// Each connection accepted answered within the listener's counts: one
@@ -111,15 +113,17 @@ pub(super) fn accept_local(acceptor: &Acceptor, serve: &Arc<Serve>, served: &Con
 }
 
 /// `work` answered on one of the listener's threads (`plane::workers`),
-/// and kept among its connections until it has ended.
+/// and kept among its connections until it has ended: told as the work
+/// returns, and as it unwinds. Under the connections' lock from the look
+/// at the ended to the push, so a stop that takes them takes this one too.
 fn answered(served: &Connections, cancel: Option<Cancel>, work: impl FnOnce() + Send + 'static) {
-    let done = Arc::new(AtomicBool::new(false));
-    let ending = Arc::clone(&done);
+    let done = Ending::new();
+    let telling = done.telling();
     let mut connections = served.connections.locked();
-    connections.retain(|connection| !connection.done.load(Ordering::SeqCst));
+    connections.retain(|connection| !connection.done.ended());
     let running = served.workers.run(Box::new(move || {
         work();
-        ending.store(true, Ordering::SeqCst);
+        drop(telling);
     }));
     if running {
         connections.push(Connection { done, cancel });

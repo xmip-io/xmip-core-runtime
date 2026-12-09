@@ -18,6 +18,7 @@
 //! note of 2026-10-05). While it is lost, a read says so rather than wait
 //! on a second try.
 
+use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -33,7 +34,7 @@ use crate::plane::call::PUBLICATION;
 use crate::plane::deadline::{self, Deadline};
 use crate::plane::follow;
 use crate::plane::line::{Reach, host_of};
-use crate::plane::local;
+use crate::plane::local::{self, CANCELLED_AGAIN};
 use crate::plane::shared::Shared;
 
 mod act;
@@ -51,12 +52,8 @@ pub(crate) use cluster::Waited;
 pub use cluster::{Clustered, Follows};
 
 /// How long a drop waits for the follow to end once its read is
-/// cancelled.
+/// cancelled, cancelling it again each [`CANCELLED_AGAIN`].
 const FOLLOW_ENDS: Duration = Duration::from_secs(1);
-
-/// How often a drop cancels the follow's read again while it waits for the
-/// follow to end: a read begun after the cancel before waits on.
-const CANCELLED_AGAIN: Duration = Duration::from_micros(200);
 
 /// How long a connect, a handshake or an answer waits on a node on another
 /// machine.
@@ -93,6 +90,14 @@ pub struct State {
 pub struct Remote {
     shared: Arc<Shared>,
     follow: Mutex<Option<Ends<()>>>,
+}
+
+impl fmt::Debug for Remote {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Remote")
+            .field("address", &self.shared.address)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Remote {
