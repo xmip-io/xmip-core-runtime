@@ -5,8 +5,9 @@
 //! Location's wire as its technology declares it, which no transport does
 //! yet (ADR-0072 Open 1), each data domain kept where [`storage::keeping`]
 //! decides, the one decision a node starts by, and, of a cluster's file,
-//! every crossing the node makes behind the firewall the file names beside
-//! it (`configure::firewall`; ADR-0072, amendment 2026-12-08).
+//! every crossing each of its nodes makes behind the firewall the file names
+//! beside it (`configure::firewall`; ADR-0072, amendment 2026-12-08), and
+//! what the nodes attempted across it, as the publication handed in says.
 
 use std::path::Path;
 
@@ -51,6 +52,7 @@ pub(super) struct Composed {
     pub(super) configuration: XmipConfigurationDocument,
     kept: [(&'static str, Keeping); 3],
     crossings: Result<Vec<Crossing>, String>,
+    attempted: Option<Vec<observe::Crossing>>,
     firewall: Option<Firewall>,
 }
 
@@ -75,11 +77,12 @@ impl Composed {
             configuration,
             kept,
             crossings: Ok(Vec::new()),
+            attempted: None,
             firewall: None,
         })
     }
 
-    /// The same, with every crossing its node makes where `text`, read
+    /// The same, with every crossing each node makes where `text`, read
     /// from `path`, is a cluster's file: behind the firewall the file names
     /// in `[environment]`, read from beside it, where it names one. A node's
     /// own file names no far end, and makes none. Where the firewall's file
@@ -91,14 +94,25 @@ impl Composed {
         if !matches!(configure::document_kind(text), DocumentKind::Cluster) {
             return self;
         }
-        let node = self.configuration.service.node_name.clone();
         let read = firewall::beside(text, path);
         self.crossings = read.and_then(|firewall| {
-            let crossings = firewall::crossings(text, &node, firewall.as_ref())?;
+            let crossings = firewall::every_crossing(text, firewall.as_ref())?;
             self.firewall = firewall;
             Ok(crossings)
         });
         self
+    }
+
+    /// The same, with what the nodes attempted as `publication`, a
+    /// publication's file, says; nothing counted where none is handed in.
+    ///
+    /// # Errors
+    /// Where the publication does not read.
+    pub(super) fn published(mut self, publication: Option<&str>) -> Result<Self, String> {
+        if let Some(text) = publication {
+            self.attempted = Some(observe::Publication::read(text)?.crossings);
+        }
+        Ok(self)
     }
 }
 
@@ -128,5 +142,9 @@ impl Installation for Composed {
 
     fn firewall(&self) -> Option<&Firewall> {
         self.firewall.as_ref()
+    }
+
+    fn attempted(&self) -> Option<&[observe::Crossing]> {
+        self.attempted.as_deref()
     }
 }

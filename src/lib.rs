@@ -33,6 +33,8 @@ pub mod catalogue;
 #[cfg(feature = "node")]
 pub mod configured_subscription;
 #[cfg(feature = "node")]
+pub mod crossed;
+#[cfg(feature = "node")]
 pub mod dead_message;
 pub mod declared;
 #[cfg(feature = "node")]

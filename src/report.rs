@@ -130,6 +130,11 @@ struct Opening {
     program: String,
     #[serde(default)]
     directory: String,
+    /// A publication the surface holds, as its file says it, a node's own
+    /// or its cluster's: what the nodes attempted across the firewall, set
+    /// beside the crossings by the Firewall Report; none counted where none.
+    #[serde(default)]
+    publication: Option<String>,
 }
 
 fn given<'a, Read: Deserialize<'a>>(arguments: &'a str) -> Result<Read, Unanswered> {
@@ -235,7 +240,9 @@ fn open(asked: &Opening, room: usize, audited: Audited<'_>) -> Result<String, Un
         .map_err(|said| refused(format!("{}: {said}", path.display())))?;
     let installation = Composed::of(configuration)
         .map(|composed| composed.crossed(&text, path))
-        .map_err(|said| refused(format!("{}: {said}", path.display())))?;
+        .map_err(|said| refused(format!("{}: {said}", path.display())))?
+        .published(asked.publication.as_deref())
+        .map_err(|said| refused(format!("the publication given does not read: {said}")))?;
     let (answer, took) = listed(|reports| {
         answer::opened(
             reports,

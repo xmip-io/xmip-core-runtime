@@ -217,6 +217,8 @@ pub fn publish(
         claims: lined.claims(),
         lease_nanos: u64::try_from(publisher.send.lease().as_nanos()).unwrap_or(u64::MAX),
     };
+    // What the node attempted rides the Publication (`crate::crossed`).
+    publisher.send.carry_crossed(publisher.storage);
     let (holds, durable) = publisher.storage.publish(publication).map_err(|why| {
         // Nothing it claimed is claimed: the places admitted are free.
         publisher.send.withdrawn(&lined);

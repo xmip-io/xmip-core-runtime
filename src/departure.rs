@@ -58,12 +58,14 @@ use std::cell::Cell;
 use std::io::Read;
 
 use authorize::{Action, Attempt, Decision, authorize};
+use configure::firewall::Direction;
 use context::IdentityFacts;
 use route::Subscriber;
 use transport::Outgoing;
 use transport::error::TransportError;
 use xcore::{clock::between, spent::on_io};
 
+use crate::crossed;
 use crate::generation::ReceivedWork;
 use crate::message_path::Runtime;
 use crate::presenting::Presentation;
@@ -308,14 +310,27 @@ fn depart_one(
     // The send is the payload's I/O, not Xmip's own share
     // (`xcore::spent`): its far end written — synced and renamed into
     // place, for a file — and the Message read back from the Ledger as it
-    // is written.
-    let sent = on_io(|| sending.transport.send_from(&sending.target, outgoing));
+    // is written. Watched for a refusal met on its way: a firewall's, or a
+    // folder's (`transport::refusal`).
+    let send = || on_io(|| sending.transport.send_from(&sending.target, outgoing));
+    let (sent, refused) = transport::refusal::watched(send);
     drop(held);
     // The claim lost while the Message was read, before its first byte
     // went, or what it is sent under never durable: nothing was sent, and
     // nothing more is tried from here.
     if let_go.get() {
         return None;
+    }
+    if let Subscriber::SendPort(port) = &to {
+        let refused = refused && sent.is_err();
+        let attempt = crossed::Attempt {
+            direction: Direction::Outbound,
+            address: &location.address,
+            location: port,
+            refused,
+        };
+        let at = runtime.clock.unix_timestamp_nanos();
+        runtime.send.crossed().attempted(&attempt, at);
     }
     Some(match sent {
         // ADR-0006: what is presented was resolved as the node started,
