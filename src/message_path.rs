@@ -21,9 +21,11 @@ use receive::ReceivedStream;
 use route::{Gathering, Subscription};
 use xaudit::origin::Origin;
 use xcore::{Clock, IdGenerator};
+use xfirewall::Direction;
 
 use crate::arrival::arrive;
 use crate::budget::NodeBudget;
+use crate::crossed;
 use crate::dead_message::Unmatched;
 use crate::ledger::{self, Published};
 use crate::outcome::Arrived;
@@ -187,6 +189,15 @@ pub fn carry(
     // and its Journeys (the owner, 2026-10-03).
     let statement = persist::storage::statement(runtime.storage);
     let runtime = &runtime.over(&statement);
+    // What reached the node crossed the firewall: one attempt let through.
+    let attempt = crossed::Attempt {
+        direction: Direction::Inbound,
+        address: &received.source_uri,
+        location: &gate.location,
+        refused: false,
+    };
+    let at = runtime.clock.unix_timestamp_nanos();
+    runtime.send.crossed().attempted(&attempt, at);
     let (arrived, published) = published(runtime, pickup, gate, arrive(runtime, gate, received));
     let Some(Published {
         journeys,

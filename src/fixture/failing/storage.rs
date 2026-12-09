@@ -302,6 +302,17 @@ impl XmipStorage for Failing {
         self.beneath.read_members()
     }
 
+    fn write_crossings(
+        &self,
+        crossings: &[persist::storage::CrossingRecord],
+    ) -> Result<(), PersistError> {
+        self.beneath.write_crossings(crossings)
+    }
+
+    fn read_crossings(&self) -> Result<Vec<persist::storage::CrossingRecord>, PersistError> {
+        self.beneath.read_crossings()
+    }
+
     fn ask_act(&self, act: &ActRecord) -> Result<ActRecord, PersistError> {
         self.beneath.ask_act(act)
     }

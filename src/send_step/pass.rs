@@ -299,6 +299,8 @@ fn written(
         kept_for_nanos: None,
     };
     departure.work.journey = journey;
+    // What the node attempted rides the hand-on (`crate::crossed`).
+    runtime.send.carry_crossed(runtime.storage.as_ref());
     match runtime.storage.hand_on(hand_on) {
         Ok((taken, handed)) => Ok(taken.then_some(handed)),
         Err(error) => Err(format!(

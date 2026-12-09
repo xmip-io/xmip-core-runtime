@@ -130,6 +130,7 @@ use xcore::wake::Wake;
 use xcore::{Clock, IdGenerator, JourneyId};
 
 use crate::budget::Lane;
+use crate::crossed::Crossed;
 use crate::departure::Progress;
 use crate::generation::ReceivedWork;
 use crate::outcome::Measured;
@@ -336,6 +337,9 @@ pub struct SendStep {
     /// (ADR-0068, amendment 2026-11-15); a wait the operating system makes,
     /// and a span only reported, read `Instant`.
     clock: Arc<dyn Clock>,
+    /// What the node attempted across the firewall, its sends and its
+    /// arrivals alike, carried with the commits it makes (`crate::crossed`).
+    crossed: Crossed,
 }
 
 #[derive(Default)]
@@ -492,6 +496,7 @@ impl SendStep {
             // the same write does not wake it (`persist::storage::Waiter`).
             watch: QueueWatch::of(node),
             heads: Mutex::default(),
+            crossed: Crossed::new(node),
         }
     }
 
@@ -855,6 +860,18 @@ impl SendStep {
     #[must_use]
     pub fn node(&self) -> &str {
         &self.node
+    }
+
+    /// What the node attempted across the firewall (`crate::crossed`).
+    #[must_use]
+    pub const fn crossed(&self) -> &Crossed {
+        &self.crossed
+    }
+
+    /// What the node attempted, carried with the commit the caller makes
+    /// next over `storage`, on the step's Clock ([`Crossed::carried`]).
+    pub fn carry_crossed(&self, storage: &dyn XmipStorage) {
+        self.crossed.carried(storage, self.clock.monotonic_nanos());
     }
 }
 

@@ -256,6 +256,10 @@ impl Running {
         for instances in self.work.published() {
             snapshot.record_work_process_instances(instances);
         }
+        // What it attempted across the firewall (`crate::crossed`).
+        for crossing in self.send.crossed().published() {
+            snapshot.record_crossing(crossing);
+        }
         self.count(&mut snapshot, &node, now);
         self.pressure(&mut snapshot, &node, (now, sustained));
         snapshot
