@@ -150,11 +150,7 @@ const WHOLE: Whole = Whole {
     titled: |cluster| format!("Cluster {cluster}, read whole"),
     lines: |cluster, _| {
         let read = Finding::evidence("Read whole.", Vec::new());
-        Ok(vec![Line::found(
-            "cluster.xmip",
-            cluster.len().to_string(),
-            &read,
-        )])
+        Ok(vec![Line::found("file", cluster.len().to_string(), &read)])
     },
 };
 
@@ -174,15 +170,9 @@ fn a_carried_report_reading_a_clusters_file_whole_is_handed_it_and_refuses_a_nod
     }))
     .expect("opened");
     let file = std::fs::read_to_string(&cluster.path).expect("the cluster's file");
-    assert_eq!(
-        answer["rows"][0]["detail"],
-        file.len().to_string(),
-        "{answer}"
-    );
-    assert_eq!(
-        answer["title"],
-        format!("Cluster {}, read whole", cluster.name)
-    );
+    assert_eq!(answer["rows"][0]["detail"], file.len().to_string());
+    let title = format!("Cluster {}, read whole", cluster.name);
+    assert_eq!(answer["title"], title);
     let own = written(&folder, &node_text(""));
     let Err(Unanswered::Refused(refused)) = opened(&json!({
         "report": WHOLE.name, "configuration": own, "program": "xmip", "directory": directory,
