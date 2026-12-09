@@ -5,24 +5,25 @@
 
 use std::sync::Arc;
 
-use node::Stage;
+use node::artifact::{self, ArtifactKind};
 use route::Subscriber;
 
 use super::SendStep;
 use crate::scope_pause::ScopePause;
 
 impl SendStep {
-    /// Whether what is bound for `to` is held: its Send Port, or a scope
-    /// above it on this node, is paused.
+    /// Whether what is bound for `to` is held: its Send Port, a scope above
+    /// it on this node or the send stage whole is paused, its scope by kind
+    /// and name (ADR-0027, amendment 2026-12-09).
     pub(crate) fn held(&self, to: &Subscriber) -> bool {
-        self.pause.get().is_some_and(|pause| {
-            pause.holds(&format!(
-                "{}/{}/{}",
-                self.node,
-                Stage::Send.name(),
-                to.name()
-            ))
-        })
+        let kind = match to {
+            Subscriber::SendPort(_) => ArtifactKind::SendPort,
+            Subscriber::SendGroup(_) => ArtifactKind::SendPortGroup,
+            Subscriber::WorkProcess(_) => ArtifactKind::WorkProcess,
+        };
+        self.pause
+            .get()
+            .is_some_and(|pause| pause.holds(&artifact::beneath(&self.node, kind, to.name())))
     }
 
     /// The node's scope pause, once the node handed it over: what its

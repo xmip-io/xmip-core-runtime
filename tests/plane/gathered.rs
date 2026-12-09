@@ -116,10 +116,10 @@ fn until(
 #[test]
 fn a_gatherer_hears_every_member_at_once_and_again_as_each_publishes() {
     let authority = Authority::new();
-    let (first, a, first_surface) = serving(&authority, 0, "receive/Orders");
-    let (_board, b, second_surface) = serving(&authority, 1, "receive/Invoices");
+    let (first, a, first_surface) = serving(&authority, 0, "ReceiveLocation/Orders");
+    let (_board, b, second_surface) = serving(&authority, 1, "ReceiveLocation/Invoices");
     let itself = Arc::new(Board::default());
-    itself.post(published(2, "receive/Claims"));
+    itself.post(published(2, "ReceiveLocation/Claims"));
     let root = test_cluster().scope();
     let (one, two, three) = (
         member(0, Some(a.address())),
@@ -157,9 +157,9 @@ fn a_gatherer_hears_every_member_at_once_and_again_as_each_publishes() {
         )
     );
     for (place, published) in [
-        (0, "receive/Orders"),
-        (1, "receive/Invoices"),
-        (2, "receive/Claims"),
+        (0, "ReceiveLocation/Orders"),
+        (1, "ReceiveLocation/Invoices"),
+        (2, "ReceiveLocation/Claims"),
     ] {
         assert!(leaf(&view, place, published).is_some(), "{place}");
         let reached = leaf(&view, place, "reached").expect("its reach said");
@@ -177,17 +177,18 @@ fn a_gatherer_hears_every_member_at_once_and_again_as_each_publishes() {
     assert_eq!(receiving.roles, "receiving", "by what it declares");
 
     let posted = Instant::now();
-    first.post(published(0, "receive/Returns"));
-    itself.post(published(2, "receive/Refunds"));
+    first.post(published(0, "ReceiveLocation/Returns"));
+    itself.post(published(2, "ReceiveLocation/Refunds"));
     let told = until(&gatherer, view, |one| {
-        leaf(one, 0, "receive/Returns").is_some() && leaf(one, 2, "receive/Refunds").is_some()
+        leaf(one, 0, "ReceiveLocation/Returns").is_some()
+            && leaf(one, 2, "ReceiveLocation/Refunds").is_some()
     });
     assert!(
-        leaf(&told, 0, "receive/Returns").is_some(),
+        leaf(&told, 0, "ReceiveLocation/Returns").is_some(),
         "heard as it published, told and never asked"
     );
     assert!(
-        leaf(&told, 2, "receive/Refunds").is_some(),
+        leaf(&told, 2, "ReceiveLocation/Refunds").is_some(),
         "its own publication heard in process as it posted"
     );
     assert!(
@@ -200,7 +201,7 @@ fn a_gatherer_hears_every_member_at_once_and_again_as_each_publishes() {
 #[test]
 fn a_member_lost_or_out_of_reach_does_not_answer_and_one_stopped_in_order_says_so() {
     let authority = Authority::new();
-    let (_board, mut listener, surface) = serving(&authority, 0, "receive/Orders");
+    let (_board, mut listener, surface) = serving(&authority, 0, "ReceiveLocation/Orders");
     let root = test_cluster().scope();
     let (followed, unreached) = (member(0, Some(listener.address())), member(1, None));
     let stopped = Member {
@@ -242,7 +243,7 @@ fn a_member_lost_or_out_of_reach_does_not_answer_and_one_stopped_in_order_says_s
         reached.evidence
     );
     assert!(
-        leaf(&lost, 0, "receive/Orders").is_none(),
+        leaf(&lost, 0, "ReceiveLocation/Orders").is_none(),
         "nothing else of a member that does not answer"
     );
 }
@@ -270,7 +271,7 @@ fn a_membership_that_cannot_be_read_follows_nothing_and_says_why() {
 #[test]
 fn a_gatherer_ends_at_once_and_leaves_the_surface_it_shared_working() {
     let authority = Authority::new();
-    let (_board, listener, surface) = serving(&authority, 0, "receive/Orders");
+    let (_board, listener, surface) = serving(&authority, 0, "ReceiveLocation/Orders");
     let root = test_cluster().scope();
     let only = member(0, Some(listener.address()));
     let shared = Arc::clone(&surface) as Arc<dyn Follow>;
@@ -295,7 +296,7 @@ fn a_gatherer_ends_at_once_and_leaves_the_surface_it_shared_working() {
 #[test]
 fn a_wait_on_the_views_ends_at_once_when_woken_and_stopped() {
     let itself = Arc::new(Board::default());
-    itself.post(published(0, "receive/Orders"));
+    itself.post(published(0, "ReceiveLocation/Orders"));
     let only = member(0, None);
     let reach = reaching(vec![(
         only.clone(),

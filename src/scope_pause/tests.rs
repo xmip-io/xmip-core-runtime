@@ -18,9 +18,9 @@ fn node() -> String {
 /// Process `Approval`, each taking work.
 fn opened(storage: &Arc<dyn XmipStorage>, node: &str) -> Arc<ScopePause> {
     let works = vec![
-        format!("{node}/receive/In"),
-        format!("{node}/send/Out"),
-        format!("{node}/process/Approval"),
+        format!("{node}/ReceivePort/Orders/ReceiveLocation/In"),
+        format!("{node}/SendPort/Out"),
+        format!("{node}/WorkProcess/Approval"),
     ];
     ScopePause::open(node, works, Arc::clone(storage), None).expect("opened")
 }
@@ -37,9 +37,9 @@ fn a_paused_scope_holds_itself_and_what_is_beneath_it_until_it_is_resumed() {
     let node = format!("{}-held", node());
     let pause = opened(storage, &node);
     let (send, port, location) = (
-        format!("{node}/send"),
-        format!("{node}/send/Out"),
-        format!("{node}/receive/In"),
+        format!("{node}/SendPort"),
+        format!("{node}/SendPort/Out"),
+        format!("{node}/ReceivePort/Orders/ReceiveLocation/In"),
     );
     assert!(!pause.holds(&port), "nothing paused");
 
@@ -78,7 +78,7 @@ fn a_pause_asked_of_its_node_by_its_type_is_taken_by_the_one_apply() {
         expected: String::new(),
         who: "CN=operator".to_string(),
     };
-    let location = format!("{node}/receive/In");
+    let location = format!("{node}/ReceivePort/Orders/ReceiveLocation/In");
 
     let paused = apply(&order(&NODE, &node, 0));
     assert!(matches!(paused, Applied::Taken(_)), "{paused:?}");
@@ -89,7 +89,7 @@ fn a_pause_asked_of_its_node_by_its_type_is_taken_by_the_one_apply() {
 
     let paused = apply(&order(&RECEIVE_LOCATION, &location, 0));
     assert!(matches!(paused, Applied::Taken(_)), "{paused:?}");
-    assert!(pause.holds(&location) && !pause.holds(&format!("{node}/send/Out")));
+    assert!(pause.holds(&location) && !pause.holds(&format!("{node}/SendPort/Out")));
     let resumed = apply(&order(&RECEIVE_LOCATION, &location, 1));
     assert!(matches!(resumed, Applied::Taken(_)), "{resumed:?}");
 
@@ -106,7 +106,7 @@ fn a_pause_asked_of_its_node_by_its_type_is_taken_by_the_one_apply() {
 fn a_pause_survives_a_restart_of_the_node() {
     let storage = crate::ledger::in_memory();
     let node = format!("{}-restart", node());
-    let location = format!("{node}/receive/In");
+    let location = format!("{node}/ReceivePort/Orders/ReceiveLocation/In");
     let before = opened(storage, &node);
     act(&before, &location, Act::Pause, "alice").expect("paused");
     drop(before);
@@ -145,10 +145,40 @@ fn a_scope_holding_no_work_another_nodes_and_an_act_its_type_does_not_take_are_r
     assert!(as_port.contains("is a node, not a Send Port"), "{as_port}");
 
     act(&pause, &node, Act::Pause, "alice").expect("paused");
-    let beneath =
-        act(&pause, &format!("{node}/send/Out"), Act::Resume, "alice").expect_err("refused");
+    let beneath = act(
+        &pause,
+        &format!("{node}/SendPort/Out"),
+        Act::Resume,
+        "alice",
+    )
+    .expect_err("refused");
     assert!(beneath.contains("resume that"), "{beneath}");
     act(&pause, &node, Act::Resume, "alice").expect("resumed");
+}
+
+/// A stage is paused where it begins, by any kind on it, and holds every
+/// one of its kind on the node (`node::Scope::holds`; ADR-0027, amendment
+/// 2026-12-09); a Receive Location is found by the scope its node started
+/// it at, beneath its Receive Port.
+#[test]
+fn a_stage_paused_where_it_begins_holds_every_kind_on_it() {
+    let storage = crate::ledger::in_memory();
+    let node = format!("{}-stage", node());
+    let pause = opened(storage, &node);
+    let location = format!("{node}/ReceivePort/Orders/ReceiveLocation/In");
+    assert_eq!(pause.received_at("In"), Some(location.as_str()));
+    assert_eq!(pause.received_at("Out"), None);
+
+    let receive = format!("{node}/ReceiveLocation");
+    assert_eq!(
+        held(&receive).map(|is| is.number),
+        Some(action::STAGE.number)
+    );
+    act(&pause, &receive, Act::Pause, "alice").expect("paused");
+    assert!(pause.holds(&location), "a Location beneath its Port");
+    assert!(!pause.holds(&format!("{node}/SendPort/Out")));
+    act(&pause, &receive, Act::Resume, "alice").expect("resumed");
+    assert!(!pause.holds(&location));
 }
 
 #[test]
@@ -162,7 +192,7 @@ fn a_pause_storage_did_not_take_changes_nothing() {
     let failed = act(&pause, &node, Act::Pause, "alice").expect_err("not taken");
     assert!(failed.starts_with("FAILED"), "{failed}");
     assert!(pause.paused().is_empty(), "nothing changed");
-    assert!(!pause.holds(&format!("{node}/send/Out")));
+    assert!(!pause.holds(&format!("{node}/SendPort/Out")));
 }
 
 /// Paused is a mood (ADR-0052 clause 4): the scope paused, and what takes
@@ -174,16 +204,21 @@ fn a_paused_scope_and_what_it_holds_are_published_paused() {
     let node = format!("{}-published", node());
     let pause = opened(storage, &node);
     let fine = || (Health::Fine, "started at tcp://here".to_string());
-    act(&pause, &format!("{node}/send"), Act::Pause, "alice").expect("paused");
+    act(&pause, &format!("{node}/SendPort"), Act::Pause, "alice").expect("paused");
 
-    let (port, evidence) = pause.over(&format!("{node}/send/Out"), fine());
+    let (port, evidence) = pause.over(&format!("{node}/SendPort/Out"), fine());
     assert_eq!(port, Health::Paused);
     assert!(evidence.starts_with("held: "), "{evidence}");
     assert!(evidence.ends_with("started at tcp://here"), "{evidence}");
-    let (location, _) = pause.over(&format!("{node}/send/Out/Primary"), fine());
+    let (location, _) = pause.over(&format!("{node}/SendPort/Out/SendLocation/Primary"), fine());
     assert_eq!(location, Health::Paused, "a Send Location beneath its Port");
     assert_eq!(
-        pause.over(&format!("{node}/receive/In"), fine()).0,
+        pause
+            .over(
+                &format!("{node}/ReceivePort/Orders/ReceiveLocation/In"),
+                fine()
+            )
+            .0,
         Health::Fine
     );
     assert_eq!(
@@ -192,7 +227,7 @@ fn a_paused_scope_and_what_it_holds_are_published_paused() {
     );
     let stages = pause.stages();
     assert_eq!(stages.len(), 1, "{stages:?}");
-    assert_eq!(stages[0].0, format!("{node}/send"));
+    assert_eq!(stages[0].0, format!("{node}/SendPort"));
     assert_eq!(stages[0].1, Health::Paused);
     assert!(
         stages[0].2.starts_with("paused by alice"),
@@ -200,9 +235,9 @@ fn a_paused_scope_and_what_it_holds_are_published_paused() {
         stages[0]
     );
 
-    act(&pause, &format!("{node}/send"), Act::Resume, "alice").expect("resumed");
+    act(&pause, &format!("{node}/SendPort"), Act::Resume, "alice").expect("resumed");
     assert_eq!(
-        pause.over(&format!("{node}/send/Out"), fine()).0,
+        pause.over(&format!("{node}/SendPort/Out"), fine()).0,
         Health::Fine
     );
     assert!(pause.stages().is_empty());

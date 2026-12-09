@@ -30,7 +30,7 @@ fn a_paused_send_stage_takes_no_new_work_and_its_resume_sends_what_waited() {
     let path = written(&folder, &node(&receive, &far_address));
     let running = started(path_text(&path), || linked(&path)).expect("the node starts");
     let (_, scope) = first();
-    let (send, port) = (format!("{scope}/send"), format!("{scope}/send/Out"));
+    let (send, port) = (format!("{scope}/SendPort"), format!("{scope}/SendPort/Out"));
 
     let said = running
         .pause()

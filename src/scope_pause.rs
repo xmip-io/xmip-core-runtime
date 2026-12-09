@@ -8,8 +8,9 @@
 //! amendment 2026-12-09) — found by its place (`observe::held`), and this
 //! one pause holds them all.
 //!
-//! **A paused scope takes no new work.** A scope is held where it, or a
-//! scope above it up to its node, is paused ([`ScopePause::holds`]); each
+//! **A paused scope takes no new work.** A scope is held where it, a
+//! scope above it up to its node, or its stage whole is paused
+//! (`node::Scope::holds`, [`ScopePause::holds`]); each
 //! step asks its own node's pause, handed to it as the node starts
 //! ([`ScopePause::links`]), never one found by its name. A Receive Location
 //! held asks its transport for nothing, so what arrives stays at its far
@@ -22,9 +23,11 @@
 //! A resume lets each go on at once: a Location's rest is ended, and the
 //! send and Work Process steps read each queue they take from.
 //!
-//! **Only a scope that holds work is paused**: the node, its receive, send
-//! or process stage, or a Receive Location, Send Port or Work Process it
-//! runs ([`ScopePause::open`]'s `works`). Any other — a leaf the node
+//! **Only a scope that holds work is paused**: the node; its receive, send
+//! or process stage, named where it begins, `<node>/SendPort`
+//! (`node::Scope::whole_stage`; ADR-0027, amendment 2026-12-09); or a
+//! Receive Location, Send Port or Work Process it runs, each by kind and
+//! name ([`ScopePause::open`]'s `works`). Any other — a leaf the node
 //! publishes of itself, a scope on another node — is refused in words. A
 //! resume is taken for any scope paused, whatever it holds now.
 //!
@@ -46,6 +49,7 @@ use codec::cursor::Cursor;
 use codec::field::{read_text, text};
 use codec::form::{Form, from_numbered, numbered};
 use codec::writer::ByteWriter;
+use node::artifact::{self, ArtifactKind};
 use node::{Scope, Stage};
 use observe::{Health, held, now_unix_nanos};
 use persist::storage::{AdministrationKind, AdministrationRecord, XmipStorage, named};
@@ -165,11 +169,23 @@ impl ScopePause {
         let _ = self.steps.set((Arc::downgrade(send), Arc::downgrade(work)));
     }
 
-    /// Whether `scope` is held: it, or a scope above it, is paused. Nothing
-    /// is looked through while nothing is paused.
+    /// Whether `scope` is held: it, a scope above it or its stage whole is
+    /// paused. Nothing is looked through while nothing is paused.
     #[must_use]
     pub fn holds(&self, scope: &str) -> bool {
         self.count.load(Ordering::Acquire) > 0 && self.holding(scope).is_some()
+    }
+
+    /// Where the Receive Location `name` takes work on the node: its scope
+    /// as the node started it, beneath its Receive Port or alone
+    /// (`ExecutionTree::scoped`); `None` for a Location it does not run.
+    #[must_use]
+    pub fn received_at(&self, name: &str) -> Option<&str> {
+        self.works.iter().map(String::as_str).find(|work| {
+            artifact::artifacts(work).last().is_some_and(|last| {
+                last.kind == ArtifactKind::ReceiveLocation && last.name() == name
+            })
+        })
     }
 
     /// `nudge` told whenever a scope is resumed: a Location's rest while
@@ -196,13 +212,14 @@ impl ScopePause {
         self.lock().clone()
     }
 
-    /// The pause holding `scope`: the topmost paused at or above it.
+    /// The pause holding `scope`: the topmost paused at or above it, or its
+    /// stage whole.
     #[must_use]
     pub fn holding(&self, scope: &str) -> Option<Paused> {
         let within = Scope::new(scope);
         self.lock()
             .iter()
-            .filter(|paused| Scope::new(&paused.scope).contains(within))
+            .filter(|paused| Scope::new(&paused.scope).holds(within))
             .min_by_key(|paused| Scope::new(&paused.scope).segments().count())
             .cloned()
     }
@@ -242,16 +259,12 @@ impl ScopePause {
                 return Ok(format!("{scope} was already paused by {}", paused[at].by));
             }
             (Act::Pause, None) => {
-                if !self
-                    .works
-                    .iter()
-                    .any(|work| within.contains(Scope::new(work)))
-                {
+                if !self.works.iter().any(|work| within.holds(Scope::new(work))) {
                     return Err(format!(
-                        "REFUSED: nothing at or beneath {scope} takes work on {}: the node, its \
-                         receive, send or process stage, or a Receive Location, Send Port or \
-                         Work Process it runs is paused",
-                        self.node
+                        "REFUSED: nothing at or beneath {scope} takes work on {}: the node, a \
+                         stage where it begins, {}/SendPort, or a Receive Location, Send Port \
+                         or Work Process it runs is paused",
+                        self.node, self.node
                     ));
                 }
                 paused.push(Paused {

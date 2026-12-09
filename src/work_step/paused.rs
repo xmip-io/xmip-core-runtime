@@ -5,21 +5,22 @@
 
 use std::sync::Arc;
 
-use node::Stage;
+use node::artifact::{self, ArtifactKind};
 
 use super::WorkStep;
 use crate::scope_pause::ScopePause;
 
 impl WorkStep {
-    /// Whether the Work Process at `at` is held: it, or a scope above it
-    /// on this node, is paused.
+    /// Whether the Work Process at `at` is held: it, a scope above it on
+    /// this node or the process stage whole is paused, its scope
+    /// `<node>/WorkProcess/<name>` (ADR-0027, amendment 2026-12-09).
     pub(super) fn paused_at(&self, at: usize) -> bool {
+        let process = &self.running[at].name;
         self.pause.get().is_some_and(|pause| {
-            pause.holds(&format!(
-                "{}/{}/{}",
-                self.node,
-                Stage::Process.name(),
-                self.running[at].name
+            pause.holds(&artifact::beneath(
+                &self.node,
+                ArtifactKind::WorkProcess,
+                process,
             ))
         })
     }

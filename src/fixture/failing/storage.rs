@@ -213,6 +213,10 @@ impl XmipStorage for Failing {
         self.beneath.read_instance_key(correlation)
     }
 
+    fn read_hop(&self, hop: u128) -> Result<Option<persist::storage::HopRecord>, PersistError> {
+        self.beneath.read_hop(hop)
+    }
+
     /// Asked, counted and timed; and, taken, when it was answered by its
     /// Journey — once durable, as every hand-on answers.
     fn hand_on(&self, hand_on: HandOn) -> Result<(bool, Durable), PersistError> {

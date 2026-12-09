@@ -6,10 +6,12 @@
 use std::sync::Arc;
 
 use node::Stage;
+use node::artifact::{self, ArtifactKind};
 use xcore::Clock;
 
 use crate::budget::Ceiling;
 use crate::configured_subscription::ConfiguredSubscription;
+use crate::execution_tree::ExecutionTree;
 use crate::linked::Linked;
 use crate::pickup::Pickup;
 use crate::receiving::Receiving;
@@ -22,24 +24,30 @@ use crate::storage::Reached;
 use crate::work_step::WorkStep;
 
 /// What an operator pauses on the node: the scopes that take work on it —
-/// each Receive Location, Send Port and Work Process it runs — and what was
-/// paused there before, read back from `storage`; the node's `send` and
-/// `work` steps keep to it.
+/// each Receive Location, Send Port and Work Process it runs, by kind and
+/// name where `tree` publishes it (`ExecutionTree::scoped`; ADR-0027,
+/// amendment 2026-12-09) — and what was paused there before, read back from
+/// `storage`; the node's `send` and `work` steps keep to it.
 pub(super) fn paused(
     scope: &str,
-    (receiving, sends): (&[Receiving], &Sends),
+    (receiving, sends, tree): (&[Receiving], &Sends, &ExecutionTree),
     (send, work): (&Arc<SendStep>, &Arc<WorkStep>),
     (storage, linked): (&Reached, &Linked),
 ) -> Result<Arc<ScopePause>, Refusal> {
-    let at = |stage: Stage, name: &str| format!("{scope}/{}/{name}", stage.name());
+    let at = |beneath: String| format!("{scope}/{beneath}");
     let works = receiving
         .iter()
-        .map(|one| at(Stage::Receive, &one.configured.name))
-        .chain(sends.served().iter().map(|to| at(Stage::Send, to.name())))
+        .map(|one| at(tree.scoped(Stage::Receive, &one.configured.name)))
+        .chain(
+            sends
+                .served()
+                .iter()
+                .map(|to| at(artifact::relative(ArtifactKind::SendPort, to.name()))),
+        )
         .chain(
             work.running()
                 .iter()
-                .map(|one| at(Stage::Process, &one.name)),
+                .map(|one| at(tree.scoped(Stage::Process, &one.name))),
         )
         .collect();
     let storage = Arc::clone(storage.storage());

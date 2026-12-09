@@ -145,11 +145,10 @@ impl Running {
         let (send, work) = steps(&tree, &scope, (&storage, &linked), (running, &clock));
         let pause = paused(
             &scope,
-            (&receiving, &sends),
+            (&receiving, &sends, &tree),
             (&send, &work),
             (&storage, &linked),
         )?;
-        let stopping = Arc::new(Stopping::default());
         let received = receiving.iter().map(|one| one.configured.name.as_str());
         let tally = Arc::new(Tally::of(received, &tree.subscriptions));
         let budget = Arc::new(NodeBudget::of(&tree.tuning));
@@ -183,7 +182,7 @@ impl Running {
             locations,
             delivered,
             not_started,
-            stopping,
+            stopping: Arc::new(Stopping::default()),
             served: Some(served),
             serving: None,
             tally,
@@ -309,8 +308,9 @@ fn opened(
 }
 
 /// The node's send step, registered for the operate library, and its work
-/// step over the Work Processes `running` opened, both over `storage`, each
-/// step's decisions — scans, timers, leases, retries due — on `clock`.
+/// step over the Work Processes `running` opened, its Locations' Instances
+/// listed beside theirs (open problem 445), both over `storage`, each step's
+/// decisions — scans, timers, leases, retries due — on `clock`.
 fn steps(
     tree: &ExecutionTree,
     scope: &str,
@@ -332,7 +332,7 @@ fn steps(
         linked.audit.clone(),
         running,
     );
-    let work = Arc::new(work.timed_by(Arc::clone(clock)));
+    let work = Arc::new(work.timed_by(Arc::clone(clock)).locating(tree));
     WorkStep::register(&work);
     (send, work)
 }
@@ -382,7 +382,7 @@ fn locations(receiving: &[Receiving], sends: &Sends, tree: &ExecutionTree) -> Ve
     let at = |stage: Stage, configured: &ConfiguredLocation| {
         (
             stage,
-            tree.beneath(stage, &configured.name),
+            tree.scoped(stage, &configured.name),
             configured.clone(),
             tree.lane(stage, &configured.name),
         )

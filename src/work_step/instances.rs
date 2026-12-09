@@ -17,10 +17,13 @@
 //! a publication every quarter second costs no read of the Ledger; the
 //! failed Messages read again once a scan, or at once after a turn here
 //! failed or an operator acted. An Instance another node turned is in that
-//! node's publication, and a cluster's merges them.
+//! node's publication, and a cluster's merges them. Each says its path,
+//! where the Messages it handled went (`super::path`): read with it from
+//! the Ledger, and in a publication once a scan while it settles.
 
 use std::collections::BTreeMap;
 
+use observe::work_process_instance::InstanceKind;
 use observe::{InstanceHandled, WorkProcessInstance, WorkProcessInstances};
 use persist::storage::{Ask, InstanceRecord, InstanceWrite, Query};
 use process::{Instance, State, form};
@@ -30,6 +33,7 @@ use xcore::{JourneyId, MessageId};
 
 use super::WorkStep;
 use super::keys::shown;
+use super::path::settling;
 use super::running::Running;
 use crate::send_step::{FAILED_WINDOW, FailedMessage};
 
@@ -54,6 +58,9 @@ pub(super) struct Window {
     /// The Messages that failed in its queue, as last read, and when, on
     /// the step's clock; none where they are to be read again.
     failed: Option<(i128, u64, Vec<observe::FailedMessage>)>,
+    /// When the paths of its Instances that settle were last read, on the
+    /// step's clock; none where they are to be read again.
+    paths: Option<i128>,
 }
 
 impl WorkStep {
@@ -75,7 +82,9 @@ impl WorkStep {
         let (count, failed) = self.read_failed(running, most)?;
         Ok(WorkProcessInstances {
             node: self.node.clone(),
+            kind: InstanceKind::WorkProcess,
             work_process: running.name.clone(),
+            port: String::new(),
             instances,
             failed_count: count,
             failed,
@@ -83,21 +92,25 @@ impl WorkStep {
     }
 
     /// What this node publishes of every Work Process it runs: the newest
-    /// Instances it knows and the Messages that failed in its queue. One a
-    /// read of the Ledger did not answer for is published as it was.
+    /// Instances it knows and the Messages that failed in its queue; and of
+    /// every Receive Location and Send Location it runs, the newest Instances.
+    /// One a read of the Ledger did not answer for is published as it was.
     #[must_use]
     pub fn published(&self) -> Vec<WorkProcessInstances> {
         let now = self.clock.monotonic_nanos();
         let mut published = Vec::with_capacity(self.running.len());
         for (at, running) in self.running.iter().enumerate() {
-            let (read, stale) = {
+            let (read, stale, moved) = {
                 let windows = self.windows.locked();
                 let window = &windows[at];
                 let stale = window
                     .failed
                     .as_ref()
                     .is_none_or(|(when, _, _)| now - when >= nanos(self.scan));
-                (window.read, stale)
+                let moved = window
+                    .paths
+                    .is_none_or(|when| now - when >= nanos(self.scan));
+                (window.read, stale, moved)
             };
             let window = INSTANCE_WINDOW.try_into().unwrap_or(u32::MAX);
             let instances = (!read)
@@ -121,20 +134,28 @@ impl WorkStep {
                 kept.failed = Some((now, count, failed));
             }
             let mut instances: Vec<WorkProcessInstance> = kept.seen.values().cloned().collect();
-            instances.sort_by_key(|one| std::cmp::Reverse(one.updated_unix_nanos));
             let (failed_count, failed) = kept
                 .failed
                 .as_ref()
                 .map(|(_, count, failed)| (*count, failed.clone()))
                 .unwrap_or_default();
+            drop(windows);
+            if moved {
+                self.paths_settled(at, &mut instances, now);
+            }
+            instances.sort_by_key(|one| std::cmp::Reverse(one.updated_unix_nanos));
             published.push(WorkProcessInstances {
                 node: self.node.clone(),
+                kind: InstanceKind::WorkProcess,
                 work_process: running.name.clone(),
+                port: String::new(),
                 instances,
                 failed_count,
                 failed,
             });
         }
+        // Beside them, its Receive Locations' and Send Locations' (`located`).
+        published.extend(self.located_published());
         published
     }
 
@@ -159,6 +180,12 @@ impl WorkStep {
             if described.state == "failed" {
                 window.failed = None;
             }
+            // Its path is kept as last read and read again at the next
+            // publication: the turn moved it.
+            if let Some(known) = window.seen.get(&described.instance) {
+                described.path.clone_from(&known.path);
+            }
+            window.paths = None;
             window.seen.insert(described.instance.clone(), described);
         }
         while window.seen.len() > INSTANCE_WINDOW {
@@ -184,6 +211,29 @@ impl WorkStep {
 
     fn place_of(&self, running: &Running) -> Option<usize> {
         self.running.iter().position(|one| one.name == running.name)
+    }
+
+    /// The paths of `instances`, the window at `at`'s, read again where
+    /// they settle, and kept in the window; one Xmip Storage did not answer
+    /// for is published as it was, and read again at the next scan.
+    fn paths_settled(&self, at: usize, instances: &mut [WorkProcessInstance], now: i128) {
+        let wall = i64::try_from(self.clock.unix_timestamp_nanos()).unwrap_or(i64::MAX);
+        let mut read = Vec::new();
+        for instance in instances.iter_mut().filter(|one| settling(one, wall)) {
+            let Ok(path) = self.path_of(instance) else {
+                break;
+            };
+            instance.path = path;
+            read.push((instance.instance.clone(), instance.path.clone()));
+        }
+        let mut windows = self.windows.locked();
+        let window = &mut windows[at];
+        for (id, path) in read {
+            if let Some(kept) = window.seen.get_mut(&id) {
+                kept.path = path;
+            }
+        }
+        window.paths = Some(now);
     }
 
     /// The newest `most` Instances of `running`, read from the Ledger.
@@ -212,7 +262,8 @@ impl WorkStep {
                 .storage
                 .read_instance(id)
                 .map_err(|why| unanswered(&why))?;
-            if let Some(described) = record.and_then(|record| described(running, &record)) {
+            if let Some(mut described) = record.and_then(|record| described(running, &record)) {
+                described.path = self.path_of(&described)?;
                 instances.push(described);
             }
         }
@@ -313,7 +364,7 @@ pub fn described(running: &Running, record: &InstanceRecord) -> Option<WorkProce
             })
             .collect(),
         earlier: instance.earlier,
-        turns: record.turns,
+        path: Vec::new(),
         updated_unix_nanos: i64::try_from(record.updated_unix_nanos).unwrap_or(i64::MAX),
         started_unix_nanos: saturated(instance.started_unix_nanos),
         stopped_unix_nanos: stopped,

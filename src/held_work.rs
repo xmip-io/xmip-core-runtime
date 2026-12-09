@@ -127,6 +127,7 @@ pub fn pick_up(runtime: &Runtime<'_>, pickup: &Pickup, released: &Released) -> R
         waits: None,
         kept_for_nanos: sent_here
             .then(|| u64::try_from(step.lease().as_nanos()).unwrap_or(u64::MAX)),
+        hop: None,
     };
     let not_moved = |why: String| {
         step.withdraw(lane, usize::from(sent_here));

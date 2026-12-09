@@ -121,6 +121,21 @@ fn an_order_loops_back_to_its_wait_counting_its_deliveries_in_its_own_values() {
             done.history.last().map(|entry| entry.at_unix_nanos),
             "stopped at the last Message it handled"
         );
+        let path: Vec<(&str, &str)> = done
+            .path
+            .iter()
+            .map(|hop| (hop.step.as_str(), hop.definition.as_str()))
+            .collect();
+        assert_eq!(
+            path,
+            [("received", "In"), ("work-processed", "InParts")].repeat(3),
+            "its path: each delivery received at its Location, then work-processed, \
+             each step once (open problem 445)"
+        );
+        assert!(
+            done.path.iter().all(|hop| hop.port.is_empty()),
+            "a Send Port only on a send"
+        );
         let published = runtime.work.published();
         assert_eq!(
             published[0].instances[0].instance, done.instance,

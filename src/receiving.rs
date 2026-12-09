@@ -10,7 +10,6 @@ use std::thread::Scope;
 use std::time::{Duration, Instant};
 
 use configure::ConfiguredLocation;
-use node::Stage;
 use schedule::pace::{Ended, Pace};
 use transport::Transport;
 use xaudit::program_audit::ProgramAudit;
@@ -161,13 +160,13 @@ impl Receiving {
             count: 0,
             heard: BTreeSet::new(),
         };
-        let location = format!(
-            "{}/{}/{}",
-            carrying.node,
-            Stage::Receive.name(),
-            self.configured.name
-        );
         let pause = runtime.send.pause();
+        // Where it takes work on its node, by kind and name, as the node
+        // started it (`ScopePause::received_at`): what a pause holds.
+        let location = pause
+            .and_then(|pause| pause.received_at(&self.configured.name))
+            .unwrap_or_default()
+            .to_string();
         let resumed = stopping.nudge();
         if let Some(pause) = pause {
             pause.resting(resumed.clone());

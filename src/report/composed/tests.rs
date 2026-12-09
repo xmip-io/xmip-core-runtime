@@ -108,7 +108,7 @@ fn what_a_running_node_publishes_is_read_at_its_local_endpoint() {
     .expect("it serves");
     let node = configure::fixture::test_cluster().node_scope(0);
     let taken = Count {
-        scope: format!("{node}/receive/in"),
+        scope: format!("{node}/ReceiveLocation/in"),
         counted: Counted::Streams,
         value: 4,
         window_start_unix_nanos: 1,
@@ -125,7 +125,7 @@ fn what_a_running_node_publishes_is_read_at_its_local_endpoint() {
     );
     let answer = opened(&opening).expect("read");
     assert_eq!(answer["done"], "read");
-    assert_eq!(answer["rows"][0]["name"], "receive/in");
+    assert_eq!(answer["rows"][0]["name"], "ReceiveLocation/in");
     assert_eq!(answer["rows"][0]["detail"], "4 Streams taken");
 }
 

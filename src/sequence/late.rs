@@ -106,6 +106,7 @@ pub fn take_late(
         cleared: Vec::new(),
         waits: None,
         kept_for_nanos: Some(u64::try_from(lease.as_nanos()).unwrap_or(u64::MAX)),
+        hop: None,
     };
     let (taken, _) = storage.hand_on(hand_on).map_err(|why| {
         format!(

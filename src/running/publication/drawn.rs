@@ -21,6 +21,7 @@
 
 use std::collections::BTreeMap;
 
+use node::artifact::{self, ArtifactKind};
 use node::{NodeRole, Stage};
 use observe::topology::draw::node_id;
 use observe::topology::relate::Member;
@@ -30,6 +31,7 @@ use observe::{
 };
 use persist::storage::standby::Follower;
 
+use super::Started;
 use crate::outcome::Outcomes;
 use crate::send_step::PortFigures;
 
@@ -251,16 +253,21 @@ fn size(bytes: u64) -> String {
     }
 }
 
-/// What the tally counted, each kind at the scope that counts it: Streams
-/// at each Receive Location, Journeys at each Subscription, Messages,
-/// failures and retries at each Send Port, and at each stage and the node
-/// only what none of those counted, since a scope's measure is the sum of
-/// every count within it: one file sent is one Message, never two.
+/// What the tally counted, each kind at the scope that counts it, by kind
+/// and name (ADR-0027, amendment 2026-12-09): Streams at each Receive
+/// Location, where `started` says it is published — beneath its Receive
+/// Port — Journeys at each Subscription, Messages, failures and retries at
+/// each Send Port, and only what none of those counted at the kind each
+/// stage configures, `<node>/ReceiveLocation`, `<node>/Subscription` and
+/// `<node>/SendPort` (`Stage::configured`), and failures at the node, since
+/// a scope's measure is the sum of every count within it: one file sent is
+/// one Message, never two.
 pub(super) fn counts(
     node: &str,
     outcomes: Outcomes,
     ports: BTreeMap<String, PortFigures>,
     (locations, opened): &Placed,
+    started: &[Started],
 ) -> Vec<(String, Counted, u64)> {
     let sent = outcomes
         .sent
@@ -275,7 +282,7 @@ pub(super) fn counts(
         .received
         .saturating_sub(locations.iter().map(|(_, taken)| taken).sum());
     let unplaced = outcomes.routed.saturating_sub(journeys.values().sum());
-    let at = |stage: Stage| format!("{node}/{}", stage.name());
+    let at = |stage: Stage| format!("{node}/{}", stage.configured().word());
     let mut counts = vec![
         (at(Stage::Receive), Counted::Streams, received),
         (at(Stage::Process), Counted::Journeys, unplaced),
@@ -283,15 +290,23 @@ pub(super) fn counts(
         (node.to_string(), Counted::Failed, failed),
     ];
     for (location, taken) in locations {
-        let scope = format!("{}/{location}", at(Stage::Receive));
-        counts.push((scope, Counted::Streams, *taken));
+        let scoped = started
+            .iter()
+            .find(|(stage, _, configured, _)| {
+                *stage == Stage::Receive && configured.name == *location
+            })
+            .map_or_else(
+                || artifact::relative(ArtifactKind::ReceiveLocation, location),
+                |(_, scoped, _, _)| scoped.clone(),
+            );
+        counts.push((format!("{node}/{scoped}"), Counted::Streams, *taken));
     }
     for (subscription, routed) in journeys {
-        let scope = format!("{}/{subscription}", at(Stage::Process));
+        let scope = artifact::beneath(node, ArtifactKind::Subscription, subscription);
         counts.push((scope, Counted::Journeys, routed));
     }
     for (port, figures) in ports {
-        let scope = format!("{}/{port}", at(Stage::Send));
+        let scope = artifact::beneath(node, ArtifactKind::SendPort, &port);
         counts.push((scope.clone(), Counted::Messages, figures.sent));
         counts.push((scope.clone(), Counted::Failed, figures.failed));
         if let Some(latency) = figures.latency_us {
@@ -310,7 +325,7 @@ mod tests {
     fn measured(placed: &Placed, outcomes: Outcomes) -> Snapshot {
         let node = configure::fixture::test_cluster().node_scope(0);
         let mut snapshot = Snapshot::new();
-        for (scope, counted, value) in counts(&node, outcomes, BTreeMap::new(), placed) {
+        for (scope, counted, value) in counts(&node, outcomes, BTreeMap::new(), placed, &[]) {
             snapshot.record_count(Count {
                 scope,
                 counted,
@@ -324,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_received_at_a_location_measures_one_at_the_stage_never_two() {
+    fn a_stream_received_at_a_location_measures_one_on_the_stage_never_two() {
         let node = configure::fixture::test_cluster().node_scope(0);
         let placed: Placed = (
             vec![("Sales orders from Party-A".into(), 1)],
@@ -341,19 +356,21 @@ mod tests {
                 .measure(scope, counted)
                 .map_or(0, |count| count.value)
         };
-        assert_eq!(value(&format!("{node}/receive"), Counted::Streams), 1);
-        assert_eq!(
-            value(
-                &format!("{node}/receive/Sales orders from Party-A"),
-                Counted::Streams
-            ),
-            1
-        );
-        assert_eq!(value(&format!("{node}/process"), Counted::Journeys), 1);
-        assert_eq!(
-            value(&format!("{node}/process/Sales orders"), Counted::Journeys),
-            1
-        );
+        let on = |stage: Stage, counted| {
+            stage
+                .begins(&node)
+                .iter()
+                .map(|at| value(at, counted))
+                .sum::<u64>()
+        };
+        assert_eq!(value(&node, Counted::Streams), 1);
+        assert_eq!(on(Stage::Receive, Counted::Streams), 1);
+        let location = "Sales orders from Party-A";
+        let location = artifact::beneath(&node, ArtifactKind::ReceiveLocation, location);
+        assert_eq!(value(&location, Counted::Streams), 1);
+        assert_eq!(on(Stage::Process, Counted::Journeys), 1);
+        let routed = artifact::beneath(&node, ArtifactKind::Subscription, "Sales orders");
+        assert_eq!(value(&routed, Counted::Journeys), 1);
     }
 
     #[test]
@@ -476,7 +493,10 @@ mod tests {
         let cluster = configure::fixture::test_cluster();
         let (node, scope) = (cluster.node(0).name.clone(), cluster.node_scope(0));
         let mut snapshot = Snapshot::new();
-        for leaf in ["receive/In", "process/onward"] {
+        for leaf in [
+            "ReceivePort/Orders/ReceiveLocation/In",
+            "Subscription/onward",
+        ] {
             snapshot.record_health(observe::HealthRecord {
                 scope: format!("{scope}/{leaf}"),
                 health: Health::Fine,
@@ -525,7 +545,7 @@ mod tests {
         let cluster = configure::fixture::test_cluster();
         let (node, scope) = (cluster.node(0).name.clone(), cluster.node_scope(0));
         let mut snapshot = Snapshot::new();
-        for leaf in ["send/Invoices", "send/Stock"] {
+        for leaf in ["SendPort/Invoices", "SendPort/Stock"] {
             snapshot.record_health(observe::HealthRecord {
                 scope: format!("{scope}/{leaf}"),
                 health: Health::Fine,
