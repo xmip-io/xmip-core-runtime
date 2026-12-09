@@ -34,6 +34,11 @@ pub(super) const PAGE: u32 = crate::queue_watch::DUE;
 
 /// How the read of one Work Process's queue stands between rounds.
 #[derive(Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is its own ask, set by its own event and taken by the next round: no two are \
+              states of one machine"
+)]
 pub(super) struct Reading {
     /// Where its read goes on, oldest first: `None` where none is under way.
     from: Option<(u64, u64)>,

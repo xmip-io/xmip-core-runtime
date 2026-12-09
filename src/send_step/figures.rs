@@ -20,6 +20,7 @@
 //! memory grew with the failures (open problem 34).
 
 use std::collections::{BTreeMap, HashSet};
+use std::fmt;
 
 use observe::{FailedMessages, LastFailure};
 use persist::storage::Failed;
@@ -91,44 +92,53 @@ pub struct FailedMessage {
     pub reason: String,
 }
 
+/// The Port's state in one line, as its snapshot says it, written once
+/// into whatever it is written to.
+impl fmt::Display for PortFigures {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "sent {}, failed {}, waiting {}, failed in its queue {}",
+            self.sent, self.failed, self.waiting, self.failing
+        )?;
+        if self.blocked {
+            f.write_str(", its sequence blocked behind them")?;
+        }
+        if self.unconfirmed > 0 {
+            write!(
+                f,
+                ", Xmip Storage has not answered the renewal of its claims {}",
+                self.unconfirmed
+            )?;
+            if let Some(since) = self.unanswered_since {
+                write!(f, " since {}", codec::civil::rfc3339_nanos(since))?;
+            }
+        }
+        if let Some((since, why)) = &self.unread {
+            write!(
+                f,
+                ", Xmip Storage has not answered a read of its queue since {} ({why})",
+                codec::civil::rfc3339_nanos(*since)
+            )?;
+        }
+        if self.lost > 0 {
+            write!(f, ", claims lost to another holder {}", self.lost)?;
+        }
+        if let Some((journey, why)) = &self.last_failure {
+            write!(f, "; the Message of the Journey {journey} failed: {why}")?;
+        }
+        if !self.steps.is_empty() {
+            write!(f, "; {}", self.steps)?;
+        }
+        Ok(())
+    }
+}
+
 impl PortFigures {
     /// The Port's state in one line, as its snapshot says it.
     #[must_use]
     pub fn evidence(&self) -> String {
-        let mut said = format!(
-            "sent {}, failed {}, waiting {}, failed in its queue {}",
-            self.sent, self.failed, self.waiting, self.failing
-        );
-        if self.blocked {
-            said.push_str(", its sequence blocked behind them");
-        }
-        if self.unconfirmed > 0 {
-            said.push_str(&format!(
-                ", Xmip Storage has not answered the renewal of its claims {}",
-                self.unconfirmed
-            ));
-            if let Some(since) = self.unanswered_since {
-                said.push_str(&format!(" since {}", codec::civil::rfc3339_nanos(since)));
-            }
-        }
-        if let Some((since, why)) = &self.unread {
-            said.push_str(&format!(
-                ", Xmip Storage has not answered a read of its queue since {} ({why})",
-                codec::civil::rfc3339_nanos(*since)
-            ));
-        }
-        if self.lost > 0 {
-            said.push_str(&format!(", claims lost to another holder {}", self.lost));
-        }
-        if let Some((journey, why)) = &self.last_failure {
-            said.push_str(&format!(
-                "; the Message of the Journey {journey} failed: {why}"
-            ));
-        }
-        if !self.steps.is_empty() {
-            said.push_str(&format!("; {}", self.steps));
-        }
-        said
+        self.to_string()
     }
 
     /// The last Message that failed here since the node started, as every
@@ -167,40 +177,56 @@ impl PortFigures {
     }
 }
 
-impl FailedMessage {
-    /// The Message as its queue's index of failed Messages keeps it.
-    #[must_use]
-    pub fn of(failed: &Failed) -> Self {
+/// The Message as its queue's index of failed Messages keeps it.
+impl From<Failed> for FailedMessage {
+    fn from(failed: Failed) -> Self {
         Self {
             journey: failed.journey,
             place: failed.place,
-            reason: failed.reason.clone(),
+            reason: failed.reason,
         }
     }
+}
 
+/// The Message as a publication, and every list of failed Messages, says
+/// it.
+impl From<FailedMessage> for observe::FailedMessage {
+    fn from(failed: FailedMessage) -> Self {
+        Self {
+            journey: failed.journey.to_string(),
+            sequence: failed.place,
+            reason: failed.reason,
+        }
+    }
+}
+
+impl FailedMessage {
     /// The Message as a publication, and every list of failed Messages,
-    /// says it.
+    /// says it, where it is kept on.
     #[must_use]
     pub fn published(&self) -> observe::FailedMessage {
-        observe::FailedMessage {
-            journey: self.journey.to_string(),
-            sequence: self.place,
-            reason: self.reason.clone(),
-        }
+        self.clone().into()
     }
 }
 
 impl SendStep {
     /// The figures of every Send Port this node sends or has sent through.
     #[must_use]
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "what is read by queue and by Journey is summed and its minimum taken, the same \
+                  in any order"
+    )]
     pub fn figures(&self) -> BTreeMap<String, PortFigures> {
         let state = self.lock();
         let mut figures = state.figures.clone();
         for port in state.ports.keys() {
-            figures.entry(port.clone()).or_default();
+            at(&mut figures, port, |_| {});
         }
         for due in state.due.values() {
-            figures.entry(due.port.clone()).or_default().waiting += due.waiting;
+            at(&mut figures, &due.port, |figures| {
+                figures.waiting += due.waiting;
+            });
         }
         let (now, wall) = (
             self.clock.monotonic_nanos(),
@@ -209,23 +235,28 @@ impl SendStep {
         for owned in state.owned.values() {
             if let Some(asked) = owned.standing.unanswered_since() {
                 let since = wall - now.saturating_sub(asked).max(0);
-                let figures = figures.entry(owned.port.clone()).or_default();
-                figures.unconfirmed += 1;
-                figures.unanswered_since =
-                    Some(figures.unanswered_since.map_or(since, |was| was.min(since)));
+                at(&mut figures, &owned.port, |figures| {
+                    figures.unconfirmed += 1;
+                    figures.unanswered_since =
+                        Some(figures.unanswered_since.map_or(since, |was| was.min(since)));
+                });
             }
         }
         for (port, window) in &state.failing {
-            let figures = figures.entry(port.clone()).or_default();
-            figures.failing = window.count;
-            figures.oldest_failing.clone_from(&window.oldest);
-            figures.blocked = window.count > 0 && state.ports.get(port) == Some(&true);
+            let blocked = window.count > 0 && state.ports.get(port) == Some(&true);
+            at(&mut figures, port, |figures| {
+                figures.failing = window.count;
+                figures.oldest_failing.clone_from(&window.oldest);
+                figures.blocked = blocked;
+            });
         }
         for (port, timed) in &state.timed {
-            let figures = figures.entry(port.clone()).or_default();
-            figures.steps = timed.words();
-            figures.latency_us = timed.latency_us();
+            at(&mut figures, port, |figures| {
+                figures.steps = timed.words();
+                figures.latency_us = timed.latency_us();
+            });
         }
+        drop(state);
         figures
     }
 
@@ -255,7 +286,7 @@ impl SendStep {
         let window = Window {
             count: read.count,
             read_at: Some((read.next, read.count)),
-            oldest: read.failed.iter().map(FailedMessage::of).collect(),
+            oldest: read.failed.into_iter().map(FailedMessage::from).collect(),
         };
         self.keep_failing(port, window);
     }
@@ -266,13 +297,15 @@ impl SendStep {
     /// passed (found 2026-11-15: 39 of 40 failed shown after the fortieth).
     fn keep_failing(&self, port: &str, window: Window) {
         let mut state = self.lock();
-        let newer = state
-            .failing
-            .get(port)
-            .is_some_and(|kept| kept.after(&window));
-        if !newer {
-            state.failing.insert(port.to_string(), window);
+        let failing = &mut state.failing;
+        match failing.get_mut(port) {
+            Some(kept) if kept.after(&window) => {}
+            Some(kept) => *kept = window,
+            None => {
+                failing.insert(port.to_owned(), window);
+            }
         }
+        drop(state);
     }
 
     /// A read of `queue` reached its end: nothing in it waits for a place
@@ -293,22 +326,45 @@ impl SendStep {
     /// since when Xmip Storage has not answered, and audited the first time.
     pub(crate) fn queue_read(&self, port: &str, unanswered: Option<String>) {
         let mut state = self.lock();
-        let figures = state.figures.entry(port.to_string()).or_default();
-        let began = figures.unread.is_none();
-        let since = figures.unread.as_ref().map(|(since, _)| *since);
-        figures.unread = unanswered.map(|why| {
-            let since = since.unwrap_or_else(|| self.clock.unix_timestamp_nanos());
-            (since, why)
+        let said = at(&mut state.figures, port, |figures| {
+            let began = figures.unread.is_none();
+            let since = figures.unread.as_ref().map(|(since, _)| *since);
+            figures.unread = unanswered.map(|why| {
+                let since = since.unwrap_or_else(|| self.clock.unix_timestamp_nanos());
+                (since, why)
+            });
+            // Said the first time it is not answered.
+            figures
+                .unread
+                .as_ref()
+                .filter(|_| began)
+                .map(|(_, why)| why.clone())
         });
-        let said = figures.unread.clone().filter(|_| began);
         drop(state);
-        if let Some((_, why)) = said {
+        if let Some(why) = said {
             self.failed(&format!(
                 "Xmip Storage did not answer a read of the queue of {port}, so what waits \
                  in it is not found: {why}"
             ));
         }
     }
+}
+
+/// What `kept` holds for the Send Port `port` changed by `change`, and what
+/// that says: made first where the Port has nothing yet, so its name is
+/// copied only then, never at every count.
+pub(super) fn at<V: Default, R>(
+    kept: &mut BTreeMap<String, V>,
+    port: &str,
+    change: impl FnOnce(&mut V) -> R,
+) -> R {
+    if let Some(held) = kept.get_mut(port) {
+        return change(held);
+    }
+    let mut made = V::default();
+    let said = change(&mut made);
+    kept.insert(port.to_owned(), made);
+    said
 }
 
 /// Messages by their Journey and their place in a queue.

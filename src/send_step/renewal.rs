@@ -27,6 +27,7 @@
 use xcore::JourneyId;
 use xcore::clock::{between, nanos};
 
+use super::figures::at;
 use super::{Departure, SendStep};
 use crate::sequence::TakenUp;
 
@@ -144,13 +145,16 @@ impl SendStep {
             return;
         }
         let asked = self.clock.monotonic_nanos();
-        let answered = self.storage.renew(&flying, self.lease);
+        let mut answered = self.storage.renew(&flying, self.lease);
         for claim in flying {
-            let renewed = match &answered {
+            let renewed = match &mut answered {
+                // Each answer taken by the one claim it is for, never copied.
                 Ok(held) => held
                     .iter()
-                    .find(|held| held.journey == claim.journey && held.token == claim.token)
-                    .map_or(Renewed::Lost, |held| Renewed::Held(held.clone())),
+                    .position(|held| held.journey == claim.journey && held.token == claim.token)
+                    .map_or(Renewed::Lost, |found| {
+                        Renewed::Held(held.swap_remove(found))
+                    }),
                 Err(why) => Renewed::Unanswered(why.to_string()),
             };
             self.renewed(&claim, asked, renewed);
@@ -218,8 +222,9 @@ impl SendStep {
             .owned
             .get(&id)
             .is_some_and(|owned| owned.standing.lost || owned.standing.said);
-        let port = departure.to.name().to_string();
-        state.figures.entry(port).or_default().lost += 1;
+        at(&mut state.figures, departure.to.name(), |figures| {
+            figures.lost += 1;
+        });
         let owned = state.let_go((id, departure.queue), self.letting_go());
         state.freed();
         drop(state);

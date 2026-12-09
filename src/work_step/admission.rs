@@ -166,6 +166,7 @@ impl WorkStep {
         if room {
             reading.freed();
         }
+        drop(state);
     }
 
     /// The pressure on the Work pool's turns at `now`: the turns it holds
@@ -271,7 +272,7 @@ mod tests {
         let cluster = configure::fixture::test_cluster();
         let limits = Limits {
             most,
-            idle: Duration::from_secs(60),
+            idle: Duration::from_mins(1),
         };
         let step = WorkStep::new(
             (&cluster.scope(), &cluster.node_scope(0)),

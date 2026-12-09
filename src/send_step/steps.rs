@@ -212,6 +212,8 @@ fn millis(took: Duration) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
 
     #[test]
@@ -265,7 +267,7 @@ mod tests {
         assert_eq!(steps.took(Step::Pool), None, "never ready");
         steps.ready();
         steps.taken_up();
-        assert!(steps.took(Step::Pool).is_some());
+        assert_matches!(steps.took(Step::Pool), Some(_));
         let took = steps.took(Step::Pool);
         steps.taken_up();
         assert_eq!(steps.took(Step::Pool), took, "once");

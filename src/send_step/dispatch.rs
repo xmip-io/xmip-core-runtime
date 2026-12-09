@@ -10,7 +10,9 @@ use std::thread::Scope;
 use persist::storage::Watched;
 use route::Subscriber;
 use xcore::clock::{between, nanos};
+use xcore::told::told;
 
+use super::figures::at;
 use super::pass::{Ended, blocks};
 use super::scan::{Ready, scan};
 use super::sent::{run, sent, take};
@@ -91,7 +93,7 @@ pub fn dispatch<'scope, 'env>(
             // Read where asked or woken; handed over from its heads where
             // one moved (`crate::sequence::Heads`).
             let read = failed || wake.is_some();
-            if !read && !(hand && step.hands(*queue)) {
+            if !(read || hand && step.hands(*queue)) {
                 continue;
             }
             // Its failed Messages as Xmip Storage counts them, room or none;
@@ -140,6 +142,11 @@ impl SendStep {
     /// reading of its Clock: whether the step is closed, what was handed,
     /// which queues are to be read ([`ToRead`]), a queue whose retry is due
     /// among those read wholly, and whether a head moved.
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "a queue whose retry is due is only asked whether it is among them, never in \
+                  what order"
+    )]
     pub(super) fn next(&self, until: i128) -> (bool, Vec<Departure>, ToRead, bool) {
         let mut state = self.lock();
         loop {
@@ -185,8 +192,8 @@ impl SendStep {
     pub(super) fn settle(
         &self,
         settled: Settled<'_>,
-        departure: Departure,
-        ended: Ended,
+        departure: &Departure,
+        ended: &Ended,
     ) -> Option<Departure> {
         let id = departure.work.journey.journey_id();
         // Before its claim is given back: what it is sent under, waited on.
@@ -196,7 +203,7 @@ impl SendStep {
         let next = if matches!(ended, Ended::Behind) {
             None
         } else {
-            self.passed_on(&departure)
+            self.passed_on(departure)
         };
         let queue = departure.queue;
         // How the step's heads end it, where they took it up: gone, but
@@ -209,7 +216,7 @@ impl SendStep {
         // which is before it.
         let (mut again, mut whole) = (false, false);
         let mut state = self.lock();
-        match &ended {
+        match ended {
             Ended::Waiting { after, .. } => {
                 // Its backoff from now, once Xmip Storage took its hand-on:
                 // never before Xmip Storage's own due time, and kept across
@@ -223,7 +230,10 @@ impl SendStep {
             }
             Ended::Behind => {
                 drop(state);
-                let _ = self.storage.release(&departure.claim);
+                told(
+                    self.storage.release(&departure.claim),
+                    "the claim of a Message found behind given back",
+                );
                 // What it waits behind, its head as read now: where it
                 // heads every sequence it holds a place in now — one that
                 // only waits for its places among them — its queue is read
@@ -279,24 +289,29 @@ impl SendStep {
             }
             Ended::Untried => {
                 drop(state);
-                let _ = self.storage.release(&departure.claim);
+                told(
+                    self.storage.release(&departure.claim),
+                    "the claim of a Message not tried given back",
+                );
                 state = self.lock();
                 (again, whole) = (true, true);
             }
             Ended::Completed(_) => {
-                let port = departure.to.name().to_string();
-                state.figures.entry(port.clone()).or_default().sent += 1;
-                let timed = state.timed.entry(port).or_default();
-                timed.sent(departure.steps.clone(), departure.handed);
-                if let Some(took) = departure.arrived_after(self.clock.unix_timestamp_nanos()) {
-                    timed.arrived(took);
-                }
+                let port = departure.to.name();
+                at(&mut state.figures, port, |figures| figures.sent += 1);
+                let arrived = departure.arrived_after(self.clock.unix_timestamp_nanos());
+                at(&mut state.timed, port, |timed| {
+                    timed.sent(departure.steps.clone(), departure.handed);
+                    if let Some(took) = arrived {
+                        timed.arrived(took);
+                    }
+                });
             }
             Ended::Failed { reason, .. } => {
-                let port = departure.to.name().to_string();
-                let figures = state.figures.entry(port).or_default();
-                figures.failed += 1;
-                figures.last_failure = Some((id.to_string(), reason.clone()));
+                at(&mut state.figures, departure.to.name(), |figures| {
+                    figures.failed += 1;
+                    figures.last_failure = Some((id.to_string(), reason.clone()));
+                });
                 self.failed(&format!(
                     "the Message of the Journey {id} to {}: {reason}",
                     departure.to
@@ -304,8 +319,8 @@ impl SendStep {
             }
             Ended::Lost(_) => {
                 drop(state);
-                self.lost(&departure, "its claim was another's at its hand-on");
-                settled(&departure, &ended);
+                self.lost(departure, "its claim was another's at its hand-on");
+                settled(departure, ended);
                 return next;
             }
             Ended::Unwritten(why) => self.failed(why),
@@ -331,14 +346,17 @@ impl SendStep {
         if matches!(ended, Ended::Failed { .. }) {
             self.read_failed((departure.to.name(), departure.queue), false);
         }
-        settled(&departure, &ended);
+        settled(departure, ended);
         self.wake.notify_all();
         next
     }
 
     pub(super) fn failed(&self, problem: &str) {
         if let Some(audit) = &self.audit {
-            let _ = audit.failed("send", &format!("{}: {problem}", self.node));
+            told(
+                audit.failed("send", &format!("{}: {problem}", self.node)),
+                "a send's failure was not audited",
+            );
         }
     }
 }

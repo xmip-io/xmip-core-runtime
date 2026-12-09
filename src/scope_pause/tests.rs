@@ -1,5 +1,7 @@
-use action::{Act, NODE, Order, RECEIVE_LOCATION, SEND_PORT};
-use observe::Health;
+use std::assert_matches;
+
+use action::{Act, NODE, ObjectType, Order, RECEIVE_LOCATION, SEND_PORT};
+use observe::{Health, held};
 
 use super::*;
 use crate::applied::{Applied, apply};
@@ -81,17 +83,17 @@ fn a_pause_asked_of_its_node_by_its_type_is_taken_by_the_one_apply() {
     let location = format!("{node}/receive/In");
 
     let paused = apply(&order(&NODE, &node, 0));
-    assert!(matches!(paused, Applied::Taken(_)), "{paused:?}");
+    assert_matches!(paused, Applied::Taken(_));
     assert!(pause.holds(&location), "the whole node");
     let resumed = apply(&order(&NODE, &node, 1));
-    assert!(matches!(resumed, Applied::Taken(_)), "{resumed:?}");
+    assert_matches!(resumed, Applied::Taken(_));
     assert!(!pause.holds(&location));
 
     let paused = apply(&order(&RECEIVE_LOCATION, &location, 0));
-    assert!(matches!(paused, Applied::Taken(_)), "{paused:?}");
+    assert_matches!(paused, Applied::Taken(_));
     assert!(pause.holds(&location) && !pause.holds(&format!("{node}/send/Out")));
     let resumed = apply(&order(&RECEIVE_LOCATION, &location, 1));
-    assert!(matches!(resumed, Applied::Taken(_)), "{resumed:?}");
+    assert_matches!(resumed, Applied::Taken(_));
 
     let mistyped = apply(&order(&SEND_PORT, &location, 0));
     let said = mistyped.said();
@@ -154,7 +156,7 @@ fn a_scope_holding_no_work_another_nodes_and_an_act_its_type_does_not_take_are_r
 #[test]
 fn a_pause_storage_did_not_take_changes_nothing() {
     let failing = Failing::over(Arc::clone(crate::ledger::in_memory()));
-    let storage: Arc<dyn XmipStorage> = failing.clone();
+    let storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
     let node = format!("{}-failed", node());
     let pause = opened(&storage, &node);
     failing.fail(Operation::WriteAdministration, 1);
@@ -205,5 +207,5 @@ fn a_paused_scope_and_what_it_holds_are_published_paused() {
         pause.over(&format!("{node}/send/Out"), fine()).0,
         Health::Fine
     );
-    assert!(pause.stages().is_empty());
+    assert_eq!(pause.stages(), Vec::new());
 }

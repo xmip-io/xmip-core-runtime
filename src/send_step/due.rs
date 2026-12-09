@@ -131,8 +131,8 @@ mod tests {
     use persist::fixture::crowd::{QUEUE, crowded};
     use persist::storage::{DueQueue, XmipStorage};
     use schedule::due::Due;
-    use xcore::SystemClock;
     use xcore::clock::nanos;
+    use xcore::{Clock, SystemClock};
 
     use crate::queue_watch::Woken;
     use crate::send_step::SendStep;
@@ -145,8 +145,13 @@ mod tests {
         let cluster = configure::fixture::test_cluster();
         let node = cluster.node_scope(0);
         let storage: Arc<dyn XmipStorage> = Arc::new(crowded(&node, waiting, 1));
-        let told = (None, Arc::new(SystemClock) as _);
-        SendStep::new((&cluster.scope(), &node), storage, &Tuning::default(), told)
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        SendStep::new(
+            (&cluster.scope(), &node),
+            storage,
+            &Tuning::default(),
+            (None, clock),
+        )
     }
 
     /// `span` from now on `step`'s clock.
@@ -156,7 +161,7 @@ mod tests {
 
     /// A hand-on that set a Message of [`QUEUE`] waiting an hour, noted.
     fn noted(step: &SendStep) {
-        step.noted(("Out", QUEUE), from_now(step, Duration::from_secs(3600)));
+        step.noted(("Out", QUEUE), from_now(step, Duration::from_hours(1)));
     }
 
     /// What a read of the whole queue finds: `waiting` waiting.

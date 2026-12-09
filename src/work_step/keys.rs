@@ -9,6 +9,8 @@
 //! is: the identifier a key is kept by is named from that text, and the
 //! text is kept with it ([`ResolvedSet::text`]).
 
+use std::fmt::Write as _;
+
 use journey::Journey;
 use message::Message;
 use route::{Gathering, Promoted};
@@ -81,7 +83,11 @@ impl ResolvedSet {
                     self.name
                 ));
             };
-            text.push_str(&format!("{}:{value};", value.len()));
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a write to a String never fails"
+            )]
+            let _ = write!(text, "{}:{value};", value.len());
         }
         Ok(text)
     }
@@ -130,6 +136,8 @@ pub(super) fn promoted(gathering: &Gathering, message: &Message) -> Result<Promo
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
 
     #[test]
@@ -143,8 +151,8 @@ mod tests {
             KeyWord::read("OrderId"),
             Ok(KeyWord::Context("OrderId".into()))
         );
-        assert!(KeyWord::read("journey:Step").is_err());
-        assert!(ResolvedSet::read("Empty", &[]).is_err());
+        assert_matches!(KeyWord::read("journey:Step"), Err(_));
+        assert_matches!(ResolvedSet::read("Empty", &[]), Err(_));
     }
 
     #[test]

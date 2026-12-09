@@ -62,12 +62,14 @@ mod running;
 mod turning;
 
 use std::collections::HashSet;
+use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 use xcore::lock::Locked;
 
 use persist::storage::{Watched, XmipStorage};
 use xaudit::program_audit::ProgramAudit;
+use xcore::told::told;
 use xcore::wake::Wake;
 use xcore::{Clock, JourneyId, SystemClock};
 
@@ -130,6 +132,14 @@ pub struct WorkStep {
     /// The node's scope pause, which holds a Work Process an operator
     /// paused (`paused.rs`): none, and nothing is held.
     pause: OnceLock<Arc<ScopePause>>,
+}
+
+impl fmt::Debug for WorkStep {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WorkStep")
+            .field("node", &self.node)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Default)]
@@ -269,6 +279,7 @@ impl WorkStep {
             for (sequence, _) in places {
                 moved |= heads.moved(*sequence);
             }
+            drop(heads);
             if moved {
                 handing.push(at);
             }
@@ -312,7 +323,10 @@ impl WorkStep {
 
     fn failed(&self, problem: &str) {
         if let Some(audit) = &self.audit {
-            let _ = audit.failed("process", &format!("{}: {problem}", self.node));
+            told(
+                audit.failed("process", &format!("{}: {problem}", self.node)),
+                "a Work Process's failure was not audited",
+            );
         }
     }
 

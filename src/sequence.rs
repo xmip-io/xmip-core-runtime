@@ -145,8 +145,7 @@ impl Point {
         member: u128,
         (journey, promoted): (&Journey, &Promoted),
     ) -> Result<Hold, String> {
-        let at = self.at(journey);
-        let key = self.set.text(journey, promoted, &at)?;
+        let key = self.set.text(journey, promoted, self.at(journey))?;
         let (queue, text) = self.queue(cluster, &key);
         Ok(Hold {
             queue,
@@ -155,10 +154,11 @@ impl Point {
         })
     }
 
-    fn at(&self, journey: &Journey) -> String {
+    /// The Work Process the key of `journey` reads at this point.
+    fn at<'a>(&'a self, journey: &'a Journey) -> &'a str {
         match self.kind {
-            PointKind::WorkProcess => self.name.clone(),
-            _ => journey.current_work_process.clone().unwrap_or_default(),
+            PointKind::WorkProcess => &self.name,
+            _ => journey.current_work_process.as_deref().unwrap_or_default(),
         }
     }
 }
@@ -180,7 +180,7 @@ pub fn received(
         location: location.to_string(),
         port: port.to_string(),
         origin,
-        sequences: Vec::new(),
+        sequences: Vec::with_capacity(points.len()),
         skips: points
             .iter()
             .any(|point| point.on_failure == OnFailure::Skip),

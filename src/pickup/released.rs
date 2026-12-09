@@ -178,6 +178,7 @@ impl Pickup {
     /// Storage did not answer — so it and everything after it in its queue
     /// is read again, after a while, from its place.
     pub fn again(&self, released: &Released) {
+        let not_before = self.clock.monotonic_nanos().saturating_add(nanos(AGAIN));
         let mut state = self.lock();
         let Some(index) = state.index(&released.subscription) else {
             return;
@@ -189,16 +190,18 @@ impl Pickup {
             entry.cursor = sequence;
         }
         entry.pending = true;
-        let now = self.clock.monotonic_nanos();
-        entry.not_before = Some(now.saturating_add(nanos(AGAIN)));
+        entry.not_before = Some(not_before);
+        drop(state);
     }
 
     fn settle(&self, released: &Released, done: impl FnOnce(&mut Entry)) {
         let mut state = self.lock();
-        if let Some(index) = state.index(&released.subscription) {
-            let entry = &mut state.entries[index];
-            entry.taken.remove(&released.held.sequence);
-            done(entry);
-        }
+        let Some(index) = state.index(&released.subscription) else {
+            return;
+        };
+        let entry = &mut state.entries[index];
+        entry.taken.remove(&released.held.sequence);
+        done(entry);
+        drop(state);
     }
 }

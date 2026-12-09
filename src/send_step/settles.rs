@@ -174,6 +174,7 @@ impl<'a> ScanRead<'a> {
         let (number, from) = (settles.numbered, step.clock.monotonic_nanos());
         settles.numbered += 1;
         settles.scans.push((number, queue, from));
+        drop(state);
         Self {
             step,
             number,
@@ -203,6 +204,7 @@ impl<'a> ScanRead<'a> {
         {
             scan.2 = self.from;
         }
+        drop(state);
         true
     }
 

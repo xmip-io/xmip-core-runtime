@@ -28,7 +28,7 @@ pub enum Stands {
 /// the place: its Stream's end to end, by its origin; its Send Port Group
 /// delivery's, by the delivery; and its own at the point it is at, by its
 /// Journey — in the order work there goes on in.
-pub fn held_by(journey: &Journey) -> impl Iterator<Item = (u128, u128)> + '_ {
+pub fn held_by(journey: &Journey) -> impl Iterator<Item = (u128, u128)> {
     let member = journey.journey_id().value();
     let stream = super::kept::streamed(journey.received());
     let group = journey

@@ -131,7 +131,7 @@ impl Heads {
     pub fn met(
         &mut self,
         storage: &dyn XmipStorage,
-        queued: Queued,
+        queued: &Queued,
     ) -> Result<(Met, Positions), String> {
         if self.known.contains(&queued.journey) {
             return Ok((Met::Known, Vec::new()));
@@ -160,10 +160,10 @@ impl Heads {
         if self.kept >= MOST {
             return Ok((Met::Full, Vec::new()));
         }
-        self.keep(&queued, None);
-        match self.standing(storage, &queued)? {
+        self.keep(queued, None);
+        match self.standing(storage, queued)? {
             None => {
-                self.take(&queued);
+                self.take(queued);
                 Ok((Met::Goes, Vec::new()))
             }
             Some(positions) => Ok((Met::Waits, positions)),

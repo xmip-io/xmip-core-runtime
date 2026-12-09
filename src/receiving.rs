@@ -3,7 +3,7 @@
 //! arrives there and carries it, on the Location's pool of threads, through
 //! the whole message path until the node stops.
 
-use std::collections::BTreeSet;
+use std::fmt;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread::Scope;
@@ -15,9 +15,11 @@ use schedule::pace::{Ended, Pace};
 use transport::Transport;
 use xaudit::program_audit::ProgramAudit;
 use xcore::spent::Spent;
+use xcore::told::told;
 
 use crate::message_path::{Carried, Runtime, carry};
 
+mod carrying;
 mod drain;
 mod gate;
 mod received;
@@ -37,6 +39,7 @@ use crate::budget::Held;
 use crate::pickup::Pickup;
 use crate::pool::{Limits, Pool};
 use crate::stopping::Stopping;
+use carrying::Carrying;
 use drain::Drain;
 use telling::Telling;
 use turn::{Ticket, Turn};
@@ -58,6 +61,14 @@ pub struct Receiving {
     /// Where it audits what its far end could not be told
     /// ([`Receiving::serve`]).
     pub audit: Option<ProgramAudit>,
+}
+
+impl fmt::Debug for Receiving {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Receiving")
+            .field("location", &self.configured.name)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Receiving {
@@ -156,11 +167,7 @@ impl Receiving {
         let polled = self.transport.waiting().polled();
         let mut watched = Watched::new(self.transport.as_ref(), stopping);
         let (tell, told) = mpsc::channel();
-        let mut carrying = Carrying {
-            node: runtime.send.node(),
-            count: 0,
-            heard: BTreeSet::new(),
-        };
+        let mut carrying = Carrying::new(runtime.send.node());
         let location = format!(
             "{}/{}/{}",
             carrying.node,
@@ -245,6 +252,10 @@ impl Receiving {
             let rest = self
                 .pace
                 .rest(watched.asking(polled), outcome, began.elapsed());
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "whether the stop came is asked again at the loop's head, by drain.asks"
+            )]
             let _ = stopping.rest(rest, watched.nudge());
         }
         while carrying.count > 0 {
@@ -306,16 +317,19 @@ impl Receiving {
     /// `why`, a failure that may mend, audited once for each reason it is
     /// heard for, `what` saying what the Location met and does.
     fn heard_once(&self, carrying: &mut Carrying<'_>, why: &str, what: &str) {
-        if !carrying.heard.insert(why.to_string()) {
+        if !carrying.first_heard(why) {
             return;
         }
         if let Some(audit) = &self.audit {
-            let _ = audit.failed(
-                "receive",
-                &format!(
-                    "{}: the Receive Location '{}' {what}: {why}",
-                    carrying.node, self.configured.name
+            told(
+                audit.failed(
+                    "receive",
+                    &format!(
+                        "{}: the Receive Location '{}' {what}: {why}",
+                        carrying.node, self.configured.name
+                    ),
                 ),
+                "a Receive Location's failure that may mend was not audited",
             );
         }
     }
@@ -374,13 +388,4 @@ impl Receiving {
             self.configured.name
         )
     }
-}
-
-/// What a Location's serve has carrying: its node, how many arrivals are
-/// not yet told, and every reason a telling that may mend was heard for —
-/// each audited once.
-struct Carrying<'a> {
-    node: &'a str,
-    count: usize,
-    heard: BTreeSet<String>,
 }

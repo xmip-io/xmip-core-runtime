@@ -98,7 +98,7 @@ fn passed<'env>(
     let next = sending
         .departure
         .take()
-        .and_then(|departure| runtime.send.settle(settled, departure, ended));
+        .and_then(|departure| runtime.send.settle(settled, &departure, &ended));
     // A Message of a Stream that holds a sequence has ended its Journey: what waits
     // behind it in either step may go on now (`crate::sequence`).
     if closed {
@@ -169,7 +169,7 @@ impl Drop for Sending<'_> {
         };
         let why = "its send thread panicked before its hand-on was written";
         let ended = abandoned(self.runtime, &mut departure, why);
-        if let Some(next) = self.runtime.send.settle(self.settled, departure, ended) {
+        if let Some(next) = self.runtime.send.settle(self.settled, &departure, &ended) {
             self.runtime.send.hand_back(next);
         }
     }

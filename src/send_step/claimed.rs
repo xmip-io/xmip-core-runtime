@@ -9,6 +9,7 @@ use persist::storage::{Claim, Durable};
 use route::Subscriber;
 use xcore::JourneyId;
 use xcore::clock::{between, nanos};
+use xcore::told::told;
 
 use super::found::Found;
 use super::steps::{Step, Steps};
@@ -70,6 +71,11 @@ pub(super) fn placed(runtime: &Runtime<'_>, unclaimed: &Unclaimed) -> Result<Dep
     if crate::sequence::waits_for_places(runtime.sends, &departure.work.journey, &departure.to) {
         // Behind another Stream or not, its pass says: one still waiting
         // for its places is passed, its claim given back.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "its pass reads its sequences again and says what came of them, Xmip \
+                      Storage not answering among it"
+        )]
         let _ = crate::sequence::heading(
             runtime.storage.as_ref(),
             (runtime.work.cluster(), runtime.sends, runtime.gathering),
@@ -191,8 +197,15 @@ fn claimed_first(
         return Taken::One(Box::new((work, facts, (claim, durable), asked)));
     }
     // Given back once durable, so the claim's word is read, never dropped.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "only waited for: the release after it meets a sync that failed"
+    )]
     let _ = durable.wait();
-    let _ = step.storage.release(&claim);
+    told(
+        step.storage.release(&claim),
+        "a claim a scan took and did not send on given back",
+    );
     match under {
         Under::Waiting(_) | Under::Moved => Taken::Passed,
         Under::NotDue(at) => {

@@ -22,6 +22,7 @@ use persist::storage::{
     Claim, Failure, HandOn, Held, InstanceKey, InstanceRecord, InstanceWrite, Turn, Wait,
 };
 use process::{Handled, Handling, Instance, Outcome, form};
+use xcore::told::told;
 
 use super::super::acts::Made;
 use super::super::running::Running;
@@ -41,7 +42,7 @@ impl Taking<'_> {
         work: ReceivedWork,
         (instance_id, over): (u128, u64),
         (before, after): (Instance, Instance),
-        ended: Option<Outcome>,
+        ended: Option<&Outcome>,
         now: i128,
     ) -> Turn {
         let queue = self.running.queue;
@@ -57,7 +58,7 @@ impl Taking<'_> {
         let mut instance = if failed {
             Instance {
                 keys: after.keys.clone(),
-                ended: ended.clone(),
+                ended: ended.cloned(),
                 turns: after.turns,
                 ..before
             }
@@ -76,7 +77,7 @@ impl Taking<'_> {
             instance.handled(entry(now, Handling::Failed, message, handled));
         }
         let due = instance.next_due().filter(|_| ended.is_none());
-        match (&ended, due) {
+        match (ended, due) {
             (Some(Outcome::Failed { code, reason }), _) => {
                 journey.state = JourneyState::Failed;
                 hand_on.failed = Some(Failure {
@@ -113,6 +114,11 @@ impl Taking<'_> {
                 instance: instance_id,
             })
             .collect();
+        let (keys, unkeyed) = if finished {
+            (Vec::new(), owned)
+        } else {
+            (owned, Vec::new())
+        };
         Turn {
             hand_on,
             instances: vec![InstanceWrite {
@@ -127,8 +133,8 @@ impl Taking<'_> {
                 },
                 over,
             }],
-            keys: if finished { Vec::new() } else { owned.clone() },
-            unkeyed: if finished { owned } else { Vec::new() },
+            keys,
+            unkeyed,
         }
     }
 
@@ -233,7 +239,10 @@ pub(super) fn panicked(
         },
         Err(not) => not,
     };
-    let _ = runtime.storage.release(claim);
+    told(
+        runtime.storage.release(claim),
+        "the claim of a turn that panicked and was not written given back",
+    );
     Turned::Unwritten(format!(
         "{}: the Journey {}: {why}, and it was not written Failed ({unread}); \
          its claim given back",

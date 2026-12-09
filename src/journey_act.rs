@@ -12,6 +12,7 @@ use action::{Act, JOURNEY};
 use journey::{Attempts, Journey, JourneyEntry, JourneyState};
 use persist::storage::XmipStorage;
 use xaudit::program_audit::ProgramAudit;
+use xcore::told::told;
 use xcore::{
     Clock, ExecutionId, ExecutionPhase, IdGenerator, JourneyId, MessageId, Severity, SystemClock,
     UuidV7Generator,
@@ -82,12 +83,15 @@ impl Acting<'_> {
         ]);
         let action = JOURNEY.audit(act);
         let phase = ExecutionPhase::Execute;
-        let _ = audit.record(
-            &action,
-            phase,
-            Severity::Information,
-            Some(said),
-            properties,
+        told(
+            audit.record(
+                &action,
+                phase,
+                Severity::Information,
+                Some(said),
+                properties,
+            ),
+            "an operator's act on a Journey was not audited",
         );
     }
 
@@ -103,7 +107,10 @@ impl Acting<'_> {
             }
         );
         if let Some(audit) = self.audit {
-            let _ = audit.failed(&JOURNEY.audit(act), &format!("{}: {said}", self.node));
+            told(
+                audit.failed(&JOURNEY.audit(act), &format!("{}: {said}", self.node)),
+                "an operator's act on a Journey that failed was not audited",
+            );
         }
         said
     }
@@ -146,8 +153,7 @@ pub(crate) fn acted(kept: Journey, act: Act, said: &str) -> Journey {
     let message_id = kept
         .messages()
         .last()
-        .map(|held| held.message_id)
-        .unwrap_or(MessageId::new(0));
+        .map_or(MessageId::new(0), |held| held.message_id);
     let state = if act == Act::Resume {
         JourneyState::Active
     } else {

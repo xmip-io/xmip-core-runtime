@@ -15,14 +15,9 @@ impl SendStep {
     /// Whether what is bound for `to` is held: its Send Port, or a scope
     /// above it on this node, is paused.
     pub(crate) fn held(&self, to: &Subscriber) -> bool {
-        self.pause.get().is_some_and(|pause| {
-            pause.holds(&format!(
-                "{}/{}/{}",
-                self.node,
-                Stage::Send.name(),
-                to.name()
-            ))
-        })
+        self.pause
+            .get()
+            .is_some_and(|pause| pause.holds_work(&self.node, Stage::Send, to.name()))
     }
 
     /// The node's scope pause, once the node handed it over: what its
@@ -35,6 +30,10 @@ impl SendStep {
     /// The node's scope pause, kept to from now on
     /// ([`ScopePause::links`]).
     pub(crate) fn paused_by(&self, pause: Arc<ScopePause>) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "the node hands its pause over once, as it starts: a second keeps the first"
+        )]
         let _ = self.pause.set(pause);
     }
 

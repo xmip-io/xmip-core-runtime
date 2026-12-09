@@ -15,17 +15,20 @@
 use std::collections::HashSet;
 use std::panic::AssertUnwindSafe;
 
-use persist::storage::{Held, Watched};
+use persist::storage::Held;
 use xcore::lock::Locked;
 
-use super::admission::{Admitted, Owning};
+use super::Running;
+use super::admission::Admitted;
 use super::reading::{self, PageFrom, Reads, Went};
-use super::turning::{Turned, turn};
-use super::{Running, WorkStep};
 use crate::message_path::Runtime;
 use crate::pickup::Pickup;
 use crate::pool::Pool;
 use crate::sequence::{Heads, Met, Positions, Queued, TakenUp};
+
+mod settled;
+
+use settled::{settled, take};
 
 /// How one quantum went, kept for the next: its read as its page went, how
 /// far its reads have gone, whether a sequence it cut may be read on, what
@@ -152,7 +155,7 @@ impl Offering<'_, '_, '_> {
     /// of its sequences: those that go on now found, the heads those behind
     /// wait on named. How it went, and how far its reads have gone.
     fn read(
-        &mut self,
+        &self,
         from: PageFrom,
         found: &mut Vec<Found>,
         waits: &mut Positions,
@@ -168,7 +171,7 @@ impl Offering<'_, '_, '_> {
             let at = (held.due_at(), held.sequence);
             if !held.failed {
                 let queued = queued(&held);
-                match heads.met(step.storage.as_ref(), queued.clone()) {
+                match heads.met(step.storage.as_ref(), &queued) {
                     Ok((Met::Goes, _)) => found.push(Found {
                         queued,
                         held: Some(held),
@@ -231,14 +234,14 @@ impl Offering<'_, '_, '_> {
             let held = match held {
                 Some(held) => held,
                 None => match self.fetch(&queued) {
-                    Some(Some(held)) => held,
-                    Some(None) => {
+                    Fetched::Due(held) => held,
+                    Fetched::Gone => {
                         runtime.work.heads[at]
                             .locked()
                             .ended(&queued, TakenUp::Gone);
                         continue;
                     }
-                    None => {
+                    Fetched::Unanswered => {
                         left.loose.push(queued);
                         continue;
                     }
@@ -285,20 +288,31 @@ impl Offering<'_, '_, '_> {
         left
     }
 
-    /// The entry `queued` names, read again from its queue: `None` where
-    /// Xmip Storage did not answer, `Some(None)` where it is gone from its
-    /// place, or not due.
-    fn fetch(&self, queued: &Queued) -> Option<Option<Held>> {
+    /// The entry `queued` names, read again from its queue.
+    fn fetch(&self, queued: &Queued) -> Fetched {
         let step = self.on.0.work;
         let (running, _) = self.running;
-        let read = step
-            .storage
-            .read_held(running.queue, queued.place(), 1)
-            .ok()?;
-        Some(read.held.into_iter().next().filter(|held| {
-            held.hold.journey == queued.journey && read_due(held, read.read_unix_nanos)
-        }))
+        let Ok(read) = step.storage.read_held(running.queue, queued.place(), 1) else {
+            return Fetched::Unanswered;
+        };
+        read.held
+            .into_iter()
+            .next()
+            .filter(|held| {
+                held.hold.journey == queued.journey && read_due(held, read.read_unix_nanos)
+            })
+            .map_or(Fetched::Gone, Fetched::Due)
     }
+}
+
+/// What a read again of an entry taken up found.
+enum Fetched {
+    /// Xmip Storage did not answer.
+    Unanswered,
+    /// Gone from its place, or not due.
+    Gone,
+    /// There, and due.
+    Due(Held),
 }
 
 /// Whether `held`, read at `read` on Xmip Storage's clock, is due.
@@ -328,71 +342,4 @@ fn queued(held: &Held) -> Queued {
         at: (held.due_at(), held.sequence),
         places: Vec::new(),
     })
-}
-
-fn take<'env>(
-    pool: &Pool<'_, 'env>,
-    on: (&'env Runtime<'env>, &'env Pickup),
-    running: (&'env Running, usize),
-    (held, owning): (Held, Owning<'env>),
-) {
-    pool.run(Box::new(move || {
-        settled(on, running, (&held, owning));
-    }));
-}
-
-/// A turn of the Message `held` names taken under the place `owning`
-/// holds, what it ended as told, and the place given back.
-fn settled(
-    (runtime, pickup): (&Runtime<'_>, &Pickup),
-    (running, at): (&Running, usize),
-    (held, owning): (&Held, Owning<'_>),
-) {
-    let step = runtime.work;
-    let turned = turn(runtime, pickup, running, held);
-    match &turned {
-        Turned::Failed(why) => step.failed(&format!("{}: {why}", running.name)),
-        Turned::Unwritten(why) => step.failed(why),
-        // What it waits on, waited on: its queue read the moment any node
-        // moves one (open problem 46, 2026-11-12).
-        Turned::Waits { on, .. } if !on.is_empty() => step.watch.wait_on(on, running.queue),
-        _ => {}
-    }
-    let queued = queued(held);
-    step.took(at, &queued, &turned);
-    let done = matches!(turned, Turned::Done);
-    owning.ended(done);
-    // A turn may have ended what a Stream held a sequence for: what waits
-    // behind it in either step may go on now.
-    if done {
-        runtime.send.moved(&queued.places);
-        step.moved_beside(Some(at), &queued.places);
-    }
-}
-
-impl WorkStep {
-    /// The turn of `queued`, of the Work Process at `at`, ended as `turned`
-    /// says: gone from where it waited, kept behind a head it keeps after
-    /// all, or loose, waiting on what is no head of a sequence it keeps.
-    fn took(&self, at: usize, queued: &Queued, turned: &Turned) {
-        let behind_a_kept_head = |on: &Positions| {
-            on.iter().any(|position| match position.watched {
-                Watched::Head(head) => queued.places.iter().any(|(held, _)| *held == head),
-                _ => false,
-            })
-        };
-        let taken = match turned {
-            Turned::Done | Turned::Failed(_) => Some(TakenUp::Gone),
-            Turned::Waits { on, .. } if behind_a_kept_head(on) => Some(TakenUp::Back),
-            Turned::Waits { .. } | Turned::Unwritten(_) => None,
-        };
-        match taken {
-            Some(_) if queued.places.is_empty() => {}
-            Some(how) => {
-                self.heads[at].locked().ended(queued, how);
-                self.lock().readings[at].hand();
-            }
-            None => self.lock().readings[at].park(queued.clone()),
-        }
-    }
 }

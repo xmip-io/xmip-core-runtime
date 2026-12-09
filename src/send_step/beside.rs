@@ -33,6 +33,7 @@
 
 use persist::storage::{Position, Watched};
 use xcore::lock::Locked;
+use xcore::told::told;
 
 use super::{Departure, SendStep};
 use crate::sequence::TakenUp;
@@ -53,6 +54,11 @@ impl SendStep {
     /// `departure` heads every sequence it holds and goes on to its send:
     /// the one ahead in each, here, until its pass ends; and the next
     /// behind it in each taken up from its queue now, to wait beside it.
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "what waits beside is taken by its queue (SendStep::beside_next), so no order \
+                  among queues is seen"
+    )]
     pub(super) fn heads_here(&self, departure: &Departure) {
         let id = departure.work.journey.journey_id();
         let held: Vec<(u128, u128)> = crate::sequence::held_by(&departure.work.journey).collect();
@@ -183,7 +189,10 @@ impl SendStep {
             let owned = state.let_go(place, self.letting_go());
             state.freed();
             drop(state);
-            let _ = self.storage.release(&next.claim);
+            told(
+                self.storage.release(&next.claim),
+                "the claim of a Message waiting beside a send given back as its step closed",
+            );
             self.let_go_kept(next.queue, owned.as_ref(), TakenUp::Gone);
             self.wake.notify_all();
             return None;

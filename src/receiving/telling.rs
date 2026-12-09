@@ -5,6 +5,7 @@ use std::sync::mpsc;
 
 use transport::{Acknowledgement, Verdict};
 use xcore::spent::on_io;
+use xcore::told::told;
 
 use super::refusal::verdict;
 use super::turn::Ticket;
@@ -43,9 +44,12 @@ impl Telling {
     fn settle(&mut self, verdict: Verdict, carried: Carried) {
         let ticket = self.ticket.take();
         let settle = || {
-            let told = self.acknowledge(verdict);
+            let answered = self.acknowledge(verdict);
             if let Some(tell) = self.tell.take() {
-                let _ = tell.send((carried, told));
+                told(
+                    tell.send((carried, answered)),
+                    "an arrival's settling reached no serve of its Location",
+                );
             }
         };
         match ticket {

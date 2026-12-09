@@ -143,6 +143,7 @@ impl WorkStep {
             .filter(|at| state.readings[*at].goes_on() && !self.paused_at(*at))
             .collect();
         state.first = (first + 1) % count.max(1);
+        drop(state);
         Some(Round {
             order,
             share: share(self.limits.most, busy),

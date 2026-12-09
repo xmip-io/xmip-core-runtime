@@ -15,18 +15,17 @@ impl WorkStep {
     /// on this node, is paused.
     pub(super) fn paused_at(&self, at: usize) -> bool {
         self.pause.get().is_some_and(|pause| {
-            pause.holds(&format!(
-                "{}/{}/{}",
-                self.node,
-                Stage::Process.name(),
-                self.running[at].name
-            ))
+            pause.holds_work(&self.node, Stage::Process, &self.running[at].name)
         })
     }
 
     /// The node's scope pause, kept to from now on
     /// ([`ScopePause::links`]).
     pub(crate) fn paused_by(&self, pause: Arc<ScopePause>) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "the node hands its pause over once, as it starts: a second keeps the first"
+        )]
         let _ = self.pause.set(pause);
     }
 

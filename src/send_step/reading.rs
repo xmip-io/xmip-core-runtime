@@ -116,7 +116,7 @@ impl<'a> Reading<'a> {
             .map(|last| DueQueue::after(last).max(from));
         self.due_retries += due_retries(&page);
         self.read.extend(
-            read(&page, asked).filter(|(held, _, _)| (held.due_at(), held.sequence) >= from),
+            read(page, asked).filter(|(held, _, _)| (held.due_at(), held.sequence) >= from),
         );
         Ok(())
     }
@@ -130,18 +130,15 @@ impl<'a> Reading<'a> {
         from: (u64, u64),
         waits: &mut Due,
     ) -> Result<(i128, DueQueue), PersistError> {
-        let (asked, page) = match self.first.take() {
-            Some((page, answered)) => {
-                self.took = None;
-                (answered, page)
-            }
-            None => {
-                let clock = &self.step.clock;
-                let asked = clock.monotonic_nanos();
-                let page = self.step.storage.read_due(self.queue, part, from, PAGE)?;
-                self.took = Some(between(asked, clock.monotonic_nanos()));
-                (asked, page)
-            }
+        let (asked, page) = if let Some((page, answered)) = self.first.take() {
+            self.took = None;
+            (answered, page)
+        } else {
+            let clock = &self.step.clock;
+            let asked = clock.monotonic_nanos();
+            let page = self.step.storage.read_due(self.queue, part, from, PAGE)?;
+            self.took = Some(between(asked, clock.monotonic_nanos()));
+            (asked, page)
         };
         self.retrying = page.retrying;
         if let Some(left) = page.next_due_in() {
@@ -192,9 +189,12 @@ fn due_retries(page: &DueQueue) -> u64 {
     u64::try_from(retries.count()).unwrap_or(u64::MAX)
 }
 
-/// Each entry of `page`, asked at `asked`, with how long it still waits.
-fn read(page: &DueQueue, asked: i128) -> impl Iterator<Item = Read> + '_ {
-    page.held
-        .iter()
-        .map(move |held| (held.clone(), page.due_in(held), asked))
+/// Each entry of `page`, asked at `asked`, with how long it still waits:
+/// moved out of the page, never copied.
+fn read(page: DueQueue, asked: i128) -> impl Iterator<Item = Read> {
+    let at = page.read_unix_nanos;
+    page.held.into_iter().map(move |held| {
+        let due_in = held.due_in(at);
+        (held, due_in, asked)
+    })
 }

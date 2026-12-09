@@ -324,12 +324,15 @@ impl SendStep {
     pub(crate) fn pressure(&self, lane: Lane, now: i64) -> observe::Pressure {
         let state = self.lock();
         let places = self.places(lane).max(1);
+        let held = places - self.room_in(&state, lane);
         let waiting = state.waiting.values().filter(|(at, _)| *at == lane);
         let oldest = waiting.clone().map(|(_, since)| *since).min();
+        let waiting = waiting.count();
+        drop(state);
         observe::Pressure {
-            held: (places - self.room_in(&state, lane)) as u64,
+            held: held as u64,
             most: places as u64,
-            waiting: waiting.count() as u64,
+            waiting: waiting as u64,
             waited_ms: oldest.map_or(0, |since| crate::pressure::waited_ms(since, now)),
         }
     }

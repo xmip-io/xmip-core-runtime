@@ -3,6 +3,7 @@
 //! `super::found`'s.
 
 use std::cell::Cell;
+use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use configure::OnFailure;
@@ -11,6 +12,7 @@ use persist::storage::{Durable, Failure, HandOn, Wait};
 use route::Subscriber;
 use xcore::ExecutionId;
 use xcore::spent::Spent;
+use xcore::told::told;
 
 use super::Departure;
 use super::steps::Step;
@@ -162,7 +164,11 @@ pub fn send(runtime: &Runtime<'_>, departure: &mut Departure) -> Ended {
     };
     let mut outcome = said(&departed);
     if let Some(after) = kept {
-        outcome = format!("{outcome}; tried again in {after:?}");
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a write to a String never fails"
+        )]
+        let _ = write!(outcome, "; tried again in {after:?}");
     }
     let handing = Instant::now();
     let handed = written(runtime, departure, state, outcome, kept);
@@ -229,7 +235,10 @@ pub(super) fn abandoned(runtime: &Runtime<'_>, departure: &mut Departure, why: &
         },
         Ok(None) => Ended::Lost(Vec::new()),
         Err(unwritten) => {
-            let _ = runtime.storage.release(&departure.claim);
+            told(
+                runtime.storage.release(&departure.claim),
+                "the claim of a Message whose send panicked given back",
+            );
             Ended::Unwritten(unwritten)
         }
     }
@@ -280,14 +289,11 @@ fn written(
         result: crate::ledger::journey_record(&journey),
         messages: Vec::new(),
         next: Vec::new(),
-        leaves: if state == JourneyState::Completed {
-            vec![departure.queue]
-        } else {
-            Vec::new()
-        }
-        .into_iter()
-        .chain(leaves_point)
-        .collect(),
+        leaves: (state == JourneyState::Completed)
+            .then_some(departure.queue)
+            .into_iter()
+            .chain(leaves_point)
+            .collect(),
         queued: Vec::new(),
         requeued: Vec::new(),
         failed,

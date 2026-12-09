@@ -183,7 +183,7 @@ fn scanning(
                 waits.wakes_at(asked.saturating_add(nanos(left)));
             } else {
                 let entry = Entry {
-                    held: &held,
+                    held,
                     steps: steps.clone(),
                     due: reading.took(),
                 };
@@ -207,9 +207,10 @@ fn scanning(
 }
 
 /// One entry of a queue to offer: as read, what finding it took, and the
-/// read of its page where one was asked for it.
-pub(super) struct Entry<'a> {
-    pub(super) held: &'a Held,
+/// read of its page where one was asked for it. Its body is moved on to its
+/// send, never copied.
+pub(super) struct Entry {
+    pub(super) held: Held,
     pub(super) steps: Steps,
     pub(super) due: Option<std::time::Duration>,
 }
@@ -228,17 +229,17 @@ pub(super) struct Entry<'a> {
 pub(super) fn offer(
     runtime: &Runtime<'_>,
     (to, queue): (&Subscriber, u128),
-    entry: Entry<'_>,
+    entry: Entry,
     (read, handed): (Option<(&ScanRead<'_>, u64)>, bool),
     found: &mut Vec<Ready>,
 ) -> Option<Positions> {
     let step = runtime.send;
-    let held = entry.held;
+    let Entry { held, steps, due } = entry;
     let id = held.hold.journey;
     let at = (held.due_at(), held.sequence);
     let place = (id, held.sequence);
     // Its Stream's places in sequences, where it holds any.
-    let queued = Queued::of(held)
+    let queued = Queued::of(&held)
         .ok()
         .filter(|queued| !queued.places.is_empty());
     // In a send here, or to be handed to one — where it is kept as met, so
@@ -247,42 +248,39 @@ pub(super) fn offer(
     // here since this read began, which is that pass's past.
     let (known, kept) = {
         let mut state = step.lock();
-        match state.owned.get_mut(&id) {
-            Some(owned) => {
-                owned.at = Some(at);
-                let keeps = handed && owned.kept.is_none();
-                if keeps {
-                    owned.kept.clone_from(&queued);
-                }
-                (true, keeps)
+        let met = if let Some(owned) = state.owned.get_mut(&id) {
+            owned.at = Some(at);
+            let keeps = handed && owned.kept.is_none();
+            if keeps {
+                owned.kept.clone_from(&queued);
             }
-            None => {
-                // Claimed in a Publication not yet handed here: this node's,
-                // its place kept for the pass it is handed to (open problem
-                // 443).
-                let publishing = state.publishing.get_mut(&id).map(|met| *met = Some(at));
-                let known = publishing.is_some()
-                    || state.taking.contains_key(&id)
-                    || state
-                        .passed
-                        .get(&queue)
-                        .is_some_and(|set| set.contains(&place))
-                    || read.is_some_and(|(read, began)| {
-                        let settled = read.settled_since(&state, id);
-                        if settled {
-                            // Its settle asked its queue read again, which
-                            // this read goes on past: read on from it.
-                            state.lower(queue, at);
-                        }
-                        // Known to wait behind a head no Stream of it holds
-                        // — its Send Port's, its Group's — that has not
-                        // moved, or behind the one this read took up first
-                        // (`super::behind`).
-                        settled || !state.behind.takes(id, queue, began)
-                    });
-                (known, false)
-            }
-        }
+            (true, keeps)
+        } else {
+            // Claimed in a Publication not yet handed here: this node's, its
+            // place kept for the pass it is handed to (open problem 443).
+            let publishing = state.publishing.get_mut(&id).map(|met| *met = Some(at));
+            let known = publishing.is_some()
+                || state.taking.contains_key(&id)
+                || state
+                    .passed
+                    .get(&queue)
+                    .is_some_and(|set| set.contains(&place))
+                || read.is_some_and(|(read, began)| {
+                    let settled = read.settled_since(&state, id);
+                    if settled {
+                        // Its settle asked its queue read again, which this
+                        // read goes on past: read on from it.
+                        state.lower(queue, at);
+                    }
+                    // Known to wait behind a head no Stream of it holds — its
+                    // Send Port's, its Group's — that has not moved, or behind
+                    // the one this read took up first (`super::behind`).
+                    settled || !state.behind.takes(id, queue, began)
+                });
+            (known, false)
+        };
+        drop(state);
+        met
     };
     if known {
         if handed
@@ -302,7 +300,7 @@ pub(super) fn offer(
             .locked()
             .entry(queue)
             .or_default()
-            .met(step.storage.as_ref(), queued.clone());
+            .met(step.storage.as_ref(), queued);
         match met {
             Ok((Met::Goes, _)) => {}
             Ok((Met::Waits, ahead)) => return Some(ahead),
@@ -320,7 +318,7 @@ pub(super) fn offer(
         if let Some(queued) = &queued {
             step.ended(queue, queued, TakenUp::Back);
         }
-        step.starve(queue, Some((lane, crate::pressure::since(held))));
+        step.starve(queue, Some((lane, crate::pressure::since(&held))));
         return None;
     }
     step.lock().taking.insert(id, lane);
@@ -333,10 +331,10 @@ pub(super) fn offer(
             at,
             kept: queued,
         },
-        body: held.hold.body.clone(),
-        steps: entry.steps,
+        body: held.hold.body,
+        steps,
     };
-    if let Some(due) = entry.due {
+    if let Some(due) = due {
         unclaimed.steps.set(Step::Due, due);
     }
     unclaimed.steps.ready();
