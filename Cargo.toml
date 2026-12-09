@@ -28,7 +28,7 @@ unsafe_code = "deny"
 # dependency marked optional is the running node's, and only the `node`
 # feature turns it on (see [features]).
 [dependencies]
-serde ={ version = "1", features = ["derive"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
 # The operate plane's calls and answers, and the catalogue and the Reports a
 # surface is handed, as JSON, in memory only (ADR-0031 clause 2).
 serde_json = "1"
