@@ -16,7 +16,9 @@
 )]
 
 use std::ffi::c_void;
+use std::fmt;
 
+use abi::ModuleDescriptor;
 use abi::ffi::{Str, VtableHeader, status};
 use xcore::told::told;
 
@@ -25,6 +27,60 @@ use crate::ffi::loaded_module::LoadedModule;
 /// `configure`, `start` and `stop` differ only in what they are called; the
 /// first also takes the artifact's TOML fragment.
 type LifecycleFn = unsafe extern "C" fn(*mut c_void) -> i32;
+
+/// Why a module's table is not driven, or a call through it refused, each
+/// naming the module as its descriptor says it.
+#[derive(Debug)]
+pub(crate) enum Undriven<'a> {
+    /// It carries no table.
+    NoTable(&'a ModuleDescriptor),
+    /// Its table states another trait version than its descriptor: the
+    /// table's, major and minor.
+    Disagrees(&'a ModuleDescriptor, u32, u32),
+    /// Its table carries no such call.
+    Missing(&'a ModuleDescriptor, &'static str),
+    /// It answered a call with a status other than OK, and said why.
+    Answered {
+        module: &'a ModuleDescriptor,
+        call: &'static str,
+        answer: i32,
+        said: String,
+    },
+}
+
+impl fmt::Display for Undriven<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoTable(module) => write!(
+                f,
+                "{module} names the '{}' trait and carries no table",
+                module.module
+            ),
+            Self::Disagrees(module, major, minor) => write!(
+                f,
+                "{module} declares trait {}.{} and its table says {major}.{minor}: \
+                 a module that disagrees with itself is not driven",
+                module.trait_major, module.trait_minor
+            ),
+            Self::Missing(module, call) => write!(f, "{module} carries no {call}"),
+            Self::Answered {
+                module,
+                call,
+                answer,
+                said,
+            } => write!(f, "{module} answered status {answer} to {call}: {said}"),
+        }
+    }
+}
+
+impl std::error::Error for Undriven<'_> {}
+
+/// The refusal in words, for a caller that answers in words.
+impl From<Undriven<'_>> for String {
+    fn from(undriven: Undriven<'_>) -> Self {
+        undriven.to_string()
+    }
+}
 
 /// The head `module`'s table begins with, judged against its descriptor:
 /// the table's own `trait_major` and `trait_minor` are the descriptor's. The
@@ -36,13 +92,10 @@ type LifecycleFn = unsafe extern "C" fn(*mut c_void) -> i32;
 /// # Errors
 /// A module with no table, or whose table states another trait version than
 /// its descriptor, naming both.
-pub(crate) fn head(module: &LoadedModule) -> Result<&VtableHeader, String> {
+pub(crate) fn head(module: &LoadedModule) -> Result<&VtableHeader, Undriven<'_>> {
     let descriptor = module.descriptor();
     if module.vtable().is_null() {
-        return Err(format!(
-            "{descriptor} names the '{}' trait and carries no table",
-            descriptor.module
-        ));
+        return Err(Undriven::NoTable(descriptor));
     }
 
     // SAFETY: header section 7 — `vtable` is the module's own table, valid
@@ -54,10 +107,10 @@ pub(crate) fn head(module: &LoadedModule) -> Result<&VtableHeader, String> {
 
     if (header.trait_major, header.trait_minor) != (descriptor.trait_major, descriptor.trait_minor)
     {
-        return Err(format!(
-            "{descriptor} declares trait {}.{} and its table says {}.{}: \
-             a module that disagrees with itself is not driven",
-            descriptor.trait_major, descriptor.trait_minor, header.trait_major, header.trait_minor
+        return Err(Undriven::Disagrees(
+            descriptor,
+            header.trait_major,
+            header.trait_minor,
         ));
     }
     Ok(header)
@@ -84,7 +137,7 @@ impl<'a> Lifecycle<'a> {
     /// # Errors
     /// No table, or one whose trait version is not its descriptor's.
     pub fn of_module(module: &'a LoadedModule) -> Result<Self, String> {
-        head(module).map(|header| Self::of(module, header))
+        Ok(Self::of(module, head(module)?))
     }
 
     /// `configure`, once, before `start`, with the artifact's TOML fragment.
@@ -93,7 +146,7 @@ impl<'a> Lifecycle<'a> {
     /// A table with no `configure`, or the module's own status.
     pub fn configure(&self, toml: &str) -> Result<(), String> {
         let Some(call) = self.header.configure else {
-            return Err(format!("{} carries no configure", self.module.descriptor()));
+            return Err(Undriven::Missing(self.module.descriptor(), "configure").into());
         };
         let fragment = Str::new(toml);
 
@@ -102,25 +155,25 @@ impl<'a> Lifecycle<'a> {
         // instance's own and no other call is in flight.
         let answer = unsafe { call(self.module.state(), fragment) };
 
-        self.judge("configure", answer)
+        Ok(self.judge("configure", answer)?)
     }
 
     /// # Errors
     /// A table with no `start`, or the module's own status.
     pub fn start(&self) -> Result<(), String> {
-        self.call("start", self.header.start)
+        Ok(self.call("start", self.header.start)?)
     }
 
     /// # Errors
     /// A table with no `stop`, or the module's own status. Conformance rule 7
     /// makes this legal even where `start` never ran.
     pub fn stop(&self) -> Result<(), String> {
-        self.call("stop", self.header.stop)
+        Ok(self.call("stop", self.header.stop)?)
     }
 
-    fn call(&self, what: &str, call: Option<LifecycleFn>) -> Result<(), String> {
+    fn call(&self, what: &'static str, call: Option<LifecycleFn>) -> Result<(), Undriven<'a>> {
         let Some(call) = call else {
-            return Err(format!("{} carries no {what}", self.module.descriptor()));
+            return Err(Undriven::Missing(self.module.descriptor(), what));
         };
 
         // SAFETY: `state` is this instance's own, handed back untouched, and
@@ -131,16 +184,17 @@ impl<'a> Lifecycle<'a> {
         self.judge(what, answer)
     }
 
-    fn judge(&self, what: &str, answer: i32) -> Result<(), String> {
+    fn judge(&self, what: &'static str, answer: i32) -> Result<(), Undriven<'a>> {
         if answer == status::OK {
             return Ok(());
         }
 
-        Err(format!(
-            "{} answered status {answer} to {what}: {}",
-            self.module.descriptor(),
-            self.module.last_error()
-        ))
+        Err(Undriven::Answered {
+            module: self.module.descriptor(),
+            call: what,
+            answer,
+            said: self.module.last_error(),
+        })
     }
 }
 

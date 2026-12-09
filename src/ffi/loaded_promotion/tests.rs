@@ -18,14 +18,15 @@ use xcore::ScalarValue;
 use xcore::settings::Given;
 
 use super::{LoadedPromotion, PROMOTE, expectation};
-use crate::ffi::loaded_module::{LoadedModule, lent};
+use crate::ffi::lent::lent;
+use crate::ffi::loaded_module::LoadedModule;
 
 // ----------------------------------------------------------------------
 // A Promote unit linked into this test: the content, whole, under the
 // property its step's `property` names, and its length as `Length`.
 // ----------------------------------------------------------------------
 
-unsafe extern "C" fn configure(_: *mut c_void, _: Str) -> i32 {
+unsafe extern "C" fn configure(_: *mut c_void, _: Str<'_>) -> i32 {
     status::OK
 }
 
@@ -41,8 +42,8 @@ unsafe extern "C" fn destroy(_: *mut c_void) {}
 
 unsafe extern "C" fn open(
     _: *mut c_void,
-    stage: Str,
-    settings: Str,
+    stage: Str<'_>,
+    settings: Str<'_>,
     out_step: *mut *mut c_void,
 ) -> i32 {
     // SAFETY: borrowed for this call, as the header lends it.
@@ -125,7 +126,7 @@ static TABLE: PromoteVtable = PromoteVtable {
     promote: Some(promote),
 };
 
-unsafe extern "C" fn create(host: *const Host, out: *mut Module) -> i32 {
+unsafe extern "C" fn create(host: *const Host<'_>, out: *mut Module<'_>) -> i32 {
     // SAFETY: the host's table, for this call.
     if unsafe { (*host).abi_version } != XMIP_ABI_VERSION {
         return status::UNSUPPORTED;
@@ -178,7 +179,7 @@ fn a_promote_unit_opens_a_step_and_promotes_through_its_table() {
     let empty = step.promote(b"").expect("an empty Stream promotes");
     assert_eq!(empty[1], ("Length".to_string(), ScalarValue::Integer(0)));
 
-    let refused = promotion.open(Stage::Receive, &[]).err().expect("refused");
+    let refused = promotion.open(Stage::Receive, &[]).expect_err("refused");
     assert!(refused.contains("names no property"), "{refused}");
     drop(step);
     promotion.lifecycle().stop().expect("stops");
@@ -279,8 +280,7 @@ fn a_dotnet_module_from_the_template_promotes_through_the_c_abi() {
         .expect("a step");
     let unread = promotion
         .open(Stage::Receive, &[])
-        .err()
-        .expect("no member given");
+        .expect_err("no member given");
     assert!(unread.contains("member"), "{unread}");
     let promoted = step
         .promote(br#"{"number":"PO-4711","lines":3}"#)
@@ -301,8 +301,7 @@ fn a_dotnet_module_from_the_template_promotes_through_the_c_abi() {
     assert_eq!(none, []);
     let refused = promotion
         .open(Stage::Receive, &[("member".to_string(), text(""))])
-        .err()
-        .expect("an empty member is refused");
+        .expect_err("an empty member is refused");
     assert!(refused.contains("member"), "{refused}");
     assert_matches!(step.promote(b"not json"), Err(_));
     drop((step, named));

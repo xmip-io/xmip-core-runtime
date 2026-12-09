@@ -23,8 +23,9 @@ use abi::ffi::{ContractVtable, Diagnostic, Reader, Str, status};
 use abi::{Expectation, ModuleDescriptor};
 use codec::cursor::Cursor;
 
+use crate::ffi::lent::{lent_text, read_str};
 use crate::ffi::lifecycle::{self, Lifecycle};
-use crate::ffi::loaded_module::{LoadedModule, lent_text, read_str};
+use crate::ffi::loaded_module::LoadedModule;
 
 /// The trait this file drives, as `descriptor.module` spells it (ADR-0011).
 pub const CONTRACT: &str = "contract";
@@ -195,7 +196,7 @@ impl BoundContract<'_> {
             ctx: (&raw mut source).cast(),
             read: Some(read_source),
         };
-        let mut out: *const Diagnostic = std::ptr::null();
+        let mut out: *const Diagnostic<'_> = std::ptr::null();
         let mut count: usize = 0;
 
         // SAFETY: `source` and `reader` live across the call and the module
@@ -248,7 +249,7 @@ impl Drop for BoundContract<'_> {
 }
 
 /// Copy a borrowed diagnostic run out of the module before its next call.
-fn read_diagnostics(first: *const Diagnostic, count: usize) -> Vec<String> {
+fn read_diagnostics(first: *const Diagnostic<'_>, count: usize) -> Vec<String> {
     if first.is_null() || count == 0 {
         return Vec::new();
     }

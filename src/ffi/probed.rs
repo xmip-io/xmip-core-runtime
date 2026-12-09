@@ -71,7 +71,7 @@ impl Probed {
 pub fn probe(path: &Path) -> Probed {
     match LoadedModule::resolved(path) {
         Err(unloadable) => Probed {
-            unloadable,
+            unloadable: unloadable.to_string(),
             status: status::NOT_FOUND,
             ..Probed::default()
         },
@@ -104,8 +104,7 @@ fn asked(path: &Path, create: CreateModuleFn, library: Option<Library>) -> Probe
                 status: status::OK,
                 refusal: validate_module_abi(&descriptor)
                     .err()
-                    .map(|refusal| refusal.to_string())
-                    .unwrap_or_default(),
+                    .map_or_default(|refusal| refusal.to_string()),
                 last_error: loaded.last_error(),
                 descriptor: Some(descriptor),
                 ..Probed::default()
@@ -113,7 +112,9 @@ fn asked(path: &Path, create: CreateModuleFn, library: Option<Library>) -> Probe
         }
     };
 
-    probed.log = heard.locked().clone();
+    // The instance is gone and nothing logs into `heard` any more: its lines
+    // are taken, not copied.
+    probed.log = std::mem::take(&mut *heard.locked());
     probed
 }
 
@@ -159,7 +160,11 @@ mod tests {
     ///
     /// # Safety
     /// As the header's entrypoint: `host` and `out` valid for the call.
-    unsafe fn create(host: *const Host, out: *mut Module, wire: WireDescriptor<'static>) -> i32 {
+    unsafe fn create(
+        host: *const Host<'_>,
+        out: *mut Module<'_>,
+        wire: WireDescriptor<'static>,
+    ) -> i32 {
         // SAFETY: the host passes a table that outlives the module.
         let host = unsafe { &*host };
         if let Some(log) = host.log {
@@ -179,22 +184,22 @@ mod tests {
         status::OK
     }
 
-    unsafe extern "C" fn conforming(host: *const Host, out: *mut Module) -> i32 {
+    unsafe extern "C" fn conforming(host: *const Host<'_>, out: *mut Module<'_>) -> i32 {
         // SAFETY: passed on whole from the host.
         unsafe { create(host, out, descriptor(XMIP_ABI_VERSION, "core", "rust")) }
     }
 
-    unsafe extern "C" fn nameless(host: *const Host, out: *mut Module) -> i32 {
+    unsafe extern "C" fn nameless(host: *const Host<'_>, out: *mut Module<'_>) -> i32 {
         // SAFETY: passed on whole from the host.
         unsafe { create(host, out, descriptor(XMIP_ABI_VERSION, "example", "")) }
     }
 
-    unsafe extern "C" fn foreign(host: *const Host, out: *mut Module) -> i32 {
+    unsafe extern "C" fn foreign(host: *const Host<'_>, out: *mut Module<'_>) -> i32 {
         // SAFETY: passed on whole from the host.
         unsafe { create(host, out, descriptor(XMIP_ABI_VERSION + 1, "core", "rust")) }
     }
 
-    unsafe extern "C" fn refusing(host: *const Host, _out: *mut Module) -> i32 {
+    unsafe extern "C" fn refusing(host: *const Host<'_>, _out: *mut Module<'_>) -> i32 {
         // SAFETY: the host passes a table valid for the call.
         let host = unsafe { &*host };
         if let Some(log) = host.log {
@@ -246,7 +251,7 @@ mod tests {
         // Header section 4: empty only when provider is core. The rule the
         // .NET probe kept until 2026-11-17 refused the first and took the
         // second.
-        assert!(linked(conforming).refusal.is_empty());
+        assert_eq!(linked(conforming).refusal, "");
 
         let refusal = linked(nameless).refusal;
 

@@ -86,7 +86,7 @@ impl Record {
 /// it is made to do.
 pub(crate) fn linked(plan: Plan, expected: &Expectation) -> (Result<LoadedModule, String>, Record) {
     let record = Record::default();
-    NEXT.with(|next| *next.borrow_mut() = Some((plan, record.clone())));
+    NEXT.set(Some((plan, record.clone())));
     (LoadedModule::linked(create, expected), record)
 }
 
@@ -159,8 +159,8 @@ unsafe fn with_state<T>(state: *mut c_void, with: impl FnOnce(&State) -> T) -> T
 /// A lifecycle call taken in the header's order, or refused out of it, and
 /// recorded either way.
 fn lifecycle(state: &State, call: &'static str) -> i32 {
-    let mut stage = state.stage.locked();
-    let next = match (call, *stage) {
+    let mut current = state.stage.locked();
+    let next = match (call, *current) {
         ("configure", Stage::Created) => Some(Stage::Configured),
         ("start", Stage::Configured | Stage::Stopped) => Some(Stage::Started),
         ("stop", Stage::Started) => Some(Stage::Stopped),
@@ -178,11 +178,11 @@ fn lifecycle(state: &State, call: &'static str) -> i32 {
         *state.said.locked() = "refuses as its plan says";
         return status::IO;
     }
-    *stage = next;
+    *current = next;
     status::OK
 }
 
-unsafe extern "C" fn configure(state: *mut c_void, _: Str) -> i32 {
+unsafe extern "C" fn configure(state: *mut c_void, _: Str<'_>) -> i32 {
     // SAFETY: the host hands back the state `create` made.
     unsafe { with_state(state, |state| lifecycle(state, "configure")) }
 }
@@ -197,7 +197,7 @@ unsafe extern "C" fn stop(state: *mut c_void) -> i32 {
     unsafe { with_state(state, |state| lifecycle(state, "stop")) }
 }
 
-unsafe extern "C" fn declared(state: *mut c_void, out: *mut Slice) -> i32 {
+unsafe extern "C" fn declared(state: *mut c_void, out: *mut Slice<'_>) -> i32 {
     let declared = |state: &State| {
         if !state.on_the_trait("declared") {
             return status::STATE;
@@ -215,7 +215,7 @@ unsafe extern "C" fn declared(state: *mut c_void, out: *mut Slice) -> i32 {
 
 unsafe extern "C" fn advance(
     state: *mut c_void,
-    turn: Slice,
+    turn: Slice<'_>,
     out: *mut u8,
     cap: usize,
     out_len: *mut usize,
@@ -262,6 +262,11 @@ const fn head(table: (u32, u32)) -> VtableHeader {
 }
 
 /// The program its turns are taken over.
+#[expect(
+    clippy::expect_used,
+    reason = "test support: the runtime's own example design not compiling \
+              is the test failing"
+)]
 fn program() -> Vec<u8> {
     let compiled = process_bpmn::Bpmn.compile(DESIGN, &NoResources);
     process::form::program(&compiled.expect("the example design compiles"))
@@ -269,9 +274,9 @@ fn program() -> Vec<u8> {
 
 /// The entrypoint: the unit beneath made, then this one around it, by the
 /// plan [`linked`] left for it.
-unsafe extern "C" fn create(host: *const Host, out: *mut Module) -> i32 {
+unsafe extern "C" fn create(host: *const Host<'_>, out: *mut Module<'_>) -> i32 {
     abi::guarded(status::PANIC, || {
-        let Some((plan, record)) = NEXT.with(|next| next.borrow_mut().take()) else {
+        let Some((plan, record)) = NEXT.take() else {
             return status::INVALID;
         };
         // SAFETY: all-zero is a valid `Module`, null pointers and `None`.

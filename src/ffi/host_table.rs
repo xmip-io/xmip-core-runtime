@@ -23,7 +23,7 @@ use abi::XMIP_ABI_VERSION;
 use abi::ffi::{Host, Str};
 use xcore::lock::Locked;
 
-use crate::ffi::loaded_module::lent_text;
+use crate::ffi::lent::lent_text;
 
 /// The lines a module logs while a probe holds it, each as
 /// `[<level>] <target>: <message>`, which the probe shows. A node hands its
@@ -32,10 +32,11 @@ use crate::ffi::loaded_module::lent_text;
 /// a pushing thread panicked under still holds whole lines.
 pub(crate) type Heard = Arc<Mutex<Vec<String>>>;
 
-/// The table, boxed, its `ctx` lending `heard` where one is given; what it
-/// answers is `'static`.
-pub(crate) fn host_table(heard: Option<&Heard>) -> Box<Host<'static>> {
-    Box::new(Host {
+/// The table, its `ctx` lending `heard` where one is given; what it answers
+/// is `'static`. Its holder boxes it, so its address stays put for as long
+/// as the module may call it.
+pub(crate) fn host_table(heard: Option<&Heard>) -> Host<'static> {
+    Host {
         abi_version: XMIP_ABI_VERSION,
         ctx: heard.map_or(std::ptr::null_mut(), |heard| {
             Arc::as_ptr(heard).cast_mut().cast()
@@ -43,13 +44,13 @@ pub(crate) fn host_table(heard: Option<&Heard>) -> Box<Host<'static>> {
         log: Some(log),
         cancelled: Some(never_cancelled),
         journey_id: Some(no_journey),
-    })
+    }
 }
 
 /// The one log callback: the line into the [`Heard`] `ctx` points at, or
 /// nowhere where `ctx` is null — a null function pointer is not the way to
 /// say so, since a module is entitled to call what the table carries.
-unsafe extern "C" fn log(ctx: *mut c_void, level: i32, target: Str, message: Str) {
+unsafe extern "C" fn log(ctx: *mut c_void, level: i32, target: Str<'_>, message: Str<'_>) {
     abi::guarded((), || {
         if ctx.is_null() {
             return;
