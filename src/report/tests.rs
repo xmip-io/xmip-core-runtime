@@ -2,13 +2,14 @@ use std::path::Path;
 
 use audit_file::FileSink;
 use file::temporary::Folder;
-use report::{AtRest, Data, Installation, Report, answer};
+use report::whole::Whole;
+use report::{AtRest, Data, Finding, Installation, Line, Report, Reports, answer};
 use serde_json::{Value, json};
 use xaudit::audit_query::AuditQuery;
 use xaudit::audit_store;
 use xaudit::program_audit::ProgramAudit;
 
-use super::{Composed, PROBED, Unanswered, act, carry, configuration, own};
+use super::{Composed, PROBED, Unanswered, act, carry, configuration};
 
 /// A folder of the test's own under the system's temporary directory.
 fn folder(name: &str) -> Folder {
@@ -138,54 +139,60 @@ fn each_data_domain_is_kept_as_the_one_storage_decision_says() {
     assert!(refused.contains("[storage] nodes"), "{refused}");
 }
 
-/// The Reports reading a cluster's file whole, each a module of its own,
-/// are listed after the Firewall Report and open on it for any node of it,
-/// each answering a row per thing it presents and probed as a Quest; on a
-/// node's own file each is refused, naming the cluster's.
+/// A Report reading a cluster's file whole, as a module carries one: its
+/// one row the length of the file it was handed, so a test sees it whole.
+const WHOLE: Whole = Whole {
+    name: "Whole by a module",
+    covers: "What a module reads of a cluster's file whole.",
+    row: "file",
+    detail: "bytes",
+    levels: &["the cluster", "its file"],
+    titled: |cluster| format!("Cluster {cluster}, read whole"),
+    lines: |cluster, _| {
+        let read = Finding::evidence("Read whole.", Vec::new());
+        Ok(vec![Line::found(
+            "cluster.xmip",
+            cluster.len().to_string(),
+            &read,
+        )])
+    },
+};
+
+/// A carried Report reading a cluster's file whole opens on it for any
+/// node of it, handed the file itself and probed as a Quest; on a node's
+/// own file it is refused, naming the cluster's (ADR-0072, amendment
+/// 2026-12-09).
 #[test]
-fn the_reports_reading_a_clusters_file_whole_open_on_it_and_refuse_a_nodes_own() {
-    let xmips = own();
-    let listed: Vec<&str> = xmips.iter().map(Report::name).collect();
-    assert_eq!(
-        listed[listed.len() - 4..],
-        ["Firewall", "Security", "Resilience", "Dependency"]
-    );
+fn a_carried_report_reading_a_clusters_file_whole_is_handed_it_and_refuses_a_nodes_own() {
+    carry(Box::new(WHOLE)).expect("carried");
     let cluster = configure::fixture::test_cluster();
     let folder = folder("whole");
     let directory = folder.display().to_string();
+    let answer = opened(&json!({
+        "report": WHOLE.name, "configuration": cluster.path.display().to_string(),
+        "node": cluster.node(1).name, "program": "xmip", "directory": directory,
+    }))
+    .expect("opened");
+    let file = std::fs::read_to_string(&cluster.path).expect("the cluster's file");
+    assert_eq!(
+        answer["rows"][0]["detail"],
+        file.len().to_string(),
+        "{answer}"
+    );
+    assert_eq!(
+        answer["title"],
+        format!("Cluster {}, read whole", cluster.name)
+    );
     let own = written(&folder, &node_text(""));
-    // A node's row each, or at least one.
-    for (report, rows) in [
-        ("Security", cluster.nodes.len()),
-        ("Resilience", 0),
-        ("Dependency", 0),
-    ] {
-        let answer = opened(&json!({
-            "report": report, "configuration": cluster.path.display().to_string(),
-            "node": cluster.node(1).name, "program": "xmip", "directory": directory,
-        }))
-        .expect("opened");
-        let held = answer["rows"].as_array().expect("rows").len();
-        assert!(
-            held > 0 && (rows == 0 || held == rows),
-            "{report}: {answer}"
-        );
-        assert!(
-            answer["title"]
-                .as_str()
-                .is_some_and(|title| title.contains(&cluster.name)),
-            "{answer}"
-        );
-        let Err(Unanswered::Refused(refused)) = opened(&json!({
-            "report": report, "configuration": own, "program": "xmip", "directory": directory,
-        })) else {
-            panic!("{report} on a node's own file is refused");
-        };
-        assert!(refused.contains("cluster.xmip"), "{report}: {refused}");
-    }
-    let file = audit_store::stated(Some(&*folder)).expect("a file");
+    let Err(Unanswered::Refused(refused)) = opened(&json!({
+        "report": WHOLE.name, "configuration": own, "program": "xmip", "directory": directory,
+    })) else {
+        panic!("a node's own file is refused");
+    };
+    assert!(refused.contains("cluster.xmip"), "{refused}");
+    let audit = audit_store::stated(Some(&*folder)).expect("a file");
     let query = AuditQuery::from_pairs([("action", PROBED)]).expect("a query");
-    assert_eq!(audit_store::ask(&file, &query).expect("read").matched, 3);
+    assert_eq!(audit_store::ask(&audit, &query).expect("read").matched, 1);
 }
 
 #[test]
@@ -296,7 +303,7 @@ fn an_audit_that_cannot_be_read_leaves_every_report_listed_and_says_why() {
     std::fs::create_dir_all(&file).expect("a folder in its place");
     let list = listing(&json!({ "directory": folder.display().to_string() })).expect("listed");
     drop(folder);
-    let standard = own();
+    let standard = Reports::standard();
     let every: Vec<&str> = standard.iter().map(Report::name).collect();
     // Xmip's own, in order; a test carrying one of its own may add it after.
     assert_eq!(names(&list)[..every.len()], every[..]);
@@ -381,13 +388,14 @@ fn a_carried_report_is_listed_after_xmips_and_a_second_of_its_name_refused() {
     let list = listing(&json!({ "directory": folder.display().to_string() })).expect("listed");
     drop(folder);
     let names = names(&list);
-    let standard = own();
+    let standard = Reports::standard();
     let own: Vec<&str> = standard.iter().map(Report::name).collect();
-    assert_eq!(names.last(), Some(&"Carried by a module"), "{names:?}");
-    assert_eq!(
-        names[..names.len() - 1],
-        own[..],
-        "Xmip's own first, in order"
+    // Xmip's own first, in order, and after them each carried, this one
+    // among them: another test carries its own in the same process.
+    assert_eq!(names[..own.len()], own[..], "{names:?}");
+    assert!(
+        names[own.len()..].contains(&"Carried by a module"),
+        "{names:?}"
     );
     let refused = carry(Box::new(Carried)).expect_err("held already");
     assert!(refused.contains("'Carried by a module'"), "{refused}");

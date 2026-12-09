@@ -15,9 +15,10 @@
 //! wire as its technology declares it, which no transport does yet
 //! (ADR-0072 Open 1), and each data domain kept where
 //! [`crate::storage::keeping`] decides, the one decision a node starts by.
-//! Xmip's own are the standard list and the Report modules reading a
-//! cluster's file whole ([`own`]); a module adds a Report or a Quest with
-//! [`carry`]. The export is
+//! A module adds a Report or a Quest with [`carry`]: the Report modules
+//! reading a cluster's file whole are carried by xmip-core-operate, since a
+//! platform service depends on no technology (ADR-0072, amendment
+//! 2026-12-09). The export is
 //! xmip-core-operate's `ffi/report.rs`, which hands in the audit a probe is
 //! recorded in ([`Audited`]): the sink is the program's, never the
 //! runtime's (ADR-0062, amendment 2026-11-16).
@@ -73,25 +74,10 @@ pub enum Unanswered {
 /// # Errors
 /// Where a Report of its name is listed already, saying so.
 pub fn carry(report: Box<dyn Report>) -> Result<(), String> {
-    CARRIED.write_locked().get_or_insert_with(own).hold(report)
-}
-
-/// Xmip's own Reports: the standard list, then the Security, Resilience
-/// and Dependency Reports, each reading a cluster's file whole and each a
-/// module of its own (ADR-0072, amendment 2026-12-09).
-fn own() -> Reports {
-    let mut own = Reports::standard();
-    for whole in [
-        report_security::REPORT,
-        report_resilience::REPORT,
-        report_application_dependency::REPORT,
-    ] {
-        // Each name is its own and none of the standard list's, so none is
-        // refused; a test lists them.
-        let held = own.hold(Box::new(whole));
-        debug_assert!(held.is_ok(), "{held:?}");
-    }
-    own
+    CARRIED
+        .write_locked()
+        .get_or_insert_with(Reports::standard)
+        .hold(report)
 }
 
 /// `read` over every Report this runtime lists.
@@ -99,7 +85,7 @@ fn listed<Read>(read: impl FnOnce(&Reports) -> Read) -> Read {
     let carried = CARRIED.read_locked();
     match carried.as_ref() {
         Some(reports) => read(reports),
-        None => read(&own()),
+        None => read(&Reports::standard()),
     }
 }
 
