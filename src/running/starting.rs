@@ -128,6 +128,7 @@ impl Running {
         let pickup = picked_up(&scope, configured, (&storage, &linked), (&clock, ceiling))?;
         accepted_only(&mut linked, &receiving);
         let locations = locations(&receiving, &sends, &tree);
+        let delivered = delivered(&sends);
         let not_started = tree.not_started();
         let running = cfg_select! {
             feature = "dynamic-loading" => {
@@ -180,6 +181,7 @@ impl Running {
             capabilities,
             host_services,
             locations,
+            delivered,
             not_started,
             stopping,
             served: Some(served),
@@ -355,6 +357,23 @@ fn accepted_only(linked: &mut Linked, receiving: &[Receiving]) {
     linked
         .authenticators
         .retain(|authenticator| accepted.contains(authenticator.mechanism().name()));
+}
+
+/// Each Send Location started that delivers to a Party, by its name and
+/// that Party's: the one it, its Send Ports or their Groups name, whoever
+/// presents (`configure::presenting::delivers_to`; ADR-0052, amendment
+/// 2026-12-09).
+fn delivered(sends: &Sends) -> Vec<(String, String)> {
+    sends
+        .locations
+        .iter()
+        .filter_map(|s| {
+            let location = &s.configured;
+            let named = (location.name.as_str(), location.party.as_deref());
+            let party = configure::presenting::delivers_to(named, &sends.ports, &sends.groups)?;
+            Some((location.name.clone(), party))
+        })
+        .collect()
 }
 
 /// Every Location the node started, as [`Started`] says.

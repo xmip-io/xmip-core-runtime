@@ -98,6 +98,9 @@ pub struct Running {
     /// that stage (`ExecutionTree::beneath`), its configuration and its
     /// lane (`ExecutionTree::lane`).
     locations: Vec<publication::Started>,
+    /// Each Send Location it started that delivers to a Party a level names,
+    /// by its name and that Party's (`configure::presenting::delivers_to`).
+    delivered: Vec<(String, String)>,
     /// Each Location it knows and did not start, by stage and name.
     not_started: Vec<(&'static str, String)>,
     stopping: Arc<Stopping>,
