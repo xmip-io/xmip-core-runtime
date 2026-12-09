@@ -159,7 +159,10 @@ fn the_reports_reading_a_clusters_file_whole_open_on_it_and_refuse_a_nodes_own()
         }))
         .expect("opened");
         let held = answer["rows"].as_array().expect("rows").len();
-        assert!(held > 0 && (rows == 0 || held == rows), "{report}: {answer}");
+        assert!(
+            held > 0 && (rows == 0 || held == rows),
+            "{report}: {answer}"
+        );
         assert!(
             answer["title"]
                 .as_str()
