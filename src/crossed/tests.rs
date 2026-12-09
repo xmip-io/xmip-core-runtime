@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use configure::firewall::Direction;
 use persist::storage::XmipStorage;
+use xfirewall::Direction;
 
 use super::*;
 

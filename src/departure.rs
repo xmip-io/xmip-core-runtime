@@ -58,12 +58,12 @@ use std::cell::Cell;
 use std::io::Read;
 
 use authorize::{Action, Attempt, Decision, authorize};
-use configure::firewall::Direction;
 use context::IdentityFacts;
 use route::Subscriber;
 use transport::Outgoing;
 use transport::error::TransportError;
 use xcore::{clock::between, spent::on_io};
+use xfirewall::Direction;
 
 use crate::crossed;
 use crate::generation::ReceivedWork;

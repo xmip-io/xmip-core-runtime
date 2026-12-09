@@ -29,9 +29,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-use configure::firewall::Direction;
 use persist::storage::{CrossingRecord, XmipStorage};
 use xcore::lock::Locked;
+use xfirewall::Direction;
 
 /// How often at most a node's counts ride a commit it makes: once a
 /// second, in nanoseconds.

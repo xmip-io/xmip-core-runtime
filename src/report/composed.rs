@@ -6,15 +6,16 @@
 //! yet (ADR-0072 Open 1), each data domain kept where [`storage::keeping`]
 //! decides, the one decision a node starts by, and, of a cluster's file,
 //! every crossing each of its nodes makes behind the firewall the file names
-//! beside it (`configure::firewall`; ADR-0072, amendment 2026-12-08), and
-//! what the nodes attempted across it, as the publication handed in says.
+//! beside it (`xmip-core-firewall`; ADR-0072, amendments 2026-12-08 and
+//! 2026-12-09), and what the nodes attempted across it, as the publication
+//! handed in says.
 
 use std::path::Path;
 
-use configure::firewall::{self, Crossing, Firewall};
 use configure::{ConfiguredLocation, DocumentKind, XmipConfigurationDocument};
 use report::{AtRest, Installation, Wire};
 use xcore::settings::Applies;
+use xfirewall::{Crossing, Firewall};
 
 use crate::storage::{self, Keeping};
 
@@ -94,9 +95,9 @@ impl Composed {
         if !matches!(configure::document_kind(text), DocumentKind::Cluster) {
             return self;
         }
-        let read = firewall::beside(text, path);
+        let read = xfirewall::beside(text, path);
         self.crossings = read.and_then(|firewall| {
-            let crossings = firewall::every_crossing(text, firewall.as_ref())?;
+            let crossings = xfirewall::every_crossing(text, firewall.as_ref())?;
             self.firewall = firewall;
             Ok(crossings)
         });

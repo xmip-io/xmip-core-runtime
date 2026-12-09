@@ -13,7 +13,6 @@ use std::sync::Arc;
 
 use authenticate::{Authenticator, PartyRegistry};
 use authorize::Authorizer;
-use configure::firewall::Direction;
 use identify::{MessageIdentifier, TransportIdentifier};
 use journey::Journey;
 use message::MessageTreatment;
@@ -22,6 +21,7 @@ use receive::ReceivedStream;
 use route::{Gathering, Subscription};
 use xaudit::origin::Origin;
 use xcore::{Clock, IdGenerator};
+use xfirewall::Direction;
 
 use crate::arrival::arrive;
 use crate::budget::NodeBudget;
