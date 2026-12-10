@@ -160,7 +160,7 @@ impl SendStep {
     /// Where `claim`, renewed as asked at `asked`, stands now; a loss and a
     /// prolonged uncertainty each audited once. An answer for a claim this
     /// node no longer holds the Message by — the send ended and an operator's
-    /// Retry claimed it again under a new token — says nothing of the new
+    /// Resume claimed it again under a new token — says nothing of the new
     /// claim, and is dropped.
     fn renewed(&self, claim: &persist::storage::Claim, asked: i128, renewed: Renewed) {
         let id = claim.journey;
@@ -277,7 +277,7 @@ mod tests {
         let step = step();
         let (old, new) = (claim(1), claim(2));
         // The renewal of `old` asked, then the send ended and an operator's
-        // Retry claimed the Message again under `new`, before it answered.
+        // Resume claimed the Message again under `new`, before it answered.
         owning(&step, new.clone());
         let asked = step.clock.monotonic_nanos() - nanos(step.lease * 2);
 

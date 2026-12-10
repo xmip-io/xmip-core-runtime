@@ -56,7 +56,7 @@ fn published(place: usize, role: NodeRole, (storage, wrote): (usize, u64)) -> Sa
     let declares = Capability::of(&[role]).evidence();
     let capability = observe::capability::scope(&scope);
     snapshot.record_health(record(capability, Health::Fine, &declares));
-    let location = format!("{scope}/receive/Orders");
+    let location = format!("{scope}/ReceiveLocation/Orders");
     snapshot.record_health(record(location.clone(), Health::Fine, "started"));
     let (from, to) = (
         format!("node/{name}"),
@@ -93,6 +93,7 @@ fn published(place: usize, role: NodeRole, (storage, wrote): (usize, u64)) -> Sa
             progress: 0.0,
             attempts: 0,
             evidence: "measured".to_string(),
+            over: Vec::new(),
         }],
         ..Topology::default()
     };
@@ -191,12 +192,14 @@ fn what_was_heard_merges_into_a_callers_view_with_what_each_drew() {
         .map(|one| one.scope.as_str())
         .collect();
     let (first, second) = (cluster.node_scope(0), cluster.node_scope(1));
+    // In ordinal order: a kind's word, ReceiveLocation, before a lower-case
+    // leaf.
     assert_eq!(
         scopes,
         [
+            format!("{first}/ReceiveLocation/Orders"),
             format!("{first}/capability"),
             format!("{first}/reached"),
-            format!("{first}/receive/Orders"),
             format!("{second}/reached"),
             own,
         ]

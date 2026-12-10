@@ -104,7 +104,7 @@
 //! wherever that was sent (the owner, 2026-11-15: *Wait for the disk*;
 //! `crate::sequence::may_go`).
 //!
-//! **A Message that failed waits for an operator** in its queue: Retry
+//! **A Message that failed waits for an operator** in its queue: Resume
 //! sends it again, Dismiss ends it Dismissed, each an act asked at a node's
 //! door and taken by its act watch, audited ([`SendStep::act`],
 //! `crate::act_watch`, `runtime-model.md` section 13). A retry's count is the Journey's `attempts`, kept with its every
@@ -115,7 +115,7 @@
 //! ([`figures`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 use xcore::clock::nanos;
 use xcore::lock::Locked;
@@ -135,6 +135,7 @@ use crate::generation::ReceivedWork;
 use crate::outcome::Measured;
 use crate::pool::Limits;
 use crate::queue_watch::{QueueWatch, Woken};
+use crate::scope_pause::ScopePause;
 use crate::sending::{Destination, Sends, queue};
 use crate::sequence::{Heads, Queued, TakenUp};
 use crate::stream_share::StreamShare;
@@ -154,6 +155,7 @@ mod found;
 mod handing;
 mod message_act;
 mod pass;
+mod paused;
 mod reading;
 mod registered;
 mod renewal;
@@ -236,6 +238,22 @@ pub struct Departure {
 }
 
 impl Departure {
+    /// How long after its document's drop it arrives, now, `wall` on this
+    /// node's clock: from when its transport handed it over, on this
+    /// node's own clock, where its receive cycle handed it on in memory
+    /// (`spent`); else from when its arrival was concluded, as the node
+    /// that received it stamped its identity (`IdentityFacts::transport`),
+    /// against `wall`. None where neither says, or the two clocks put the
+    /// drop after now (ADR-0072, amendment 2026-12-09).
+    #[must_use]
+    pub fn arrived_after(&self, wall: i128) -> Option<Duration> {
+        if let Some(spent) = &self.spent {
+            return Some(spent.begun().elapsed());
+        }
+        let age = self.facts.transport.age_at(wall)?;
+        u64::try_from(age).ok().map(Duration::from_nanos)
+    }
+
     /// What it is sent under waited on until durable, or until its sync
     /// failed, before a write that ends its claim: that write says what came
     /// of it, and a claim's word read over the wire frees its connection for
@@ -336,6 +354,9 @@ pub struct SendStep {
     /// (ADR-0068, amendment 2026-11-15); a wait the operating system makes,
     /// and a span only reported, read `Instant`.
     clock: Arc<dyn Clock>,
+    /// The node's scope pause, which holds a Send Port an operator paused
+    /// (`paused.rs`): none, and nothing is held.
+    pause: OnceLock<Arc<ScopePause>>,
 }
 
 #[derive(Default)]
@@ -369,7 +390,7 @@ struct State {
     /// Read at their place in a queue and found not to be sent —
     /// unreadable, or finished though still in a queue — passed over by
     /// every scan after; one that failed is passed over by its place's mark
-    /// in the Ledger instead (`persist::storage::Held::failed`). A Retry
+    /// in the Ledger instead (`persist::storage::Held::failed`). A Resume
     /// moves a Message to a new place, where it is read again. By queue, so
     /// a whole read of one forgets what has left it.
     passed: HashMap<u128, HashSet<(JourneyId, u64)>>,
@@ -492,6 +513,7 @@ impl SendStep {
             // the same write does not wake it (`persist::storage::Waiter`).
             watch: QueueWatch::of(node),
             heads: Mutex::default(),
+            pause: OnceLock::new(),
         }
     }
 
@@ -531,7 +553,10 @@ impl SendStep {
         departing: &[(&Journey, &Subscriber)],
         ids: &dyn IdGenerator,
     ) -> LinedUp {
-        let sent_here = |to: &Subscriber| sends.serves(to) && !sequential(sends, to);
+        // A Send Port an operator paused claims nothing new: what is bound
+        // for it waits unclaimed in its queue (`crate::scope_pause`).
+        let sent_here =
+            |to: &Subscriber| sends.serves(to) && !sequential(sends, to) && !self.held(to);
         let lanes: Vec<Option<Lane>> = departing
             .iter()
             .map(|(_, to)| sent_here(to).then(|| sends.lane(to)))

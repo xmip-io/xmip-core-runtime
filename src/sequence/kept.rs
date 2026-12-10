@@ -5,7 +5,7 @@
 //! from the page alone, reading no Journey (ADR-0066, amendment 2026-11-22;
 //! open problem 93). One writer, [`Kept::write`], and one reader,
 //! [`Kept::read`]; a Message moved on from a paused Subscription's queue,
-//! a Retry's and what a Work Process publishes from it keep it as it was.
+//! a Resume's and what a Work Process publishes from it keep it as it was.
 //!
 //! The places are the Stream's alone, the same for every Journey born of
 //! it: a Send Port Group delivery's and the point's own are taken late or

@@ -5,10 +5,13 @@
 //! **Inside the node**, each Receive Location is linked to each Subscription
 //! it routed by, carrying the Streams routed along it, so a person sees
 //! which Location feeds which Subscription and how much (the owner,
-//! 2026-11-10: *from and to in every observation*). **Outside it**, the
-//! Party facing it on each side (`party::facing`, while a publication cannot
-//! say which Parties a Location takes; open problem 33), each link saying
-//! the transport its Locations' addresses chose. **Between nodes**, where it
+//! 2026-11-10: *from and to in every observation*). **Outside it**, each
+//! Party a Send Location delivers to by its name, where it, its Send Port or
+//! their Group names one (ADR-0052, amendment 2026-12-09), and the Party
+//! facing it on each side over the rest (`party::facing`, while a
+//! publication cannot say which Parties a Receive Location takes; open
+//! problems 33 and 458), each link saying the transport its Locations'
+//! addresses chose. **Between nodes**, where it
 //! serves Xmip Storage, what each node the cluster's bindings name wrote
 //! into it and took from it; and, while it is the primary of several, what
 //! it copies to each standby (ADR-0052 and ADR-0056, amendments
@@ -18,6 +21,7 @@
 
 use std::collections::BTreeMap;
 
+use node::artifact::{self, ArtifactKind};
 use node::{NodeRole, Stage};
 use observe::topology::draw::node_id;
 use observe::topology::relate::Member;
@@ -27,6 +31,7 @@ use observe::{
 };
 use persist::storage::standby::Follower;
 
+use super::Started;
 use crate::outcome::Outcomes;
 use crate::send_step::PortFigures;
 
@@ -41,7 +46,8 @@ pub(super) type Peered = (String, u64, u64);
 /// crossed the Storage node it serves, the nodes the cluster's bindings
 /// name, each standby that Storage node hands its writes to while it is
 /// the primary (`storage::Reached::followers`), the transport each of its
-/// Locations is reached over, by the endpoint it is drawn as, the roles
+/// Locations is reached over, by the endpoint it is drawn as, the Party
+/// each Send Location's endpoint delivers to where one is named, the roles
 /// its configuration declares, and where its own Storage node of several
 /// stands among them (`storage::Reached::elected`).
 #[derive(Clone, Copy, Default)]
@@ -51,6 +57,7 @@ pub(super) struct Seen<'a> {
     pub(super) bound: &'a [String],
     pub(super) copied: &'a [Follower],
     pub(super) transports: &'a [(String, String)],
+    pub(super) delivered: &'a [(String, String)],
     pub(super) roles: &'a [NodeRole],
     pub(super) standing: Option<StorageStanding>,
 }
@@ -60,8 +67,9 @@ pub(super) struct Seen<'a> {
 /// stands among them as it runs, its stages and their endpoints, each
 /// Receive Location linked to the Subscriptions it routed by as `seen`
 /// counted, the traffic between nodes its Storage node measured and what it
-/// copies to each standby, and the Party facing it on each side a stage
-/// faces, over the transports its Locations are reached over.
+/// copies to each standby, each Party its Send Locations name as the one
+/// they deliver to, and the Party facing it on each side a stage faces over
+/// the rest, over the transports its Locations are reached over.
 pub(super) fn drawn(cluster: &str, node: &str, snapshot: &Snapshot, seen: Seen<'_>) -> Topology {
     let root = format!("xmip:///{cluster}");
     let names = [node];
@@ -81,7 +89,13 @@ pub(super) fn drawn(cluster: &str, node: &str, snapshot: &Snapshot, seen: Seen<'
     }
     topology.links.extend(crossed(node, seen.peers, seen.bound));
     topology.links.extend(copied(node, seen.copied));
-    party::facing(snapshot, &root, &names, seen.transports, &mut topology);
+    party::facing(
+        snapshot,
+        &root,
+        &names,
+        (seen.transports, seen.delivered),
+        &mut topology,
+    );
     topology
 }
 
@@ -119,6 +133,7 @@ fn routes(topology: &Topology, node: &str, routed: &[(String, String, u64)]) -> 
             progress: 0.0,
             attempts: 0,
             evidence: format!("from {location} → to {subscription}: {volume} routed"),
+            over: Vec::new(),
         })
         .collect()
 }
@@ -155,6 +170,7 @@ fn crossed(node: &str, peers: &[Peered], bound: &[String]) -> Vec<TopologyLink> 
         latency_ms: 0.0,
         progress: 0.0,
         attempts: 0,
+        over: Vec::new(),
     };
     let configured = |peer: &String| peer != node && bound.contains(peer);
     let mut links = Vec::new();
@@ -221,6 +237,7 @@ fn copied(node: &str, followers: &[Follower]) -> Vec<TopologyLink> {
                 latency_ms: 0.0,
                 progress: 0.0,
                 attempts: 0,
+                over: Vec::new(),
             })
         })
         .collect()
@@ -236,16 +253,21 @@ fn size(bytes: u64) -> String {
     }
 }
 
-/// What the tally counted, each kind at the scope that counts it: Streams
-/// at each Receive Location, Journeys at each Subscription, Messages,
-/// failures and retries at each Send Port, and at each stage and the node
-/// only what none of those counted, since a scope's measure is the sum of
-/// every count within it: one file sent is one Message, never two.
+/// What the tally counted, each kind at the scope that counts it, by kind
+/// and name (ADR-0027, amendment 2026-12-09): Streams at each Receive
+/// Location, where `started` says it is published — beneath its Receive
+/// Port — Journeys at each Subscription, Messages, failures and retries at
+/// each Send Port, and only what none of those counted at the kind each
+/// stage configures, `<node>/ReceiveLocation`, `<node>/Subscription` and
+/// `<node>/SendPort` (`Stage::configured`), and failures at the node, since
+/// a scope's measure is the sum of every count within it: one file sent is
+/// one Message, never two.
 pub(super) fn counts(
     node: &str,
     outcomes: Outcomes,
     ports: BTreeMap<String, PortFigures>,
     (locations, opened): &Placed,
+    started: &[Started],
 ) -> Vec<(String, Counted, u64)> {
     let sent = outcomes
         .sent
@@ -260,7 +282,7 @@ pub(super) fn counts(
         .received
         .saturating_sub(locations.iter().map(|(_, taken)| taken).sum());
     let unplaced = outcomes.routed.saturating_sub(journeys.values().sum());
-    let at = |stage: Stage| format!("{node}/{}", stage.name());
+    let at = |stage: Stage| format!("{node}/{}", stage.configured().word());
     let mut counts = vec![
         (at(Stage::Receive), Counted::Streams, received),
         (at(Stage::Process), Counted::Journeys, unplaced),
@@ -268,17 +290,28 @@ pub(super) fn counts(
         (node.to_string(), Counted::Failed, failed),
     ];
     for (location, taken) in locations {
-        let scope = format!("{}/{location}", at(Stage::Receive));
-        counts.push((scope, Counted::Streams, *taken));
+        let scoped = started
+            .iter()
+            .find(|(stage, _, configured, _)| {
+                *stage == Stage::Receive && configured.name == *location
+            })
+            .map_or_else(
+                || artifact::relative(ArtifactKind::ReceiveLocation, location),
+                |(_, scoped, _, _)| scoped.clone(),
+            );
+        counts.push((format!("{node}/{scoped}"), Counted::Streams, *taken));
     }
     for (subscription, routed) in journeys {
-        let scope = format!("{}/{subscription}", at(Stage::Process));
+        let scope = artifact::beneath(node, ArtifactKind::Subscription, subscription);
         counts.push((scope, Counted::Journeys, routed));
     }
     for (port, figures) in ports {
-        let scope = format!("{}/{port}", at(Stage::Send));
+        let scope = artifact::beneath(node, ArtifactKind::SendPort, &port);
         counts.push((scope.clone(), Counted::Messages, figures.sent));
         counts.push((scope.clone(), Counted::Failed, figures.failed));
+        if let Some(latency) = figures.latency_us {
+            counts.push((scope.clone(), Counted::Latency, latency));
+        }
         counts.push((scope, Counted::Retrying, figures.waiting));
     }
     counts
@@ -292,7 +325,7 @@ mod tests {
     fn measured(placed: &Placed, outcomes: Outcomes) -> Snapshot {
         let node = configure::fixture::test_cluster().node_scope(0);
         let mut snapshot = Snapshot::new();
-        for (scope, counted, value) in counts(&node, outcomes, BTreeMap::new(), placed) {
+        for (scope, counted, value) in counts(&node, outcomes, BTreeMap::new(), placed, &[]) {
             snapshot.record_count(Count {
                 scope,
                 counted,
@@ -306,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_received_at_a_location_measures_one_at_the_stage_never_two() {
+    fn a_stream_received_at_a_location_measures_one_on_the_stage_never_two() {
         let node = configure::fixture::test_cluster().node_scope(0);
         let placed: Placed = (
             vec![("Sales orders from Party-A".into(), 1)],
@@ -323,19 +356,21 @@ mod tests {
                 .measure(scope, counted)
                 .map_or(0, |count| count.value)
         };
-        assert_eq!(value(&format!("{node}/receive"), Counted::Streams), 1);
-        assert_eq!(
-            value(
-                &format!("{node}/receive/Sales orders from Party-A"),
-                Counted::Streams
-            ),
-            1
-        );
-        assert_eq!(value(&format!("{node}/process"), Counted::Journeys), 1);
-        assert_eq!(
-            value(&format!("{node}/process/Sales orders"), Counted::Journeys),
-            1
-        );
+        let on = |stage: Stage, counted| {
+            stage
+                .begins(&node)
+                .iter()
+                .map(|at| value(at, counted))
+                .sum::<u64>()
+        };
+        assert_eq!(value(&node, Counted::Streams), 1);
+        assert_eq!(on(Stage::Receive, Counted::Streams), 1);
+        let location = "Sales orders from Party-A";
+        let location = artifact::beneath(&node, ArtifactKind::ReceiveLocation, location);
+        assert_eq!(value(&location, Counted::Streams), 1);
+        assert_eq!(on(Stage::Process, Counted::Journeys), 1);
+        let routed = artifact::beneath(&node, ArtifactKind::Subscription, "Sales orders");
+        assert_eq!(value(&routed, Counted::Journeys), 1);
     }
 
     #[test]
@@ -458,7 +493,10 @@ mod tests {
         let cluster = configure::fixture::test_cluster();
         let (node, scope) = (cluster.node(0).name.clone(), cluster.node_scope(0));
         let mut snapshot = Snapshot::new();
-        for leaf in ["receive/In", "process/onward"] {
+        for leaf in [
+            "ReceivePort/Orders/ReceiveLocation/In",
+            "Subscription/onward",
+        ] {
             snapshot.record_health(observe::HealthRecord {
                 scope: format!("{scope}/{leaf}"),
                 health: Health::Fine,
@@ -500,5 +538,56 @@ mod tests {
             party.protocol, "tcp",
             "its Location's transport, never its name"
         );
+    }
+
+    #[test]
+    fn a_party_a_send_port_delivers_to_is_drawn_by_its_name_and_the_rest_numbered() {
+        let cluster = configure::fixture::test_cluster();
+        let (node, scope) = (cluster.node(0).name.clone(), cluster.node_scope(0));
+        let mut snapshot = Snapshot::new();
+        for leaf in ["SendPort/Invoices", "SendPort/Stock"] {
+            snapshot.record_health(observe::HealthRecord {
+                scope: format!("{scope}/{leaf}"),
+                health: Health::Fine,
+                severity: 0,
+                evidence: String::new(),
+                observed_unix_nanos: 1,
+            });
+        }
+        let transports = [
+            ("Invoices".to_string(), "sftp".to_string()),
+            ("Stock".to_string(), "file".to_string()),
+        ];
+        let delivered = [("Invoices".to_string(), "Party-A".to_string())];
+        let seen = Seen {
+            transports: &transports,
+            delivered: &delivered,
+            ..Seen::default()
+        };
+
+        let topology = drawn(&cluster.name, &node, &snapshot, seen);
+
+        let to = |party: &str| {
+            topology
+                .links
+                .iter()
+                .find(|link| link.to == party)
+                .unwrap_or_else(|| panic!("{party} is delivered to"))
+        };
+        let named = to("party/receiving/Party-A");
+        assert_eq!(
+            (named.protocol.as_str(), named.over.as_slice()),
+            ("sftp", ["Invoices".to_string()].as_slice())
+        );
+        let numbered = to(&format!("party/receiving/node/{node}"));
+        assert_eq!(numbered.over, ["Stock".to_string()]);
+        let label = |id: &str| {
+            topology
+                .nodes
+                .iter()
+                .find(|one| one.id == id)
+                .map(|one| one.label.clone())
+        };
+        assert_eq!(label("party/receiving/Party-A").as_deref(), Some("Party-A"));
     }
 }

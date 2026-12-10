@@ -96,10 +96,15 @@ pub fn dispatch<'scope, 'env>(
             }
             // Its failed Messages as Xmip Storage counts them, room or none;
             // not where only a write that put a Message in it woke it, which
-            // fails none: an operator's Retry on another node, which clears
+            // fails none: an operator's Resume on another node, which clears
             // one, is read at the next scan, as before 2026-11-12.
             if failed {
                 step.read_failed((to.name(), *queue), false);
+            }
+            // Paused by an operator: nothing new claimed; read again the
+            // moment it is resumed (`crate::scope_pause`).
+            if step.held(to) {
+                continue;
             }
             // No room: read again the moment a place frees, not at the
             // next scan.
@@ -283,6 +288,9 @@ impl SendStep {
                 state.figures.entry(port.clone()).or_default().sent += 1;
                 let timed = state.timed.entry(port).or_default();
                 timed.sent(departure.steps.clone(), departure.handed);
+                if let Some(took) = departure.arrived_after(self.clock.unix_timestamp_nanos()) {
+                    timed.arrived(took);
+                }
             }
             Ended::Failed { reason, .. } => {
                 let port = departure.to.name().to_string();

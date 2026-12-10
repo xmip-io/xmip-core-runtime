@@ -28,7 +28,7 @@ unsafe_code = "deny"
 # dependency marked optional is the running node's, and only the `node`
 # feature turns it on (see [features]).
 [dependencies]
-serde ={ version = "1", features = ["derive"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
 # The operate plane's calls and answers, and the catalogue and the Reports a
 # surface is handed, as JSON, in memory only (ADR-0031 clause 2).
 serde_json = "1"
@@ -63,6 +63,9 @@ xaudit = { workspace = true, optional = true }
 # filter are the event crate's (ADR-0065). xevent, as xaudit, because the
 # export's own file is ffi/event.rs.
 xevent = { workspace = true, optional = true }
+# The act asked of a node, which the act watch takes, and the type that
+# declares it (ADR-0052, amendment 2026-12-09).
+action = { workspace = true }
 observe = { workspace = true }
 # Who a cluster's members are, `xcluster::Membership`, which the operate
 # plane's gatherer is handed (`plane::gather`; ADR-0052, amendment
@@ -73,8 +76,9 @@ xcluster = { workspace = true, default-features = false }
 configure = { workspace = true, optional = true }
 # Section 25: every Report in one list, and a Quest probing a node's
 # configuration the runtime composes (ADR-0072, amendment 2026-11-10). The
-# list and its answers are the capability's; the runtime hands in the
-# installation and the audit each Quest's last probe is read from.
+# list's seam and its answers are the capability's; the runtime lists the
+# Reports carried into it, names none itself, and hands in the installation
+# and the audit each Quest's last probe is read from.
 report = { workspace = true, optional = true }
 # A Work Process: its compiled program, its engine and its unit; and BPMN
 # 2.0, the default design format the designer reads and compiles
@@ -192,6 +196,10 @@ path_dot = { workspace = true }
 # (`linked::Linked::retry`), so a Send Port's `retry` is judged as
 # xmip-service judges it.
 retry = { workspace = true }
+# GDPR, a regulation module, handed to the Regulation Report as whoever
+# composes hands each in (ADR-0072, amendment 2026-12-09): the runtime
+# names no regulation, so its tests hand in the one they open.
+report-gdpr = { workspace = true }
 # The sink a test hands its audit, as a program hands it, read back from
 # the file: the file technology of the audit capability.
 audit-file = { workspace = true }
@@ -216,6 +224,13 @@ serial = { workspace = true, features = ["test-support"] }
 # over the engines a node keeps the Ledger in.
 rocksdb = { workspace = true }
 sqlite = { workspace = true }
+# Reports section 25 reads itself, each a module of its own beneath
+# report, so a test proves what the runtime composes for them — the
+# certificates it reads, what a running node publishes — through a Report
+# that reads it, carried as any Report is (ADR-0072, amendment 2026-12-09).
+report-parties = { workspace = true }
+report-expiring = { workspace = true }
+report-throughput = { workspace = true }
 
 # The platform's key store, so a test that kills a process holding the
 # Ledger reopens it under the same data key (ADR-0063 clause 4).

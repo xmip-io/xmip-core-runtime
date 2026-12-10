@@ -3,33 +3,40 @@
 //! 2026-11-10), and a Report of data that already exists read from it
 //! (amendment 2026-12-09).
 //!
-//! The list, each entry's kind and every answer are `xmip-core-report`'s
-//! (`report::catalog`, `report::answer`); the runtime hands in the two
-//! things the capability cannot know (ADR-0068). When each Quest last
+//! The list's seam, each entry's kind and every answer are
+//! `xmip-core-report`'s (`report::catalog`, `report::answer`). The runtime
+//! lists exactly the Reports carried into it, in the order carried
+//! ([`carry`], through the seam `report::Report`), and names none itself:
+//! each Report built is a module of its own beneath the capability, a
+//! technology a platform service does not depend on, so Xmip's own are
+//! composed above them and carried in by xmip-core-operate before it acts
+//! (`operate::reports`; amendment 2026-12-09). The runtime hands in the
+//! two things the capability cannot know (ADR-0068). When each Quest last
 //! probed is read back from the audit its probe was recorded in, through
 //! the audit capability's one reader and query ([`AuditProbes`]); no second
-//! store keeps it. What a Quest probes is composed here ([`Composed`]): a
-//! node's configuration read from a path — a node's own, or a cluster's
-//! `cluster.xmip` sliced for one node by `configure::slice`, the two told
-//! apart by what each holds and never by the file's name — each Location's
-//! wire as its technology declares it, which no transport does yet
-//! (ADR-0072 Open 1), and each data domain kept where
-//! [`crate::storage::keeping`] decides, the one decision a node starts by.
-//! A module adds a Report or a Quest with [`carry`]: the Report modules
-//! reading a cluster's file whole are carried by xmip-core-operate, since a
-//! platform service depends on no technology (ADR-0072, amendment
-//! 2026-12-09). The export is
+//! store keeps it. What a Report reads and a Quest probes is composed in
+//! `composed`: a node's configuration read from a path — a node's own, or
+//! a cluster's `cluster.xmip` sliced for one node — each Location's wire
+//! as its technology declares it, which no transport does yet (ADR-0072
+//! Open 1), each data domain kept where `storage::keeping` decides, the
+//! certificates it presents, what it publishes now, and the cluster's file
+//! it was sliced from with the mechanisms this program links, which a
+//! Report reading the file whole is handed (amendment 2026-12-09). A
+//! module adds a Report or a Quest with [`carry`], and a regulation with
+//! [`regulate`]. The export is
 //! xmip-core-operate's `ffi/report.rs`, which hands in the audit a probe is
 //! recorded in ([`Audited`]): the sink is the program's, never the
 //! runtime's (ADR-0062, amendment 2026-11-16).
+
+mod composed;
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::RwLock;
 use std::time::Duration;
 
-use configure::{DocumentKind, XmipConfigurationDocument};
-use report::{Kind, LastProbes, Report, Reports, answer};
+use configure::DocumentKind;
+use report::{Kind, LastProbes, Regulation, Report, Reports, answer};
 use serde::Deserialize;
 use xaudit::audit_query::AuditQuery;
 use xaudit::audit_store;
@@ -37,9 +44,7 @@ use xaudit::program_audit::ProgramAudit;
 use xcore::lock::ReadWriteLocked;
 use xcore::{ExecutionPhase, Severity};
 
-mod composed;
-
-use composed::Composed;
+use composed::{Composed, base_of, configuration};
 
 /// The action a probe is audited under, and its last one read back by.
 pub const PROBED: &str = "quest.probe";
@@ -54,8 +59,7 @@ pub const READ: &str = "report.read";
 /// program that runs, with the sink it links.
 pub type Audited<'a> = &'a dyn Fn(&str, Option<&Path>) -> ProgramAudit;
 
-/// Every Report: Xmip's own and each one carried, once the first is
-/// carried; Xmip's own alone until then.
+/// Every Report carried, in the order carried: none until the first is.
 static CARRIED: RwLock<Option<Reports>> = RwLock::new(None);
 
 /// Why an act was not answered.
@@ -68,16 +72,31 @@ pub enum Unanswered {
     Failed(String),
 }
 
-/// Carry `report`: from now on it is listed after Xmip's own, and opened
-/// as they are.
+/// Carry `report`: from now on it is listed after every one carried before
+/// it, and opened as they are. Xmip's own are carried first, by whatever
+/// composes them above the Reports (`operate::reports::carried`).
 ///
 /// # Errors
 /// Where a Report of its name is listed already, saying so.
 pub fn carry(report: Box<dyn Report>) -> Result<(), String> {
     CARRIED
         .write_locked()
-        .get_or_insert_with(Reports::standard)
+        .get_or_insert_with(Reports::default)
         .hold(report)
+}
+
+/// Carry `regulation`, a module's: from now on the Regulation Report
+/// carried takes it after every regulation it takes, on every surface
+/// (ADR-0072, amendment 2026-12-09).
+///
+/// # Errors
+/// Where no Regulation Report is carried, or it takes a regulation of its
+/// name already, saying so.
+pub fn regulate(regulation: Box<dyn Regulation>) -> Result<(), String> {
+    CARRIED
+        .write_locked()
+        .get_or_insert_with(Reports::default)
+        .regulate(regulation)
 }
 
 /// `read` over every Report this runtime lists.
@@ -85,7 +104,7 @@ fn listed<Read>(read: impl FnOnce(&Reports) -> Read) -> Read {
     let carried = CARRIED.read_locked();
     match carried.as_ref() {
         Some(reports) => read(reports),
-        None => read(&Reports::standard()),
+        None => read(&Reports::default()),
     }
 }
 
@@ -249,8 +268,9 @@ fn open(asked: &Opening, room: usize, audited: Audited<'_>) -> Result<String, Un
     })?;
     let configuration = configuration(&text, asked.node.as_deref())
         .map_err(|said| refused(format!("{}: {said}", path.display())))?;
+    let base = base_of(path, &text, &configuration.service.node_name);
     let cluster = (configure::document_kind(&text) == DocumentKind::Cluster).then_some(text);
-    let installation = Composed::of(configuration, cluster).map_err(refused)?;
+    let installation = Composed::of(configuration, &base, cluster).map_err(refused)?;
     let (answer, took) = listed(|reports| {
         answer::opened(
             reports,
@@ -267,31 +287,6 @@ fn open(asked: &Opening, room: usize, audited: Audited<'_>) -> Result<String, Un
     Ok(answer)
 }
 
-/// The node's configuration `text` holds: its own, or, of a cluster's,
-/// the slice for `node`.
-fn configuration(text: &str, node: Option<&str>) -> Result<XmipConfigurationDocument, String> {
-    let node = node.map(str::trim).filter(|node| !node.is_empty());
-    match (configure::document_kind(text), node) {
-        (DocumentKind::Cluster, Some(node)) => {
-            configure::parse_toml(&configure::slice(text, node)?)
-        }
-        (DocumentKind::Cluster, None) => Err(format!(
-            "a cluster's cluster.xmip is opened for one of its nodes; name one of {}",
-            configure::cluster::nodes(text)?.join(", ")
-        )),
-        (DocumentKind::Node, node) => {
-            let document = configure::parse_toml(text)?;
-            match node {
-                Some(node) if node != document.service.node_name => Err(format!(
-                    "this is the configuration of node {}, not of {node}",
-                    document.service.node_name
-                )),
-                _ => Ok(document),
-            }
-        }
-    }
-}
-
 /// One opening audited: the program's record of it, finished, in the audit
 /// `audited` makes; a Quest's as [`PROBED`], which the list reads back, a
 /// Report of data that already exists as [`READ`].
@@ -302,11 +297,11 @@ fn record(
     took: Duration,
     audited: Audited<'_>,
 ) -> Result<(), Unanswered> {
-    let node = &installation.configuration.service.node_name;
+    let node = installation.node();
     let took_ms = answer::milliseconds(took);
     let mut properties = BTreeMap::from([
         ("report".to_string(), asked.report.clone()),
-        ("node".to_string(), node.clone()),
+        ("node".to_string(), node.to_string()),
         ("took_ms".to_string(), took_ms.to_string()),
     ]);
     let mut probed = format!("node {node}");

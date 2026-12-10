@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use configure::OnFailure;
 use journey::{Journey, JourneyEntry, JourneyState};
-use persist::storage::{Durable, Failure, HandOn, Wait};
+use persist::storage::{Durable, Failure, HandOn, Hop, Step as HopStep, Wait};
 use route::Subscriber;
 use xcore::ExecutionId;
 use xcore::spent::Spent;
@@ -32,7 +32,7 @@ pub enum Ended {
         departed: Vec<Departed>,
     },
     /// Every Location failed its tries: written Failed with `reason`, its
-    /// Message with it, kept in its queue for an operator's Retry or
+    /// Message with it, kept in its queue for an operator's Resume or
     /// Dismiss; a Sequential Send Port whose `on_failure` is `block` holds
     /// its sequence behind it.
     Failed {
@@ -297,6 +297,15 @@ fn written(
             after_nanos: nanos(after),
         }),
         kept_for_nanos: None,
+        // The send, done or tried, is a step its Message took, kept as its
+        // hop on this node: the Send Location it went out through — the one
+        // its failover stands at — and its Send Port (open problem 445).
+        hop: journey.send_port.clone().map(|port| Hop {
+            step: HopStep::Sent,
+            node: departure.claim.holder.clone(),
+            definition: standing_at(runtime, departure).unwrap_or_else(|| port.clone()),
+            port,
+        }),
     };
     departure.work.journey = journey;
     match runtime.storage.hand_on(hand_on) {
@@ -304,6 +313,19 @@ fn written(
         Err(error) => Err(format!(
             "Xmip Storage did not take the send of the Message of the Journey {id}: {error}"
         )),
+    }
+}
+
+/// The Send Location `departure` stands at, by its configured name: the one
+/// it was sent through, or the last tried; none where its Port has none here.
+fn standing_at(runtime: &Runtime<'_>, departure: &Departure) -> Option<String> {
+    match runtime.sends.to(&departure.to) {
+        Destination::Ports(ports) => ports
+            .first()?
+            .locations
+            .get(departure.progress.location)
+            .map(|sending| sending.configured.name.clone()),
+        Destination::Process | Destination::Nowhere => None,
     }
 }
 

@@ -4,6 +4,8 @@
 //! would serve is built and held; serving begins at the node's activation
 //! (`super::activation`; ADR-0031, amendment 2026-11-12).
 
+mod operator;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,7 +26,6 @@ use crate::host::{self, HostService};
 use crate::linked::Linked;
 use crate::outcome::Tally;
 use crate::parties::Parties;
-use crate::pickup::Pickup;
 use crate::receiving::{ReceiveGate, Receiving};
 use crate::send_step::SendStep;
 use crate::sending::{SendGuards, Sends};
@@ -33,6 +34,7 @@ use crate::startup::{Checked, check, load, open, start_host_services};
 use crate::stopping::Stopping;
 use crate::storage::Reached;
 use crate::work_step::WorkStep;
+use operator::{paused, picked_up};
 
 /// What phases 2 to 5 made of the configuration: the tree, what its gates
 /// check, the Parties lent to the process, and the Host Services started.
@@ -126,6 +128,7 @@ impl Running {
         let pickup = picked_up(&scope, configured, (&storage, &linked), (&clock, ceiling))?;
         accepted_only(&mut linked, &receiving);
         let locations = locations(&receiving, &sends, &tree);
+        let delivered = delivered(&sends);
         let not_started = tree.not_started();
         let running = cfg_select! {
             feature = "dynamic-loading" => {
@@ -140,7 +143,12 @@ impl Running {
             _ => Vec::new(),
         };
         let (send, work) = steps(&tree, &scope, (&storage, &linked), (running, &clock));
-        let stopping = Arc::new(Stopping::default());
+        let pause = paused(
+            &scope,
+            (&receiving, &sends, &tree),
+            (&send, &work),
+            (&storage, &linked),
+        )?;
         let received = receiving.iter().map(|one| one.configured.name.as_str());
         let tally = Arc::new(Tally::of(received, &tree.subscriptions));
         let budget = Arc::new(NodeBudget::of(&tree.tuning));
@@ -172,15 +180,18 @@ impl Running {
             capabilities,
             host_services,
             locations,
+            delivered,
             not_started,
-            stopping,
+            stopping: Arc::new(Stopping::default()),
             served: Some(served),
             serving: None,
             tally,
             pickup,
+            pause,
             send,
             work,
             data,
+            stored_since: std::sync::OnceLock::new(),
             process,
             numbered: None,
             attempt,
@@ -297,8 +308,9 @@ fn opened(
 }
 
 /// The node's send step, registered for the operate library, and its work
-/// step over the Work Processes `running` opened, both over `storage`, each
-/// step's decisions — scans, timers, leases, retries due — on `clock`.
+/// step over the Work Processes `running` opened, its Locations' Instances
+/// listed beside theirs (open problem 445), both over `storage`, each step's
+/// decisions — scans, timers, leases, retries due — on `clock`.
 fn steps(
     tree: &ExecutionTree,
     scope: &str,
@@ -320,7 +332,7 @@ fn steps(
         linked.audit.clone(),
         running,
     );
-    let work = Arc::new(work.timed_by(Arc::clone(clock)));
+    let work = Arc::new(work.timed_by(Arc::clone(clock)).locating(tree));
     WorkStep::register(&work);
     (send, work)
 }
@@ -332,21 +344,6 @@ fn steps(
 /// 2026-11-11).
 fn routes(receiving: &[Receiving], tree: &ExecutionTree) -> bool {
     !receiving.is_empty() || !tree.work_processes_to_start.is_empty()
-}
-
-/// The node's Subscriptions as an operator pauses them: `configured` where
-/// it routes, none where it does not ([`Pickup::routing_none`]); a queue
-/// read again waits on `clock`; a Replay weighs a Message by `ceiling`.
-fn picked_up(
-    scope: &str,
-    configured: Option<Vec<ConfiguredSubscription>>,
-    (storage, linked): (&Reached, &Linked),
-    (clock, ceiling): (&Arc<dyn Clock>, Ceiling),
-) -> Result<Arc<Pickup>, Refusal> {
-    let (storage, audit) = (Arc::clone(storage.storage()), linked.audit.clone());
-    let timed = (audit, Arc::clone(clock));
-    Pickup::timed_by(scope, configured, storage, timed, ceiling)
-        .map_err(|problem| Refusal::at(StartupPhase::AcceptWork, vec![problem]))
 }
 
 /// Only what the configuration named goes on: the authenticators its
@@ -363,12 +360,29 @@ fn accepted_only(linked: &mut Linked, receiving: &[Receiving]) {
         .retain(|authenticator| accepted.contains(authenticator.mechanism().name()));
 }
 
+/// Each Send Location started that delivers to a Party, by its name and
+/// that Party's: the one it, its Send Ports or their Groups name, whoever
+/// presents (`configure::presenting::delivers_to`; ADR-0052, amendment
+/// 2026-12-09).
+fn delivered(sends: &Sends) -> Vec<(String, String)> {
+    sends
+        .locations
+        .iter()
+        .filter_map(|s| {
+            let location = &s.configured;
+            let named = (location.name.as_str(), location.party.as_deref());
+            let party = configure::presenting::delivers_to(named, &sends.ports, &sends.groups)?;
+            Some((location.name.clone(), party))
+        })
+        .collect()
+}
+
 /// Every Location the node started, as [`Started`] says.
 fn locations(receiving: &[Receiving], sends: &Sends, tree: &ExecutionTree) -> Vec<Started> {
     let at = |stage: Stage, configured: &ConfiguredLocation| {
         (
             stage,
-            tree.beneath(stage, &configured.name),
+            tree.scoped(stage, &configured.name),
             configured.clone(),
             tree.lane(stage, &configured.name),
         )

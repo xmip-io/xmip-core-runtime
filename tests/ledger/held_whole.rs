@@ -16,7 +16,7 @@
 //! - a send whose transport gathers takes a Message at its node's ceiling
 //!   and fails one a byte over in words — routed where the ceiling is
 //!   higher, each node's its own — its Journey Failed and kept in its
-//!   queue for an operator's Retry or Dismiss, nothing held for it.
+//!   queue for an operator's Resume or Dismiss, nothing held for it.
 
 use std::io::Cursor;
 use std::sync::{Arc, Mutex};
@@ -331,7 +331,7 @@ fn a_send_that_gathers_takes_a_message_at_the_ceiling_and_fails_one_over_in_word
                 assert_eq!(
                     waiting(runtime),
                     [over],
-                    "kept for an operator's Retry or Dismiss"
+                    "kept for an operator's Resume or Dismiss"
                 );
                 assert_eq!(sends.budget.small.sent.held(), 0, "nothing held for it");
             });

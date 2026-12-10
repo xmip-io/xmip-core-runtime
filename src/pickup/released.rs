@@ -127,6 +127,7 @@ impl Pickup {
             cleared: Vec::new(),
             waits: None,
             kept_for_nanos: None,
+            hop: None,
         };
         match self.storage.hand_on(let_go) {
             Ok((true, _)) => {

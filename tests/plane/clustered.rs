@@ -184,14 +184,14 @@ fn until(monitoring: &Monitoring, holds: impl Fn(&str) -> bool) -> String {
 fn a_monitoring_node_gathers_every_member_itself_in_process_and_follows_them_anew() {
     let authority = Authority::new();
     // A member that gathers too: what it gathered is never read from it.
-    let (_first_board, first, _) = serving(&authority, &published(0, "receive/Orders"));
+    let (_first_board, first, _) = serving(&authority, &published(0, "ReceiveLocation/Orders"));
     let its_cluster = Arc::new(Board::default());
     its_cluster.post(published(0, "only-in-its-cluster"));
     first.gathers(Arc::clone(&its_cluster) as Arc<dyn Published>);
-    let (_second_board, second, _) = serving(&authority, &published(1, "receive/Invoices"));
+    let (_second_board, second, _) = serving(&authority, &published(1, "ReceiveLocation/Invoices"));
     // The monitoring node itself, followed in process: no listener at all.
     let itself = Arc::new(Board::default());
-    itself.post(published(2, "send/Claims"));
+    itself.post(published(2, "SendPort/Claims"));
 
     let listed = Arc::new(Listed::default());
     let gathering = [NodeRole::Operational, NodeRole::Monitoring];
@@ -239,7 +239,7 @@ fn a_monitoring_node_gathers_every_member_itself_in_process_and_follows_them_ane
         scopes.contains(&scope)
     };
     assert!(
-        has(0, "receive/Orders") && has(2, "send/Claims"),
+        has(0, "ReceiveLocation/Orders") && has(2, "SendPort/Claims"),
         "{scopes:?}"
     );
     assert!(
@@ -254,7 +254,10 @@ fn a_monitoring_node_gathers_every_member_itself_in_process_and_follows_them_ane
     listed.list(members);
     let text = until(&monitoring, |text| text.contains("3 of 3"));
     assert!(
-        text.contains(&format!("{}/receive/Invoices", cluster.node_scope(1))),
+        text.contains(&format!(
+            "{}/ReceiveLocation/Invoices",
+            cluster.node_scope(1)
+        )),
         "{text}"
     );
 

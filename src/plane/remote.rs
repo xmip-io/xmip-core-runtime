@@ -29,13 +29,14 @@ use serde_json::json;
 
 use xcore::wake::Wake;
 
-use crate::plane::call::{ACT, PUBLICATION};
+use crate::plane::call::PUBLICATION;
 use crate::plane::deadline::{self, Deadline};
 use crate::plane::follow;
 use crate::plane::line::{Reach, host_of};
 use crate::plane::local;
 use crate::plane::shared::Shared;
 
+mod act;
 mod asking;
 mod cluster;
 #[cfg(feature = "node")]
@@ -45,6 +46,7 @@ pub(crate) mod relayed;
 mod secret;
 mod wait;
 
+pub use act::Outcome;
 pub(crate) use cluster::Waited;
 pub use cluster::{Clustered, Follows};
 
@@ -81,41 +83,6 @@ pub struct State {
     pub revision: u64,
     pub told: u64,
     pub follows: Follows,
-}
-
-/// What an act came to on the node.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Outcome {
-    /// Taken.
-    Taken,
-    /// Refused by the caller's role (ADR-0009).
-    Denied,
-    /// Refused by the node: no such node, thing or act now.
-    Refused,
-    /// No act the noun takes.
-    Invalid,
-    /// Xmip Storage did not answer the node; nothing changed.
-    Failed,
-    /// Written to Xmip Storage, asked of the node that owns what it acts
-    /// on, and not taken yet within the door's bound: that node takes it as
-    /// soon as it runs (ADR-0014, amendment 2026-11-13).
-    Asked,
-}
-
-impl Outcome {
-    /// The outcome the node's word names: `taken`, `denied`, `invalid`,
-    /// `failed`, `asked`, and refused for any other.
-    #[must_use]
-    pub fn of(word: &str) -> Self {
-        match word {
-            "taken" => Self::Taken,
-            "denied" => Self::Denied,
-            "invalid" => Self::Invalid,
-            "failed" => Self::Failed,
-            "asked" => Self::Asked,
-            _ => Self::Refused,
-        }
-    }
 }
 
 /// A node reached at its operate listener.
@@ -260,30 +227,6 @@ impl Remote {
             .unwrap_or_default()
             .to_string();
         Ok((revision, text))
-    }
-
-    /// `act` on the `noun` called `target` of the node at `node`, as the
-    /// identity this side's certificate proves — or, for `caller` a handle
-    /// this process holds a caller by (`plane::held`), as that caller, the
-    /// node vouching for it (`relayed`); 0 for this side itself: what came
-    /// of it, and the node's sentence.
-    ///
-    /// # Errors
-    ///
-    /// Why the node did not answer.
-    pub fn act(
-        &self,
-        caller: u64,
-        node: &str,
-        (noun, target, act): (&str, &str, &str),
-    ) -> Result<(Outcome, String), String> {
-        let message = json!({ "node": node, "noun": noun, "target": target, "act": act });
-        let answer = self.relayed(caller, ACT, &message)?;
-        let said = answer["said"].as_str().unwrap_or_default().to_string();
-        Ok((
-            Outcome::of(answer["outcome"].as_str().unwrap_or_default()),
-            said,
-        ))
     }
 
     /// The state now.
