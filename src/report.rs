@@ -1,27 +1,42 @@
 //! `xmip_operate.h` section 25 for a node's build: every Report listed,
-//! and a Quest probing a node's configuration (ADR-0072, amendment
-//! 2026-11-10).
+//! a Quest probing a node's configuration (ADR-0072, amendment
+//! 2026-11-10), and a Report of data that already exists read from it
+//! (amendment 2026-12-09).
 //!
-//! The list, each entry's kind and every answer are `xmip-core-report`'s
-//! (`report::catalog`, `report::answer`); the runtime hands in the two
-//! things the capability cannot know (ADR-0068). When each Quest last
+//! The list's seam, each entry's kind and every answer are
+//! `xmip-core-report`'s (`report::catalog`, `report::answer`). The runtime
+//! lists exactly the Reports carried into it, in the order carried
+//! ([`carry`], through the seam `report::Report`), and names none itself:
+//! each Report built is a module of its own beneath the capability, a
+//! technology a platform service does not depend on, so Xmip's own are
+//! composed above them and carried in by xmip-core-operate before it acts
+//! (`operate::reports`; amendment 2026-12-09). The runtime hands in the
+//! two things the capability cannot know (ADR-0068). When each Quest last
 //! probed is read back from the audit its probe was recorded in, through
 //! the audit capability's one reader and query ([`AuditProbes`]); no second
-//! store keeps it. What a Quest probes is composed beside it
-//! (`composed.rs`): a node's configuration read from a path, a node's own
-//! or a cluster's sliced for one node, and, of a cluster's file, every
-//! crossing the node makes behind the firewall the file names. A module
-//! adds a Report or a Quest with [`carry`]. The export is
+//! store keeps it. What a Report reads and a Quest probes is composed in
+//! `composed`: a node's configuration read from a path — a node's own, or
+//! a cluster's `cluster.xmip` sliced for one node — each Location's wire
+//! as its technology declares it, which no transport does yet (ADR-0072
+//! Open 1), each data domain kept where `storage::keeping` decides, the
+//! certificates it presents and what it publishes now; and, of a cluster's
+//! file, every crossing the node makes behind the firewall the file names,
+//! what the publication handed in says the nodes attempted, and the proxy
+//! settings beside it. A module adds a Report or a Quest with [`carry`],
+//! and a regulation with [`regulate`].
+//! The export is
 //! xmip-core-operate's `ffi/report.rs`, which hands in the audit a probe is
 //! recorded in ([`Audited`]): the sink is the program's, never the
 //! runtime's (ADR-0062, amendment 2026-11-16).
+
+mod composed;
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::RwLock;
 use std::time::Duration;
 
-use report::{LastProbes, Report, Reports, answer};
+use report::{Kind, LastProbes, Regulation, Report, Reports, answer};
 use serde::Deserialize;
 use xaudit::audit_query::AuditQuery;
 use xaudit::audit_store;
@@ -29,18 +44,22 @@ use xaudit::program_audit::ProgramAudit;
 use xcore::lock::ReadWriteLocked;
 use xcore::{ExecutionPhase, Severity};
 
-use composed::{Composed, configuration};
+use composed::{Composed, base_of, configuration};
 
 /// The action a probe is audited under, and its last one read back by.
 pub const PROBED: &str = "quest.probe";
+
+/// The action a Report section 25 reads, quick, is audited under
+/// (ADR-0072, amendment 2026-12-09): nothing is read back from it, as a
+/// quick Report has no time to expect.
+pub const READ: &str = "report.read";
 
 /// The audit of `program` whose records go to the directory stated, or
 /// where the audit capability's rule says with none stated: made by the
 /// program that runs, with the sink it links.
 pub type Audited<'a> = &'a dyn Fn(&str, Option<&Path>) -> ProgramAudit;
 
-/// Every Report: Xmip's own and each one carried, once the first is
-/// carried; Xmip's own alone until then.
+/// Every Report carried, in the order carried: none until the first is.
 static CARRIED: RwLock<Option<Reports>> = RwLock::new(None);
 
 /// Why an act was not answered.
@@ -53,16 +72,31 @@ pub enum Unanswered {
     Failed(String),
 }
 
-/// Carry `report`: from now on it is listed after Xmip's own, and opened
-/// as they are.
+/// Carry `report`: from now on it is listed after every one carried before
+/// it, and opened as they are. Xmip's own are carried first, by whatever
+/// composes them above the Reports (`operate::reports::carried`).
 ///
 /// # Errors
 /// Where a Report of its name is listed already, saying so.
 pub fn carry(report: Box<dyn Report>) -> Result<(), String> {
     CARRIED
         .write_locked()
-        .get_or_insert_with(Reports::standard)
+        .get_or_insert_with(Reports::default)
         .hold(report)
+}
+
+/// Carry `regulation`, a module's: from now on the Regulation Report
+/// carried takes it after every regulation it takes, on every surface
+/// (ADR-0072, amendment 2026-12-09).
+///
+/// # Errors
+/// Where no Regulation Report is carried, or it takes a regulation of its
+/// name already, saying so.
+pub fn regulate(regulation: Box<dyn Regulation>) -> Result<(), String> {
+    CARRIED
+        .write_locked()
+        .get_or_insert_with(Reports::default)
+        .regulate(regulation)
 }
 
 /// `read` over every Report this runtime lists.
@@ -70,7 +104,7 @@ fn listed<Read>(read: impl FnOnce(&Reports) -> Read) -> Read {
     let carried = CARRIED.read_locked();
     match carried.as_ref() {
         Some(reports) => read(reports),
-        None => read(&Reports::standard()),
+        None => read(&Reports::default()),
     }
 }
 
@@ -215,18 +249,19 @@ impl LastProbes for AuditProbes {
     }
 }
 
-/// The Report asked for opened: its Quest probes the configuration at the
-/// path given, and the probe is audited where its answer fits `room`. A
-/// Report that cannot be opened is refused before anything is read.
+/// The Report asked for opened: what opens it — a Report section 25 reads,
+/// or its Quest — reads or probes the configuration at the path given, and
+/// the opening is audited where its answer fits `room`. A Report that
+/// cannot be opened is refused before anything is read.
 fn open(asked: &Opening, room: usize, audited: Audited<'_>) -> Result<String, Unanswered> {
     let refused = |said: String| Unanswered::Refused(format!("REFUSED: {said}."));
     if asked.program.trim().is_empty() {
         return Err(refused(
-            "open names no program to audit the probe under".to_string(),
+            "open names no program to audit the opening under".to_string(),
         ));
     }
-    listed(|reports| {
-        answer::probe_of(reports, &asked.report, asked.parameter.as_deref()).map(|_| ())
+    let kind = listed(|reports| {
+        answer::probe_of(reports, &asked.report, asked.parameter.as_deref()).map(|(kind, _)| kind)
     })
     .map_err(Unanswered::Refused)?;
     let path = Path::new(&asked.configuration);
@@ -238,9 +273,10 @@ fn open(asked: &Opening, room: usize, audited: Audited<'_>) -> Result<String, Un
     })?;
     let configuration = configuration(&text, asked.node.as_deref())
         .map_err(|said| refused(format!("{}: {said}", path.display())))?;
-    let installation = Composed::of(configuration)
-        .map(|composed| composed.crossed(&text, path))
-        .map_err(|said| refused(format!("{}: {said}", path.display())))?
+    let base = base_of(path, &text, &configuration.service.node_name);
+    let installation = Composed::of(configuration, &base)
+        .map_err(refused)?
+        .crossed(&text, path)
         .published(asked.publication.as_deref())
         .map_err(|said| refused(format!("the publication given does not read: {said}")))?;
     let (answer, took) = listed(|reports| {
@@ -254,24 +290,26 @@ fn open(asked: &Opening, room: usize, audited: Audited<'_>) -> Result<String, Un
     })
     .map_err(Unanswered::Refused)?;
     if answer.len() <= room {
-        record(asked, &installation, took, audited)?;
+        record(asked, kind, &installation, took, audited)?;
     }
     Ok(answer)
 }
 
-/// One probe audited: the program's record of it, finished, in the audit
-/// `audited` makes.
+/// One opening audited: the program's record of it, finished, in the audit
+/// `audited` makes; a Quest's as [`PROBED`], which the list reads back, a
+/// Report of data that already exists as [`READ`].
 fn record(
     asked: &Opening,
+    kind: Kind,
     installation: &Composed,
     took: Duration,
     audited: Audited<'_>,
 ) -> Result<(), Unanswered> {
-    let node = &installation.configuration.service.node_name;
+    let node = installation.node();
     let took_ms = answer::milliseconds(took);
     let mut properties = BTreeMap::from([
         ("report".to_string(), asked.report.clone()),
-        ("node".to_string(), node.clone()),
+        ("node".to_string(), node.to_string()),
         ("took_ms".to_string(), took_ms.to_string()),
     ]);
     let mut probed = format!("node {node}");
@@ -279,13 +317,25 @@ fn record(
         properties.insert("parameter".to_string(), parameter.clone());
         probed = format!("{probed} for {parameter}");
     }
-    let said = format!(
-        "The {} Report's Quest probed {probed} in {took_ms} ms and changed nothing.",
-        asked.report
-    );
+    let (action, said) = match kind {
+        Kind::Quest => (
+            PROBED,
+            format!(
+                "The {} Report's Quest probed {probed} in {took_ms} ms and changed nothing.",
+                asked.report
+            ),
+        ),
+        Kind::ExistingData => (
+            READ,
+            format!(
+                "The {} Report read {probed} in {took_ms} ms and changed nothing.",
+                asked.report
+            ),
+        ),
+    };
     audited(&asked.program, stated(&asked.directory))
         .record(
-            PROBED,
+            action,
             ExecutionPhase::Finished,
             Severity::Information,
             Some(&said),
@@ -298,8 +348,6 @@ fn record(
             ))
         })
 }
-
-mod composed;
 
 #[cfg(test)]
 mod tests;

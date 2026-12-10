@@ -104,7 +104,13 @@ impl WorkStep {
             }
             let now = self.clock.monotonic_nanos();
             let wakes = state.wakes(until);
-            if wakes <= now || state.readings.iter().any(|reading| reading.goes_on()) {
+            // A Work Process an operator paused takes no turn, however its
+            // reading goes on: its resume asks it again
+            // (`crate::scope_pause`).
+            let goes_on = |(at, reading): (usize, &reading::Reading)| {
+                reading.goes_on() && !self.paused_at(at)
+            };
+            if wakes <= now || state.readings.iter().enumerate().any(goes_on) {
                 break;
             }
             state = self
@@ -134,7 +140,7 @@ impl WorkStep {
         let first = state.first % count.max(1);
         let order = (0..count)
             .map(|n| (first + n) % count)
-            .filter(|at| state.readings[*at].goes_on())
+            .filter(|at| state.readings[*at].goes_on() && !self.paused_at(*at))
             .collect();
         state.first = (first + 1) % count.max(1);
         Some(Round {

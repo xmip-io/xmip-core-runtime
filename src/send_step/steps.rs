@@ -129,11 +129,15 @@ impl Steps {
     }
 }
 
-/// A Send Port's latest sends each way, at most [`STEPS_KEPT`] of each.
+/// A Send Port's latest sends each way, at most [`STEPS_KEPT`] of each,
+/// and how long after its document's drop each of its latest sends
+/// arrived, either way, at most [`STEPS_KEPT`] (ADR-0072, amendment
+/// 2026-12-09).
 #[derive(Clone, Debug, Default)]
 pub(super) struct Kept {
     handed: VecDeque<Steps>,
     taken: VecDeque<Steps>,
+    arrived: VecDeque<Duration>,
 }
 
 impl Kept {
@@ -148,6 +152,21 @@ impl Kept {
             kept.pop_front();
         }
         kept.push_back(steps);
+    }
+
+    /// One more send arrived, `took` after its document's drop.
+    pub(super) fn arrived(&mut self, took: Duration) {
+        if self.arrived.len() == STEPS_KEPT {
+            self.arrived.pop_front();
+        }
+        self.arrived.push_back(took);
+    }
+
+    /// The median from a document's drop to its arrival over the latest
+    /// sends, in microseconds; none before one arrived.
+    pub(super) fn latency_us(&self) -> Option<u64> {
+        median(self.arrived.iter().copied())
+            .map(|took| u64::try_from(took.as_micros()).unwrap_or(u64::MAX))
     }
 
     /// The median of each step each way, in words; empty before a send
@@ -223,6 +242,20 @@ mod tests {
             "{}",
             kept.words()
         );
+    }
+
+    #[test]
+    fn the_latency_is_the_median_of_the_latest_arrivals_either_way() {
+        let mut kept = Kept::default();
+        assert_eq!(kept.latency_us(), None, "before a send arrived");
+        for millis in [9, 1, 3] {
+            kept.arrived(Duration::from_millis(millis));
+        }
+        assert_eq!(kept.latency_us(), Some(3_000));
+        for _ in 0..STEPS_KEPT {
+            kept.arrived(Duration::from_micros(250));
+        }
+        assert_eq!(kept.latency_us(), Some(250), "only the latest kept");
     }
 
     #[test]

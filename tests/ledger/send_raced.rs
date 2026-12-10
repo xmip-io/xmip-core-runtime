@@ -3,7 +3,7 @@
 //! placed there by Xmip Storage that lets it in first
 //! (`xmip_core_runtime::fixture::Failing::before`), never by timing:
 //!
-//! - an operator's Retry that read a Message Failed, while another node
+//! - an operator's Resume that read a Message Failed, while another node
 //!   retried and sent it before the claim, is refused in words and writes
 //!   nothing: the Message stays Completed and is not sent again;
 //! - a scan of a Sequential Send Port that read a Message waiting, while
@@ -14,8 +14,8 @@
 //!   sends nothing from here: the Message stays Completed, out of its
 //!   queue, delivered once.
 
+use action::Act;
 use journey::JourneyState;
-use observe::Act;
 use route::Subscriber;
 use xmip_core_runtime::fixture::{FarEnd, Operation};
 use xmip_core_runtime::ledger::CHUNK;
@@ -48,7 +48,7 @@ fn a_retry_of_a_message_another_writer_moved_after_it_was_read_is_refused_and_wr
                 Box::new(move || sent_elsewhere(elsewhere.as_ref(), queue, id)),
             );
 
-            let acted = runtime.send.act(&id.to_string(), Act::Retry, "alice");
+            let acted = runtime.send.act(&id.to_string(), Act::Resume, "alice");
 
             let said = acted.expect_err("refused");
             assert!(

@@ -4,7 +4,7 @@
 //! ADR-0057 clause 1 splits two purchases the estate had been calling by one
 //! word. A trait table is a promise; this is the other half — the host
 //! opening a shared library, resolving `xmip_create_module_v1`, calling it
-//! with an `XmipHost`, checking the descriptor, holding the instance and
+//! with a `XmipHost`, checking the descriptor, holding the instance and
 //! destroying it on the way down. Written against creation wave one, where
 //! the table is already paid for, which is that record's clause 8 step 2.
 //!

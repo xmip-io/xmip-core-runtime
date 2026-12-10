@@ -43,18 +43,13 @@ pub fn point(
 
 /// The sequences a Stream received at `location` holds end to end: the
 /// Location's own — the set it names, or its name alone — and its Receive
-/// Port's where the Port names a set; and the Port it is at.
+/// Port's where the Port names a set; and the Port it is at
+/// ([`ExecutionTree::received_at`]).
 ///
 /// # Errors
 /// As [`point`].
 pub fn received_at(tree: &ExecutionTree, location: &str) -> Result<(String, Vec<Point>), String> {
-    let at = tree.receive_ports.iter().find_map(|port| {
-        port.receive_locations
-            .iter()
-            .find(|designed| designed.name == location)
-            .map(|designed| (port, designed))
-    });
-    let Some((port, designed)) = at else {
+    let Some((port, designed)) = tree.received_at(location) else {
         return Ok((String::new(), vec![Point::receive_location(location)]));
     };
     let sets = &tree.correlations;

@@ -1,15 +1,15 @@
-//! An operator's acts on a Message that failed at a Work Process: Retry
-//! and Dismiss (`runtime-model.md` sections 13 and 22: *kept in its Work
-//! Process's queue for an operator's Retry or Dismiss*; ADR-0066, amendment
-//! 2026-11-25; open problem 193). The acts a failed Message takes at a Send
-//! Port, through the same rules (`crate::journey_act`), noun `message`, its
-//! Journey's identifier, asked at any node's door and applied by the node
-//! that runs the Work Process (`crate::applied`).
+//! An operator's acts on a Journey that failed at a Work Process: Resume
+//! and Dismiss (`runtime-model.md` sections 13 and 22; ADR-0066, amendment
+//! 2026-11-25; open problem 193; Retry is Resume since ADR-0052's
+//! amendment of 2026-12-09). The acts a failed Journey takes at a Send
+//! Port, through the same rules (`crate::journey_act`), on the Journey type
+//! by its identifier, asked at any node's door and applied by the node that
+//! runs the Work Process (`crate::applied`).
 //!
 //! **Each is one write under a claim** on the Message, so it is the one
 //! writer of its Journey while it acts:
 //!
-//! - **Retry** writes the Journey Active, its tries begun anew, and moves
+//! - **Resume** writes the Journey Active, its tries begun anew, and moves
 //!   it to the end of its Work Process's queue, from where the step takes
 //!   its turn again; one whose failed turn was its timer's is written
 //!   Waiting instead, due now, at its place. Where its turn failed its
@@ -25,8 +25,8 @@
 
 use std::str::FromStr;
 
+use action::{Act, JOURNEY};
 use journey::{Journey, JourneyState};
-use observe::{Act, Noun};
 use persist::storage::{Claim, InstanceKey, InstanceRecord, InstanceWrite, Turn, Wait};
 use process::{Handling, Instance, form};
 use xcore::{IdGenerator, JourneyId, UuidV7Generator};
@@ -61,7 +61,7 @@ impl WorkStep {
         })
     }
 
-    /// Retry or dismiss the Message whose Journey is `journey`, failed at a
+    /// Resume or dismiss the Message whose Journey is `journey`, failed at a
     /// Work Process this node runs, by `who`, and say what came of it once
     /// it is written. Audited.
     ///
@@ -71,7 +71,7 @@ impl WorkStep {
     /// does not run the Work Process of; FAILED where Xmip Storage did not
     /// answer or take it, and nothing changed.
     pub fn act(&self, journey: &str, act: Act, who: &str) -> Result<String, String> {
-        let act = Noun::Message.act(act.word())?;
+        let act = JOURNEY.takes(act)?;
         let id = JourneyId::from_str(journey)
             .map_err(|_| format!("REFUSED: '{journey}' names no Journey"))?;
         let acting = self.acting();
@@ -172,17 +172,17 @@ impl WorkStep {
         said: &str,
     ) -> Result<bool, String> {
         let queue = running.queue;
-        let retry = act == Act::Retry;
+        let resume = act == Act::Resume;
         let due = failed
             .as_ref()
             .is_some_and(|(_, _, state)| failed_when_due(state, kept.journey_id().value()));
         let mut after = acted(kept, act, said);
-        if retry && due {
+        if resume && due {
             after.state = JourneyState::Waiting;
         }
         let mut hand_on = hand_on(claim, &after, Made::default());
         hand_on.cleared = vec![queue];
-        if retry {
+        if resume {
             if due {
                 hand_on.waits = Some(Wait {
                     queue,
@@ -196,7 +196,7 @@ impl WorkStep {
                 .chain(crate::sequence::let_go(&after))
                 .collect();
         }
-        let Some((instance, record, mut state)) = failed.filter(|_| !retry) else {
+        let Some((instance, record, mut state)) = failed.filter(|_| !resume) else {
             let written = self.storage.hand_on(hand_on).map_err(|e| e.to_string())?;
             return Ok(written.0);
         };
@@ -262,13 +262,13 @@ fn failed_when_due(state: &Instance, journey: u128) -> bool {
 /// What an act says once written.
 fn said(act: Act, (id, who): (JourneyId, &str), running: &Running, instance: bool) -> String {
     match (act, instance) {
-        (Act::Retry, true) => format!(
-            "The Message of the Journey {id} retried by {who}; its turn of the Instance it \
+        (Act::Resume, true) => format!(
+            "The Message of the Journey {id} resumed by {who}; its turn of the Instance it \
              failed is taken again from {}'s queue",
             running.name
         ),
-        (Act::Retry, false) => format!(
-            "The Message of the Journey {id} retried by {who}; turned again from {}'s queue",
+        (Act::Resume, false) => format!(
+            "The Message of the Journey {id} resumed by {who}; turned again from {}'s queue",
             running.name
         ),
         (_, true) => format!("{}, and the Instance it failed ended", dismissed(id, who)),

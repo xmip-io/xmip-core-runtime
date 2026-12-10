@@ -823,7 +823,7 @@ mod tests {
         );
     }
 
-    /// ADR-0064: the Subscription is drawn in an Xmip Application, the node
+    /// ADR-0064: the Subscription is drawn in a Xmip Application, the node
     /// binds the Application, and what the tree takes from the binding is
     /// what routing asks.
     #[test]

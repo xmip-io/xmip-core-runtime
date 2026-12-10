@@ -51,7 +51,7 @@
 //! departure read its Message whole before its transport sent it. A
 //! transport that gathers takes a Message only up to the node's ceiling,
 //! `[tuning] whole_chunks`: above it the send fails in words, for good, and
-//! its Journey waits Failed for an operator's Retry or Dismiss (open problem
+//! its Journey waits Failed for an operator's Resume or Dismiss (open problem
 //! 38; the owner, 2026-12-02: *Yes, go ahead*).
 
 use std::cell::Cell;

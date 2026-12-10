@@ -39,10 +39,10 @@ const WAKES: u32 = 3;
 
 /// The Locations beneath each member, each said Fine and counted.
 const LOCATIONS: [&str; 4] = [
-    "receive/Orders",
-    "receive/Returns",
-    "process/Matching",
-    "send/Invoices",
+    "ReceiveLocation/Orders",
+    "ReceiveLocation/Returns",
+    "Subscription/Matching",
+    "SendPort/Invoices",
 ];
 
 /// The test cluster's members as a monitoring node gathers them: each

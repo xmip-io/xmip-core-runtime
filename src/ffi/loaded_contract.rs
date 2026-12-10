@@ -4,7 +4,7 @@
 //! descriptor names one. Header section 12 is that trait as four functions
 //! over an opaque contract handle, and this is the host side of them —
 //! selecting the table by `descriptor.module`, binding a descriptor,
-//! streaming bytes in through an `XmipReader` the host supplies, and copying
+//! streaming bytes in through a `XmipReader` the host supplies, and copying
 //! out diagnostics the module lends only until its next call.
 //!
 //! The second of the two files in this crate that cross the boundary inward;

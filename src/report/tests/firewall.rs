@@ -4,6 +4,7 @@
 
 use file::temporary::Folder;
 use observe::{Publication, Snapshot};
+use report::firewall::crossing;
 use serde_json::json;
 
 use super::{folder, opened};
@@ -170,32 +171,39 @@ fn the_firewall_beside_the_file_is_read_and_the_publication_s_attempts_set_besid
         (&answer["node"], &answer["row"]),
         (&json!(names.receiving), &json!("crossing"))
     );
-    let rows: Vec<(&str, &str, &str, &str)> = answer["rows"]
+    let rows: Vec<[String; 3]> = answer["rows"]
         .as_array()
         .expect("rows")
         .iter()
         .map(|row| {
-            let word = |key: &str| row[key].as_str().unwrap_or_default();
-            (word("node"), word("place"), word("peer"), word("state"))
+            ["name", "detail", "state"]
+                .map(|key| row[key].as_str().unwrap_or_default().to_string())
         })
         .collect();
     let receiving = names.receiving.as_str();
+    let row = |(direction, place, peer): (&str, &str, &str), detail: &str, state: &str| {
+        [
+            crossing(receiving, direction, "file", place, peer),
+            detail.to_string(),
+            state.to_string(),
+        ]
+    };
     assert_eq!(
         rows[..3],
         [
-            (receiving, "invoices-to-party-x", "", "refused"),
-            (receiving, "orders-from-party-a", "EXT1", "used"),
-            (receiving, "orders-from-party-a", "EXT2", "closed"),
+            row(("outbound", "invoices-to-party-x", ""), "not declared", "refused"),
+            row(("inbound", "orders-from-party-a", "EXT1"), "open", "used"),
+            row(("inbound", "orders-from-party-a", "EXT2"), "closed", "closed"),
         ]
     );
     let nodes = [&names.receiving, &names.operator, &names.storage];
     assert!(
         nodes
             .iter()
-            .all(|node| rows.iter().any(|row| row.0 == node.as_str())),
+            .all(|node| rows.iter().any(|row| row[0].starts_with(&format!("{node} ")))),
         "every node's crossings: {rows:?}"
     );
-    assert!(rows[3..].iter().all(|row| row.3 == "not counted"));
+    assert!(rows[3..].iter().all(|row| row[2] == "not counted"));
 }
 
 #[test]

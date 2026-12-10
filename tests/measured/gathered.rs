@@ -28,7 +28,8 @@ use std::time::{Duration, Instant};
 use xcore::processor_time::ProcessorTime;
 
 use configure::fixture::test_cluster;
-use node::{Capability, NodeRole};
+use node::artifact::{self, ArtifactKind};
+use node::{Capability, NodeRole, Stage};
 use observe::topology::relate::Member as Drawn;
 use observe::topology::window::Window;
 use observe::topology::{XMIP_STORAGE, link_id};
@@ -46,7 +47,12 @@ const DRAWN: usize = 176;
 const QUARTER: i64 = 250_000_000;
 
 /// The Locations beneath each member's stages, where it declares them.
-const LOCATIONS: [&str; 3] = ["receive/Orders", "receive/Returns", "send/Invoices"];
+/// Each by kind and name (ADR-0027, amendment 2026-12-09).
+const LOCATIONS: [(ArtifactKind, &str); 3] = [
+    (ArtifactKind::ReceiveLocation, "Orders"),
+    (ArtifactKind::ReceiveLocation, "Returns"),
+    (ArtifactKind::SendPort, "Invoices"),
+];
 
 fn thing(id: String, parent: String, kind: NodeKind, scope: String) -> TopologyNode {
     TopologyNode {
@@ -82,6 +88,7 @@ fn writes(from: String, to: String, volume: u64) -> TopologyLink {
         progress: 0.0,
         attempts: 0,
         evidence: String::new(),
+        over: Vec::new(),
     }
 }
 
@@ -140,19 +147,16 @@ fn heard(member: &Drawn, primary: Option<&str>, round: u64) -> Arc<Heard> {
         scope.clone(),
     )];
     let staged = member.serves_every_stage();
-    for stage in ["receive", "process", "send"]
-        .into_iter()
-        .filter(|_| staged)
-    {
-        let at = format!("{id}/{stage}");
-        let within = format!("{scope}/{stage}");
+    for stage in Stage::ALL.into_iter().filter(|_| staged) {
+        let at = format!("{id}/{}", stage.name());
+        let within = format!("{scope}/{}", stage.kinds()[0].word());
         nodes.push(thing(at, id.clone(), NodeKind::Stage, within));
     }
-    for location in LOCATIONS.into_iter().filter(|_| staged) {
-        let (stage, _) = location.split_once('/').expect("a stage and a Location");
-        let within = format!("{scope}/{location}");
+    for (kind, name) in LOCATIONS.into_iter().filter(|_| staged) {
+        let stage = kind.stage().expect("on a stage").name();
+        let within = artifact::beneath(&scope, kind, name);
         snapshot.record_health(record(within.clone(), "started".to_string()));
-        let counted = if stage == "send" {
+        let counted = if kind == ArtifactKind::SendPort {
             Counted::Messages
         } else {
             Counted::Streams
@@ -167,7 +171,7 @@ fn heard(member: &Drawn, primary: Option<&str>, round: u64) -> Arc<Heard> {
         });
         let parent = format!("{id}/{stage}");
         nodes.push(thing(
-            format!("{id}/{location}"),
+            format!("{id}/{stage}/{name}"),
             parent,
             NodeKind::Endpoint,
             within,

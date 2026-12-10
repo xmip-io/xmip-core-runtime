@@ -1,5 +1,5 @@
 //! The node's crossings, reached and accepted as the infrastructure's
-//! proxies rule them (ADR-0078; the owner, 2026-12-09: *Xmip may reach,
+//! proxies rule them (ADR-0079; the owner, 2026-12-09: *Xmip may reach,
 //! but firewall and proxy settings make the rules for reach of Xmip*).
 //!
 //! **Reach.** The proxy settings the node lives under, read from whoever

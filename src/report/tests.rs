@@ -1,25 +1,34 @@
 use std::path::Path;
+use std::sync::Once;
 
 use audit_file::FileSink;
 use file::temporary::Folder;
-use report::{AtRest, Data, Installation, Report, Reports, answer};
+
+use abi::operate::audit::AUDIT_READ_ENTRYPOINT;
+use report::{Data, FirewallReport, Listed, RegulationReport, Report, answer};
+use report_expiring::ExpiringReport;
+use report_gdpr::Gdpr;
+use report_parties::PartiesReport;
+use report_throughput::ThroughputReport;
 use serde_json::{Value, json};
 use xaudit::audit_query::AuditQuery;
 use xaudit::audit_store;
 use xaudit::program_audit::ProgramAudit;
 
-use super::{Composed, PROBED, Unanswered, act, carry, configuration};
+use super::{PROBED, READ, Unanswered, act, carry, regulate};
+
+mod carried;
 
 mod firewall;
 
 /// A folder of the test's own under the system's temporary directory.
-fn folder(name: &str) -> Folder {
+pub(super) fn folder(name: &str) -> Folder {
     Folder::new(&format!("runtime-report-{name}"))
 }
 
 /// The test cluster's first node, keeping Xmip Storage itself, with a
 /// Receive and a Send Location and `tables` after them.
-fn node_text(tables: &str) -> String {
+pub(super) fn node_text(tables: &str) -> String {
     let cluster = configure::fixture::test_cluster();
     let node = &cluster.node(0).name;
     format!(
@@ -31,7 +40,7 @@ fn node_text(tables: &str) -> String {
     )
 }
 
-fn written(folder: &Path, text: &str) -> String {
+pub(super) fn written(folder: &Path, text: &str) -> String {
     let path = folder.join("node.xmip");
     std::fs::write(&path, text).expect("written");
     path.display().to_string()
@@ -42,12 +51,71 @@ fn audited(program: &str, directory: Option<&Path>) -> ProgramAudit {
     ProgramAudit::new(program, FileSink::stated(directory))
 }
 
-fn opened(arguments: &Value) -> Result<Value, Unanswered> {
+/// What these tests carry before they list or open, once and in this
+/// order, as whatever composes Xmip's own carries it
+/// (`operate::reports::carried`): one a reader of its own presents, three
+/// section 25 reads itself, the Regulation and the Firewall Reports a Quest
+/// probes, and one not built yet.
+const CARRIED: [&str; 7] = [
+    "Audit",
+    report_throughput::NAME,
+    report_expiring::NAME,
+    report_parties::NAME,
+    "Regulation",
+    report::firewall::NAME,
+    "Security",
+];
+
+/// Carry [`CARRIED`], the first time a test asks.
+fn carried() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let each: [Box<dyn Report>; 7] = [
+            Box::new(Listed {
+                name: CARRIED[0],
+                covers: "What every Xmip program recorded.",
+                data: Data::Existing(Some(AUDIT_READ_ENTRYPOINT)),
+            }),
+            Box::new(Listed {
+                name: report_throughput::NAME,
+                covers: report_throughput::COVERS,
+                data: Data::Read(&ThroughputReport),
+            }),
+            Box::new(Listed {
+                name: report_expiring::NAME,
+                covers: report_expiring::COVERS,
+                data: Data::Read(&ExpiringReport),
+            }),
+            Box::new(Listed {
+                name: report_parties::NAME,
+                covers: report_parties::COVERS,
+                data: Data::Read(&PartiesReport),
+            }),
+            Box::new(RegulationReport::default()),
+            Box::new(FirewallReport),
+            Box::new(Listed {
+                name: CARRIED[6],
+                covers: "Every identity context and every isolation rule evaluated on it.",
+                data: Data::Quest(None),
+            }),
+        ];
+        for report in each {
+            carry(report).expect("each carried once");
+        }
+        // The runtime names no regulation: GDPR is handed in as whoever
+        // composes hands each regulation in (ADR-0072, amendment 2026-12-09).
+        regulate(Box::new(Gdpr)).expect("regulated");
+    });
+}
+
+pub(super) fn opened(arguments: &Value) -> Result<Value, Unanswered> {
+    carried();
     act("open", &arguments.to_string(), usize::MAX, &audited)
         .map(|answer| serde_json::from_str(&answer).expect("JSON"))
 }
 
 fn listing(arguments: &Value) -> Result<Value, Unanswered> {
+    carried();
     act("list", &arguments.to_string(), usize::MAX, &audited)
         .map(|answer| serde_json::from_str(&answer).expect("JSON"))
 }
@@ -73,7 +141,8 @@ fn a_nodes_own_configuration_is_probed_every_location_undeclared_and_so_a_gap() 
     .expect("opened");
     let cluster = configure::fixture::test_cluster();
     assert_eq!(answer["node"], json!(cluster.node(0).name));
-    let requirement = &answer["requirement"];
+    assert_eq!(answer["done"], "probed");
+    let requirement = &answer["full"];
     assert_eq!(requirement["state"], "gap");
     assert_eq!(requirement["behind"].as_array().map(Vec::len), Some(2));
     assert_eq!(
@@ -83,61 +152,9 @@ fn a_nodes_own_configuration_is_probed_every_location_undeclared_and_so_a_gap() 
             .iter()
             .map(|action| action["kind"].clone())
             .collect::<Vec<_>>(),
-        [json!("not-yet-available")],
-        "no Location is plain, both are undeclared"
+        [json!("outside")],
+        "no Location is plain, both are undeclared, checked outside Xmip"
     );
-}
-
-#[test]
-fn a_clusters_file_is_sliced_for_the_node_named_and_refused_without_one() {
-    let cluster = configure::fixture::test_cluster();
-    let storing = &cluster.with_role("storage").name;
-    let sliced = configuration(&cluster.text, Some(storing)).expect("sliced");
-    assert_eq!(&sliced.service.node_name, storing);
-
-    let refused = configuration(&cluster.text, None).expect_err("no node named");
-    for node in &cluster.nodes {
-        assert!(refused.contains(&node.name), "{refused}");
-    }
-    let own = configure::parse_toml(&node_text("")).expect("parses");
-    let other = &cluster.node(1).name;
-    let refused = configuration(&node_text(""), Some(other)).expect_err("another node");
-    assert!(
-        refused.contains(&own.service.node_name) && refused.contains(other),
-        "{refused}"
-    );
-
-    let folder = folder("cluster");
-    let answer = opened(&json!({
-        "report": "Regulation", "parameter": "GDPR", "row": "Encryption at rest",
-        "configuration": cluster.path.display().to_string(), "node": storing,
-        "program": "xmip", "directory": folder.display().to_string(),
-    }))
-    .expect("opened");
-    assert_eq!(answer["node"], json!(storing));
-    assert_eq!(
-        answer["requirement"]["state"], "evidence",
-        "sealed on its own"
-    );
-}
-
-#[test]
-fn each_data_domain_is_kept_as_the_one_storage_decision_says() {
-    let server = node_text("[runtime]\nstorage = \"postgresql\"\nconnection = \"host=db-1\"\n");
-    let composed = Composed::of(configure::parse_toml(&server).expect("parses")).expect("kept");
-    assert_eq!(composed.at_rest("runtime"), AtRest::Server("postgresql"));
-    assert_eq!(composed.at_rest("audit"), AtRest::Sealed);
-
-    let listing = node_text("[storage]\nnodes = [\"storage.example:7443\"]\n")
-        .replace("roles = \"storage\"", "roles = \"receiving\"");
-    let composed = Composed::of(configure::parse_toml(&listing).expect("parses")).expect("kept");
-    assert_eq!(composed.at_rest("administration"), AtRest::StorageNodes);
-
-    let neither = node_text("").replace("roles = \"storage\"\n", "");
-    let refused = Composed::of(configure::parse_toml(&neither).expect("parses"))
-        .err()
-        .expect("kept nowhere");
-    assert!(refused.contains("[storage] nodes"), "{refused}");
 }
 
 #[test]
@@ -185,6 +202,47 @@ fn one_probe_is_one_audit_record_and_the_list_expects_what_it_took() {
 }
 
 #[test]
+fn a_report_section_25_reads_is_audited_as_read_and_carries_no_time_to_expect() {
+    let folder = folder("read");
+    let directory = folder.display().to_string();
+    let configuration = written(&folder, &node_text(""));
+    let answer = opened(&json!({
+        "report": "Parties", "configuration": configuration, "program": "xmip",
+        "directory": directory,
+    }))
+    .expect("opened");
+
+    assert_eq!(answer["done"], "read");
+    assert_eq!(answer["row"], "party");
+    assert_eq!(answer["rows"], json!([]));
+    let file = audit_store::stated(Some(&*folder)).expect("a file");
+    let query = AuditQuery::from_pairs([("action", READ)]).expect("a query");
+    let page = audit_store::ask(&file, &query).expect("read");
+    assert_eq!(page.matched, 1);
+    assert_eq!(
+        page.records[0].message.as_deref(),
+        Some(
+            format!(
+                "The Parties Report read node {} in {} ms and changed nothing.",
+                answer["node"].as_str().expect("a node"),
+                answer["took_ms"]
+            )
+            .as_str()
+        )
+    );
+    let list = listing(&json!({ "directory": directory })).expect("listed");
+    let parties = list["reports"]
+        .as_array()
+        .expect("reports")
+        .iter()
+        .find(|entry| entry["name"] == "Parties")
+        .expect("listed");
+    assert_eq!(parties["available"], true);
+    assert_eq!(parties["row"], "party");
+    assert!(parties.get("took_ms").is_none(), "{parties}");
+}
+
+#[test]
 fn a_report_that_cannot_be_opened_is_refused_before_its_configuration_is_read() {
     let folder = folder("before");
     let directory = folder.display().to_string();
@@ -195,11 +253,6 @@ fn a_report_that_cannot_be_opened_is_refused_before_its_configuration_is_read() 
         .to_string();
     for (report, configuration, said) in [
         ("Audit", &missing, "xmip_audit_read_v1"),
-        (
-            "Parties",
-            &missing,
-            "the Parties Report is not yet available",
-        ),
         (
             "Security",
             &cluster,
@@ -248,13 +301,12 @@ fn an_audit_that_cannot_be_read_leaves_every_report_listed_and_says_why() {
     std::fs::create_dir_all(&file).expect("a folder in its place");
     let list = listing(&json!({ "directory": folder.display().to_string() })).expect("listed");
     drop(folder);
-    let standard = Reports::standard();
-    let every: Vec<&str> = standard.iter().map(Report::name).collect();
-    // Xmip's own, in order; a test carrying one of its own may add it after.
-    assert_eq!(names(&list)[..every.len()], every[..]);
+    // Those carried first, in order; a test carrying one of its own may add
+    // it after.
+    assert_eq!(names(&list)[..CARRIED.len()], CARRIED[..]);
     let unread = list["unread"].as_str().expect("said why");
     assert!(unread.starts_with("FAILED: "), "{unread}");
-    let at = every.iter().position(|name| *name == "Regulation");
+    let at = CARRIED.iter().position(|name| *name == "Regulation");
     let regulation = &list["reports"][at.expect("listed")];
     assert_eq!(regulation["expect"], answer::UNREAD);
     assert!(regulation.get("took_ms").is_none());
@@ -307,40 +359,4 @@ fn what_cannot_be_opened_is_refused_and_nothing_is_audited() {
         );
     }
     assert!(audit_store::stated(Some(&*folder)).is_none_or(|file| !file.exists()));
-}
-
-/// A Report a module carries.
-struct Carried;
-
-impl Report for Carried {
-    fn name(&self) -> &'static str {
-        "Carried by a module"
-    }
-
-    fn covers(&self) -> &'static str {
-        "What a module reports."
-    }
-
-    fn data(&self) -> Data<'_> {
-        Data::Quest(None)
-    }
-}
-
-#[test]
-fn a_carried_report_is_listed_after_xmips_and_a_second_of_its_name_refused() {
-    carry(Box::new(Carried)).expect("carried");
-    let folder = folder("carried");
-    let list = listing(&json!({ "directory": folder.display().to_string() })).expect("listed");
-    drop(folder);
-    let names = names(&list);
-    let standard = Reports::standard();
-    let own: Vec<&str> = standard.iter().map(Report::name).collect();
-    assert_eq!(names.last(), Some(&"Carried by a module"), "{names:?}");
-    assert_eq!(
-        names[..names.len() - 1],
-        own[..],
-        "Xmip's own first, in order"
-    );
-    let refused = carry(Box::new(Carried)).expect_err("held already");
-    assert!(refused.contains("'Carried by a module'"), "{refused}");
 }

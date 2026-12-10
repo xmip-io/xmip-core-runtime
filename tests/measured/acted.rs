@@ -30,11 +30,11 @@
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
+use action::{Order, SUBSCRIPTION};
 use audit_file::FileSink;
 use authenticate::x509::Chain;
 use expression::Expression;
 use node::{Capability, NodeRole};
-use observe::{Act, Noun, Order};
 use persist::fixture::Memory;
 use persist::storage::{ActOutcome, ActRecord, Embedded, Position, Waiter, Watched, XmipStorage};
 use route::Subscriber;
@@ -86,9 +86,9 @@ fn alice() -> Asker<'static> {
 fn pause(node: &str) -> Order {
     Order {
         node: node.to_string(),
-        noun: Noun::Subscription,
+        action: SUBSCRIPTION.actions[0].id,
         target: "Orders".to_string(),
-        act: Act::Pause,
+        expected: String::new(),
         who: WHO.to_string(),
     }
 }
@@ -98,8 +98,9 @@ fn row(node: &str) -> ActRecord {
     ActRecord {
         act: xcore::IdGenerator::next_u128(&xcore::UuidV7Generator),
         node: node.to_string(),
-        noun: "subscription".to_string(),
+        object_type: "subscription".to_string(),
         target: "Orders".to_string(),
+        action: SUBSCRIPTION.actions[0].id.wire(),
         word: "pause".to_string(),
         who: WHO.to_string(),
         proven: PROVEN.to_string(),
@@ -199,7 +200,7 @@ fn an_act_asked_at_a_door_is_taken_and_answered_within_a_millisecond_of_storages
         Duration::from_secs(5),
     );
 
-    let (first, said) = door.ask(&pause(&node), alice());
+    let (first, said) = door.ask(&[pause(&node)], alice()).remove(0);
     assert_eq!(first, ActOutcome::Taken, "{said}");
     assert!(pickup.standing().iter().any(|one| one.by == WHO));
 
@@ -212,7 +213,7 @@ fn an_act_asked_at_a_door_is_taken_and_answered_within_a_millisecond_of_storages
         // load, said apart below, never the act's path.
         idle(&embedded, &node);
         let began = Instant::now();
-        let (outcome, said) = door.ask(&pause(&node), alice());
+        let (outcome, said) = door.ask(&[pause(&node)], alice()).remove(0);
         answered.push(began.elapsed());
         assert_eq!(outcome, ActOutcome::Taken, "{said}");
         own.push(storage_own(storage.as_ref(), &beside));

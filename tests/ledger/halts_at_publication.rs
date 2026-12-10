@@ -166,6 +166,10 @@ impl XmipStorage for HaltsAtPublication {
         self.0.read_instance_key(correlation)
     }
 
+    fn read_hop(&self, hop: u128) -> Result<Option<persist::storage::HopRecord>, PersistError> {
+        self.0.read_hop(hop)
+    }
+
     fn write_audit(&self, entry: &AuditEntry) -> Result<(), PersistError> {
         self.0.write_audit(entry)
     }

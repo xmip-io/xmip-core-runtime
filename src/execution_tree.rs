@@ -306,7 +306,7 @@ pub fn validate_startup_configuration(
     // read by Xmip Storage (`deployment-model.md` section 7).
     errors.extend(document.storage.problems());
     // The proxy IT names for it and the proxies trusted in front of it
-    // (ADR-0078).
+    // (ADR-0079).
     errors.extend(
         document
             .proxy

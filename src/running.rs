@@ -43,13 +43,14 @@ use crate::capability_registry::CapabilityRegistry;
 use crate::host::HostService;
 use crate::outcome::{Outcomes, Tally};
 use crate::pickup::Pickup;
+use crate::scope_pause::ScopePause;
 use crate::send_step::SendStep;
 use crate::service::StartupPhase;
 use crate::stopping::Stopping;
 use crate::storage::Reached;
 
 pub mod activation;
-mod certificate_standing;
+pub(crate) mod certificate_standing;
 mod gathering;
 mod operate;
 pub mod publication;
@@ -94,11 +95,15 @@ pub struct Running {
     capabilities: CapabilityRegistry,
     host_services: Vec<HostService>,
     /// Each Location it started: its stage, where it is published beneath
-    /// that stage (`ExecutionTree::beneath`), its configuration and its
-    /// lane (`ExecutionTree::lane`).
+    /// its node by kind and name (`ExecutionTree::scoped`), its
+    /// configuration and its lane (`ExecutionTree::lane`).
     locations: Vec<publication::Started>,
-    /// Each Location it knows and did not start, by stage and name.
-    not_started: Vec<(&'static str, String)>,
+    /// Each Send Location it started that delivers to a Party a level names,
+    /// by its name and that Party's (`configure::presenting::delivers_to`).
+    delivered: Vec<(String, String)>,
+    /// Each Location it knows and did not start, where it is published
+    /// beneath its node.
+    not_started: Vec<String>,
     stopping: Arc<Stopping>,
     /// What the serving thread owns, held from the start to the activation.
     served: Option<serving::Served>,
@@ -116,11 +121,17 @@ pub struct Running {
     /// ADR-0056, amendments 2026-11-13).
     roles: Vec<node::NodeRole>,
     pickup: Arc<Pickup>,
+    /// The scopes an operator paused on it (`crate::scope_pause`).
+    pause: Arc<ScopePause>,
     send: Arc<SendStep>,
     /// Its Work Process step: what its publication says of the Instances of
     /// each Work Process it runs (open problem 192).
     work: Arc<crate::work_step::WorkStep>,
     data: PathBuf,
+    /// When the node first measured what its own Xmip Storage keeps, in
+    /// nanoseconds since the epoch, and the bytes then: what how fast it
+    /// grows is told from (ADR-0072, amendment 2026-12-09).
+    stored_since: std::sync::OnceLock<(i64, u64)>,
     /// Which start of the node this is: the process its membership row is
     /// keyed by, drawn as it starts (`crate::membership::process`), and the
     /// start every Location's transport was built on (ADR-0024, amendment
@@ -232,6 +243,13 @@ impl Running {
     #[must_use]
     pub fn pickup(&self) -> &Pickup {
         &self.pickup
+    }
+
+    /// The scopes an operator paused on the node, which take no new work
+    /// until they are resumed (ADR-0014, amendment 2026-12-09).
+    #[must_use]
+    pub fn pause(&self) -> &ScopePause {
+        &self.pause
     }
 
     /// The node's send step: what it sends from the Ledger, and its figures
