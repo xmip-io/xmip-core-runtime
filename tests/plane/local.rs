@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::endpoint::{account_as, endpoint, node, surface};
+use action::{JOURNEY, SUBSCRIPTION};
 use file::temporary::Folder;
 use xmip_core_runtime::fixture::absent_node;
 use xmip_core_runtime::plane::{Board, Outcome, Remote, Role};
@@ -30,8 +31,14 @@ fn an_act_on_this_machine_is_the_users_and_is_refused_to_an_observer() {
     let surface = surface(&called);
 
     let (outcome, said) = surface
-        .act(0, &absent_node(), ("subscription", "orders", "pause"))
-        .expect("it answers");
+        .act(
+            0,
+            &absent_node(),
+            SUBSCRIPTION.actions[0].id,
+            &[("orders", "")],
+        )
+        .expect("it answers")
+        .remove(0);
     assert_eq!(outcome, Outcome::Denied);
     assert!(said.starts_with("REFUSED. "), "{said}");
     assert!(said.to_lowercase().contains(&user()), "{said}");
@@ -51,8 +58,9 @@ fn an_operator_on_this_machine_acts_and_the_node_answers() {
     let surface = surface(&called);
 
     let (outcome, said) = surface
-        .act(0, &absent_node(), ("message", "j1", "retry"))
-        .expect("it answers");
+        .act(0, &absent_node(), JOURNEY.actions[0].id, &[("j1", "")])
+        .expect("it answers")
+        .remove(0);
     assert_eq!(outcome, Outcome::Refused);
     // A listener no node keeps a door on carries no act to another node.
     let refused = format!("REFUSED: no node at {} runs in this process", absent_node());

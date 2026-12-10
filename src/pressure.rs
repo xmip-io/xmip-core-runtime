@@ -259,9 +259,67 @@ fn unix_room(directory: &Path) -> Option<u64> {
     blocks.checked_mul(size)
 }
 
+/// The bytes the files beneath `directory` take, every folder beneath it
+/// walked once: what the node's own Xmip Storage keeps where `directory`
+/// is where it keeps its files (ADR-0072, amendment 2026-12-09). A file a
+/// compaction removes while it is walked is not counted; `None` where
+/// `directory` cannot be read.
+#[must_use]
+pub fn stored(directory: &Path) -> Option<u64> {
+    let mut total = 0_u64;
+    let mut folders = vec![directory.to_path_buf()];
+    let mut first = true;
+    while let Some(folder) = folders.pop() {
+        let entries = match std::fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(_) if !first => continue,
+            Err(_) => return None,
+        };
+        first = false;
+        for entry in entries.flatten() {
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => folders.push(entry.path()),
+                Ok(kind) if kind.is_file() => {
+                    let length = entry.metadata().map_or(0, |meta| meta.len());
+                    total = total.saturating_add(length);
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(total)
+}
+
+/// How fast what was `was` bytes at `since` grew to `is` bytes at `now`,
+/// each moment in nanoseconds since the epoch, in bytes an hour: zero
+/// where it did not grow, `None` where no time has passed between them.
+#[must_use]
+pub fn growth((since, was): (i64, u64), (now, is): (i64, u64)) -> Option<u64> {
+    let elapsed = u128::try_from(now.checked_sub(since)?)
+        .ok()
+        .filter(|elapsed| *elapsed > 0)?;
+    let grew = u128::from(is.saturating_sub(was));
+    Some(u64::try_from(grew * 3_600_000_000_000 / elapsed).unwrap_or(u64::MAX))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_storage_keeps_is_every_file_beneath_it_and_its_growth_an_hour() {
+        let folder = file::temporary::Folder::new("runtime-pressure-stored");
+        let beneath = folder.join("beneath");
+        std::fs::create_dir_all(&beneath).expect("made");
+        std::fs::write(folder.join("a"), [0_u8; 300]).expect("written");
+        std::fs::write(beneath.join("b"), [0_u8; 200]).expect("written");
+        assert_eq!(stored(&folder), Some(500));
+        assert_eq!(stored(&folder.join("none")), None, "unreadable");
+        let hour = 3_600_000_000_000;
+        assert_eq!(growth((0, 1_000), (hour / 2, 1_500)), Some(1_000));
+        assert_eq!(growth((0, 1_500), (hour, 1_000)), Some(0), "shrank");
+        assert_eq!(growth((5, 1_000), (5, 2_000)), None, "no time passed");
+    }
 
     #[test]
     fn a_gauge_reads_what_waits_the_longest_of_its_queue_and_its_asker() {

@@ -20,11 +20,18 @@ use super::{Seen, drawn, location};
 #[must_use]
 pub fn stopped(cluster: &str, node: &str, last: &Publication, said: &str) -> Publication {
     let at = location(cluster, node);
-    let kept = [
-        observe::capability::scope(&at),
-        format!("{at}/{}/", Stage::Process.name()),
-        format!("{at}/{}", crate::running::activation::CONFIGURATION),
-    ];
+    // The process stage beneath each kind on it, its Subscriptions' and its
+    // Work Processes' (`Stage::begins`; ADR-0027, amendment 2026-12-09).
+    let mut kept: Vec<String> = Stage::Process
+        .begins(&at)
+        .into_iter()
+        .map(|begins| format!("{begins}/"))
+        .collect();
+    kept.push(observe::capability::scope(&at));
+    kept.push(format!(
+        "{at}/{}",
+        crate::running::activation::CONFIGURATION
+    ));
     let now = now_unix_nanos();
     let mut snapshot = last.snapshot();
     for record in &last.records {
@@ -80,9 +87,9 @@ mod tests {
             ("", Health::Fine, "said"),
             ("/system-process", Health::Fine, "said"),
             ("/capability", Health::Fine, "said"),
-            ("/receive/In", Health::Fine, "said"),
-            ("/receive/Off", Health::Done, configure::NOT_STARTED),
-            ("/process/onward", Health::Paused, "said"),
+            ("/ReceiveLocation/In", Health::Fine, "said"),
+            ("/ReceiveLocation/Off", Health::Done, configure::NOT_STARTED),
+            ("/Subscription/onward", Health::Paused, "said"),
             ("/configuration", Health::Stressed, "candidate refused"),
         ] {
             snapshot.record_health(record(&format!("{at}{leaf}"), health, evidence));
@@ -98,9 +105,9 @@ mod tests {
         for (leaf, health) in [
             ("", Health::Done),
             ("/system-process", Health::Done),
-            ("/receive/In", Health::Done),
+            ("/ReceiveLocation/In", Health::Done),
             ("/capability", Health::Fine),
-            ("/process/onward", Health::Paused),
+            ("/Subscription/onward", Health::Paused),
             ("/configuration", Health::Stressed),
         ] {
             let scope = format!("{at}{leaf}");
@@ -116,7 +123,7 @@ mod tests {
                 .map(|record| record.evidence.as_str())
         };
         assert_eq!(evidence(at), Some("stopped by the console"));
-        let off = format!("{at}/receive/Off");
+        let off = format!("{at}/ReceiveLocation/Off");
         assert_eq!(evidence(&off), Some(configure::NOT_STARTED));
         let standing = format!("{at}/configuration");
         assert_eq!(evidence(&standing), Some("candidate refused"), "kept");

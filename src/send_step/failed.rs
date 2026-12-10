@@ -1,7 +1,7 @@
 //! Every Message that failed waiting in a Send Port's queue, read from its
 //! queue's index of failed Messages in Xmip Storage a page at a time
 //! (`xmip_operate.h` section 16): what a surface lists at the Port's scope,
-//! beyond the oldest its node keeps and publishes, with Retry and Dismiss on
+//! beyond the oldest its node keeps and publishes, with Resume and Dismiss on
 //! each.
 
 use route::Subscriber;

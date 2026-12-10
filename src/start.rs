@@ -17,6 +17,7 @@
 
 use configure::{DocumentKind, XmipApplication, XmipConfigurationDocument, document_kind};
 use node::Stage;
+use node::artifact::{self, ArtifactKind};
 use observe::{Health, HealthRecord, Snapshot, now_unix_nanos};
 
 use crate::catalogue;
@@ -167,7 +168,7 @@ pub fn start(path: &str) -> Snapshot {
 
     for process in &tree.work_processes_to_start {
         snapshot.record_health(HealthRecord {
-            scope: format!("{node}/process/{}", process.name),
+            scope: artifact::beneath(&node, ArtifactKind::WorkProcess, &process.name),
             health: Health::Stressed,
             severity: 50,
             evidence: format!(
@@ -178,17 +179,18 @@ pub fn start(path: &str) -> Snapshot {
         });
     }
 
-    // The other two stages of the message path. xmip:///<node>/<stage>/<name>
-    // is what the GUI groups by, and Receive and Send are what an operator
-    // runs — a node with only Process on the page is two thirds empty.
+    // The other two stages of the message path, each Location by its kind
+    // and name beneath its Port (ADR-0027, amendment 2026-12-09): Receive
+    // and Send are what an operator runs — a node with only Process on the
+    // page is two thirds empty.
     for (stage, locations) in [
         (Stage::Receive, &tree.receive_locations_to_start),
         (Stage::Send, &tree.send_locations_to_start),
     ] {
         for location in locations {
-            let beneath = tree.beneath(stage, &location.name);
+            let scoped = tree.scoped(stage, &location.name);
             snapshot.record_health(HealthRecord {
-                scope: format!("{node}/{}/{beneath}", stage.name()),
+                scope: format!("{node}/{scoped}"),
                 health: Health::Stressed,
                 severity: 50,
                 evidence: format!("planned, not started at {}", location.address),
@@ -197,9 +199,9 @@ pub fn start(path: &str) -> Snapshot {
         }
     }
     // What the configuration does not say `true` to is known, and says so.
-    for (stage, name) in tree.not_started() {
+    for scoped in tree.not_started() {
         snapshot.record_health(HealthRecord {
-            scope: format!("{node}/{stage}/{name}"),
+            scope: format!("{node}/{scoped}"),
             health: Health::Done,
             severity: 0,
             evidence: configure::NOT_STARTED.to_string(),
@@ -374,16 +376,16 @@ address = "C:/archive"
 
         let at = format!("xmip:///{node}");
         let mut records = snapshot.health(&at);
-        let off = format!("{at}/send/archive-out");
+        let off = format!("{at}/SendLocation/archive-out");
         let known = records.iter().position(|r| r.scope == off).expect("known");
         assert_eq!(records[known].evidence, configure::NOT_STARTED);
         records.remove(known);
         assert_eq!(records.len(), 5, "node, module, process, receive, send");
         for leaf in [
-            "receive/orders-in",
-            "send/billing-out",
+            "ReceiveLocation/orders-in",
+            "SendLocation/billing-out",
             "module/file",
-            "process/approval",
+            "WorkProcess/approval",
         ] {
             let scope = format!("{at}/{leaf}");
             assert!(records.iter().any(|r| r.scope == scope), "{scope}");
@@ -548,9 +550,8 @@ filter = "true"
         let snapshot = start(&path);
         let records = snapshot.health(&format!("xmip:///{node}"));
         assert!(
-            records
-                .iter()
-                .any(|r| r.scope == format!("xmip:///{node}/receive/OrdersIn")),
+            records.iter().any(|r| r.scope
+                == format!("xmip:///{node}/ReceivePort/Orders/ReceiveLocation/OrdersIn")),
             "{records:?}"
         );
         assert!(
@@ -597,10 +598,10 @@ filter = "true"
         );
     }
 
-    /// ADR-0027, amendment 2026-11-11: a Subscription routes to a Send
-    /// Port, never a Send Location, so the send stage's children are its
-    /// Send Ports: a failover Location of a Port named apart from it is
-    /// published beneath that Port, started or not.
+    /// ADR-0027, amendments 2026-11-11 and 2026-12-09: a Subscription
+    /// routes to a Send Port, never a Send Location, so each Send Location
+    /// is published beneath the Port it leaves by, by kind and name, a
+    /// failover Location named apart from it too, started or not.
     #[test]
     fn a_failover_location_sits_beneath_its_send_port() {
         let (text, node) = orders();
@@ -627,11 +628,12 @@ filter = "true"
             .into_iter()
             .map(|record| record.scope)
             .collect();
-        for beneath in ["send/Billing", "send/Billing/Billing, failover"] {
-            let scope = format!("{at}/{beneath}");
+        let port = artifact::beneath(&at, ArtifactKind::SendPort, "Billing");
+        for location in ["Billing", "Billing, failover"] {
+            let scope = artifact::beneath(&port, ArtifactKind::SendLocation, location);
             assert!(scopes.contains(&scope), "{scope}: {scopes:?}");
         }
-        let astray = format!("{at}/send/Billing, failover");
+        let astray = artifact::beneath(&at, ArtifactKind::SendLocation, "Billing, failover");
         assert!(!scopes.contains(&astray), "{scopes:?}");
     }
 

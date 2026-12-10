@@ -28,7 +28,7 @@
 //!
 //! **A Subscription is not removed here.** It is configuration: added and
 //! removed in the TOML of the Xmip Application that draws it. Pause and
-//! resume are the acts ([`observe::Noun::Subscription`]); a remove is
+//! resume are its actions ([`action::SUBSCRIPTION`]); a remove is
 //! refused in words, and so is an act on a Subscription not configured.
 //!
 //! **The Dead Message Queue** of the node is read and replayed here too
@@ -43,7 +43,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use xcore::lock::Locked;
 
-use observe::{Act, Noun, Subscription as Published, now_unix_nanos};
+use action::{Act, SUBSCRIPTION};
+use observe::{PauseState, Subscription as Published, now_unix_nanos};
 use persist::storage::{AdministrationKind, AdministrationRecord, XmipStorage, named};
 use route::Subscriber;
 use xaudit::program_audit::ProgramAudit;
@@ -66,6 +67,11 @@ use state::{Entry, Standing, State};
 
 /// How long a queue that could not be read waits before it is read again.
 const AGAIN: Duration = Duration::from_millis(50);
+
+/// The refusal of a remove: a Subscription is configuration.
+const REMOVED_IN_CONFIGURATION: &str = "REFUSED: a Subscription is not removed by an act; it is \
+                                        added and removed in the TOML configuration of the Xmip \
+                                        Application that draws it";
 
 /// A node's Subscriptions, their standing, and where it is in what they
 /// hold.
@@ -246,7 +252,10 @@ impl Pickup {
     /// node that routes by none ([`Pickup::routing_none`]); FAILED where
     /// Xmip Storage did not take its standing, and nothing changed.
     pub fn act(&self, name: &str, act: Act, who: &str) -> Result<String, String> {
-        let act = Noun::Subscription.act(act.word())?;
+        if act == Act::Remove {
+            return Err(REMOVED_IN_CONFIGURATION.to_string());
+        }
+        let act = SUBSCRIPTION.takes(act)?;
         if !self.routes {
             return Err(format!(
                 "REFUSED: {} routes by no Subscription: it starts no Receive Location and runs \
@@ -314,8 +323,22 @@ impl Pickup {
             )
         };
         drop(state);
-        self.audited(&Noun::Subscription.action(act), name, who, held, &said);
+        self.audited(&SUBSCRIPTION.audit(act), name, who, held, &said);
         Ok(said)
+    }
+
+    /// Whether the Subscription called `name` is paused or active now, as
+    /// an act checks what its asker saw (`crate::applied`); none where this
+    /// node is not configured with it.
+    #[must_use]
+    pub fn standing_of(&self, name: &str) -> Option<PauseState> {
+        let state = self.lock();
+        let index = state.index(name)?;
+        Some(if state.entries[index].standing.paused {
+            PauseState::Paused
+        } else {
+            PauseState::Active
+        })
     }
 
     /// Where the Messages the Subscription `name` matches lead, one Journey

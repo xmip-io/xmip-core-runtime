@@ -122,6 +122,7 @@ pub fn sent_elsewhere(storage: &dyn XmipStorage, queue: u128, id: JourneyId) {
         cleared: Vec::new(),
         waits: None,
         kept_for_nanos: None,
+        hop: None,
     };
     assert!(storage.hand_on(hand_on).expect("asked").0, "written");
 }

@@ -22,10 +22,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use action::Order;
 use node::Scope;
-use observe::Order;
 use persist::storage::{ActOutcome, ActRecord, Position, Waiter, Watched, XmipStorage};
-use xcore::{IdGenerator, UuidV7Generator};
+use xcore::{Clock, IdGenerator, SystemClock, UuidV7Generator};
 
 use super::ActWatch;
 use crate::plane::Role;
@@ -95,26 +95,59 @@ impl Door {
         }
     }
 
-    /// `order`, admitted by `asker`'s role already, written asked of the
-    /// node it names and answered: that node's decision and sentence, or
-    /// `asked` where it did not decide within this door's bound; refused in
-    /// words where this door carries no act to it, failed where Xmip
-    /// Storage did not take it.
+    /// Every one of `orders`, one action on objects of one node, admitted
+    /// by `asker`'s role already, written asked of the node it names, every
+    /// one before any is waited on, and each answered in order: that node's
+    /// decision and sentence, or `asked` where it did not decide within
+    /// this door's one bound for them all; refused in words where this door
+    /// carries no act to it, failed where Xmip Storage did not take it.
     #[must_use]
-    pub fn ask(&self, order: &Order, asker: Asker<'_>) -> (ActOutcome, String) {
+    pub fn ask(&self, orders: &[Order], asker: Asker<'_>) -> Vec<(ActOutcome, String)> {
+        let started = SystemClock.monotonic_nanos();
+        let written: Vec<_> = orders
+            .iter()
+            .map(|order| self.written(order, asker))
+            .collect();
+        written
+            .into_iter()
+            .map(|one| match one {
+                Ok((storage, asked)) => {
+                    let spent = SystemClock.monotonic_nanos().saturating_sub(started);
+                    let spent = Duration::from_nanos(u64::try_from(spent).unwrap_or(u64::MAX));
+                    answered(storage.as_ref(), &asked, self.within.saturating_sub(spent))
+                }
+                Err(said) => said,
+            })
+            .collect()
+    }
+
+    /// `order` written asked of the node it names, and the Xmip Storage it
+    /// was written through; what it was answered where it was not.
+    fn written(
+        &self,
+        order: &Order,
+        asker: Asker<'_>,
+    ) -> Result<(Arc<dyn XmipStorage>, ActRecord), (ActOutcome, String)> {
         let node = order.node.as_str();
         let owner = ActWatch::running(node);
         let storage = match (&owner, self.carries, &self.storage) {
             (Some(owner), _, _) => Arc::clone(owner.storage()),
             (None, true, Some(storage)) => Arc::clone(storage),
-            _ => return (ActOutcome::Refused, carried_by_none(node)),
+            _ => return Err((ActOutcome::Refused, carried_by_none(node))),
         };
+        let (of, word) = order
+            .action
+            .declared()
+            .map(|(of, action)| (of.word, action.word()))
+            .unwrap_or_default();
         let act = ActRecord {
             act: UuidV7Generator.next_u128(),
             node: node.to_string(),
-            noun: order.noun.word().to_string(),
+            object_type: of.to_string(),
             target: order.target.clone(),
-            word: order.act.word().to_string(),
+            action: order.action.wire(),
+            word,
+            expected: order.expected.clone(),
             who: asker.who.to_string(),
             proven: asker.proven.to_string(),
             certificate: asker.presented.certificate().map(<[u8]>::to_vec),
@@ -124,37 +157,41 @@ impl Door {
             ..ActRecord::default()
         };
         match storage.ask_act(&act) {
-            Ok(asked) => self.answered(storage.as_ref(), &asked),
-            Err(failed) => (
+            Ok(asked) => Ok((storage, asked)),
+            Err(failed) => Err((
                 ActOutcome::Failed,
                 format!(
                     "FAILED: the act was not asked of {node}; Xmip Storage did not take it: \
                      {failed}"
                 ),
-            ),
+            )),
         }
     }
+}
 
-    /// What became of `asked` within this door's bound: told by the wait
-    /// on its decision, read once that moved or the bound passed.
-    fn answered(&self, storage: &dyn XmipStorage, asked: &ActRecord) -> (ActOutcome, String) {
-        let watched = [Position {
-            watched: Watched::Act(asked.act),
-            at: 0,
-        }];
-        let waiter = Arc::new(Waiter::new());
-        // An answer with nothing moved, or none, is read as it stands.
-        let _ = storage.wait_queues(&watched, (self.within, 0), &waiter);
-        let page = (asked.place.saturating_sub(1), 1);
-        let decided = storage
-            .read_acts(&asked.node, page, false)
-            .ok()
-            .and_then(|acts| acts.into_iter().find(|act| act.act == asked.act))
-            .filter(|act| !act.is_asked());
-        match decided {
-            Some(act) => (act.outcome, act.said),
-            None => (ActOutcome::Asked, still_asked(&asked.node)),
-        }
+/// What became of `asked` within `within`: told by the wait on its
+/// decision, read once that moved or the bound passed.
+fn answered(
+    storage: &dyn XmipStorage,
+    asked: &ActRecord,
+    within: Duration,
+) -> (ActOutcome, String) {
+    let watched = [Position {
+        watched: Watched::Act(asked.act),
+        at: 0,
+    }];
+    let waiter = Arc::new(Waiter::new());
+    // An answer with nothing moved, or none, is read as it stands.
+    let _ = storage.wait_queues(&watched, (within, 0), &waiter);
+    let page = (asked.place.saturating_sub(1), 1);
+    let decided = storage
+        .read_acts(&asked.node, page, false)
+        .ok()
+        .and_then(|acts| acts.into_iter().find(|act| act.act == asked.act))
+        .filter(|act| !act.is_asked());
+    match decided {
+        Some(act) => (act.outcome, act.said),
+        None => (ActOutcome::Asked, still_asked(&asked.node)),
     }
 }
 
