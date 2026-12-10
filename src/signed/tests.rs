@@ -104,10 +104,8 @@ fn a_candidate_above_the_pin_is_pinned_as_seen_and_admission_activates_nothing()
     assert_eq!(admitted.active.expect_err("none"), NONE_TO_RUN);
     assert_eq!(pin(&path).serial, serial_of(&file), "pinned before it runs");
     assert_eq!(pin(&path).slice, candidate.digest());
-    assert!(
-        absent(&signed::active_at(&path)),
-        "only activation writes it"
-    );
+    let active = signed::active_at(&path);
+    assert!(absent(&active), "only activation writes it");
 }
 
 #[test]
@@ -367,10 +365,8 @@ fn a_slice_signed_by_a_kept_authority_is_named_for_the_environments_cluster() {
     let text = checked(&path).expect("admitted");
     let named = format!("cluster_name = \"{}\"", fixture.name);
     assert!(text.contains(&named), "{text}");
-    assert!(
-        absent(&base.join(AUTHORITY)) && absent(&file),
-        "nothing made beside the cluster's file"
-    );
+    assert!(absent(&file), "nothing made beside the cluster's file");
+    assert!(absent(&base.join(AUTHORITY)), "nor an authority");
 }
 
 #[test]
