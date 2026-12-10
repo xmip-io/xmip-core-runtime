@@ -124,8 +124,7 @@ impl WorkStep {
                 Some((_, list)) if fresh => list,
                 kept => {
                     let known: BTreeMap<String, WorkProcessInstance> = kept
-                        .map(|(_, list)| list.instances)
-                        .unwrap_or_default()
+                        .map_or_default(|(_, list)| list.instances)
                         .into_iter()
                         .map(|one| (one.instance.clone(), one))
                         .collect();

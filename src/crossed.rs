@@ -65,7 +65,7 @@ impl Counts {
 }
 
 /// What the node holds of its crossings.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Held {
     counts: BTreeMap<Key, Counts>,
     /// Counted since they were last carried.
@@ -78,6 +78,7 @@ struct Held {
 
 /// One attempt: which way, the address it crossed to or arrived from, the
 /// name of the Location it crossed for, and whether it was refused.
+#[derive(Clone, Copy, Debug)]
 pub struct Attempt<'a> {
     pub direction: Direction,
     pub address: &'a str,
@@ -86,6 +87,7 @@ pub struct Attempt<'a> {
 }
 
 /// One node's crossings.
+#[derive(Debug)]
 pub struct Crossed {
     /// The node: `xmip:///<cluster>/node/<name>`.
     node: String,
@@ -165,11 +167,13 @@ impl Crossed {
             }
             held.carried_at = Some(now);
             let changed = std::mem::take(&mut held.changed);
-            changed
+            let carried = changed
                 .iter()
                 .filter_map(|key| held.counts.get(key).map(|counts| (key, *counts)))
                 .map(|(key, counts)| self.record(key, counts))
-                .collect()
+                .collect();
+            drop(held);
+            carried
         };
         if storage.write_crossings(&records).is_err() {
             let mut held = self.held.locked();
@@ -228,8 +232,7 @@ fn host(address: &str) -> String {
     net::Target::parse(address)
         .ok()
         .and_then(|target| target.host_and_port().ok())
-        .map(|(host, _)| host.to_string())
-        .unwrap_or_default()
+        .map_or_default(|(host, _)| host.to_string())
 }
 
 /// A record's key, where its direction is one of the two.

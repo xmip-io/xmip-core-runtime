@@ -53,16 +53,12 @@ impl ScopePause {
                 return Ok(format!("{scope} was already paused by {}", paused[at].by));
             }
             (Act::Pause, None) => {
-                if !self
-                    .works
-                    .iter()
-                    .any(|work| within.contains(Scope::new(work)))
-                {
+                if !self.works.iter().any(|work| within.holds(Scope::new(work))) {
                     return Err(format!(
-                        "REFUSED: nothing at or beneath {scope} takes work on {}: the node, its \
-                         receive, send or process stage, or a Receive Location, Send Port or \
-                         Work Process it runs is paused",
-                        self.node
+                        "REFUSED: nothing at or beneath {scope} takes work on {}: the node, a \
+                         stage where it begins, {}/SendPort, or a Receive Location, Send Port \
+                         or Work Process it runs is paused",
+                        self.node, self.node
                     ));
                 }
                 paused.push(Paused {

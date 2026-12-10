@@ -97,8 +97,7 @@ fn reaching(
 fn resolved(name: &str) -> Vec<IpAddr> {
     (name, 0)
         .to_socket_addrs()
-        .map(|found| found.map(|address| address.ip()).collect())
-        .unwrap_or_default()
+        .map_or_default(|found| found.map(|address| address.ip()).collect())
 }
 
 /// Lends the process the node's reach and the proxies it trusts in front
@@ -109,7 +108,7 @@ fn resolved(name: &str) -> Vec<IpAddr> {
 /// Each source that says a proxy and is none, and each trusted proxy that
 /// tells by no word or ends TLS nowhere; a name that resolves to no address
 /// trusts nothing (`configure::ProxyConfiguration::trusted`).
-pub fn lend(
+pub(crate) fn lend(
     configured: Option<&ProxyConfiguration>,
     secrets: Arc<dyn Secrets>,
 ) -> Result<(), Vec<String>> {

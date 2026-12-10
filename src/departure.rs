@@ -314,8 +314,8 @@ fn depart_one(
     // place, for a file — and the Message read back from the Ledger as it
     // is written. Watched for a refusal met on its way: a firewall's, or a
     // folder's (`transport::refusal`).
-    let send = || on_io(|| sending.transport.send_from(&sending.target, outgoing));
-    let (sent, refused) = transport::refusal::watched(send);
+    let deliver = || on_io(|| sending.transport.send_from(&sending.target, outgoing));
+    let (sent, refused) = transport::refusal::watched(deliver);
     drop(held);
     // The claim lost while the Message was read, before its first byte
     // went, or what it is sent under never durable: nothing was sent, and

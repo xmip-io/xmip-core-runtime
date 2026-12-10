@@ -236,6 +236,7 @@ impl WorkStep {
             }
         }
         window.paths = Some(now);
+        drop(windows);
     }
 
     /// The newest `most` Instances of `running`, read from the Ledger.

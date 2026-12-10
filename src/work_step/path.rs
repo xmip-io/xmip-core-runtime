@@ -84,7 +84,7 @@ impl WorkStep {
 /// Whether `instance`'s path may still move, at `now` on the wall clock: it
 /// runs or waits, it stopped less than [`SETTLING`] ago, or it has none yet.
 #[must_use]
-pub fn settling(instance: &WorkProcessInstance, now: i64) -> bool {
+pub(crate) fn settling(instance: &WorkProcessInstance, now: i64) -> bool {
     instance.path.is_empty()
         || instance
             .stopped_unix_nanos
@@ -102,8 +102,7 @@ pub fn hop(record: &HopRecord) -> InstanceHop {
         message: MessageId::new(record.message).to_string(),
         journey: record
             .journey
-            .map(|journey| JourneyId::new(journey).to_string())
-            .unwrap_or_default(),
+            .map_or_default(|journey| JourneyId::new(journey).to_string()),
         at_unix_nanos: i64::try_from(record.at_unix_nanos).unwrap_or(i64::MAX),
     }
 }

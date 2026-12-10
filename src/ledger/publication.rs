@@ -235,7 +235,7 @@ pub fn publish(
             step: Step::Received,
             node: pickup.node().to_string(),
             definition: location.to_string(),
-            port: received.port.clone(),
+            port: received.port,
         }),
     };
     // What the node attempted rides the Publication (`crate::crossed`).
