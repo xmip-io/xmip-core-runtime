@@ -11,8 +11,8 @@
 //! beside it (`xmip-core-firewall`; ADR-0072, amendments 2026-12-08 and
 //! 2026-12-09), and what the nodes attempted across it, as the publication
 //! handed in says; the proxy settings the file names beside it and each
-//! node's own `[proxy]` (`xmip-core-proxy`; ADR-0079), each crossing
-//! through a proxy probed through it from here.
+//! node's own `[proxy]` (`xmip-core-proxy`; ADR-0079), and the one
+//! crossing opened in full probed through its proxy from here.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -142,10 +142,10 @@ impl Composed {
     /// in `[environment]`, read from beside it, where it names one. A node's
     /// own file names no far end, and makes none. Where the firewall's file
     /// cannot be read or does not read, or the cluster's work is not placed,
-    /// the crossings say why, which the Firewall Quest alone refuses over: a
-    /// copy of a cluster's file without its firewall beside it is probed by
-    /// every other Quest all the same. The proxy settings beside it and
-    /// each node's own `[proxy]` the same way, the Proxy Quest's alone to
+    /// the crossings say why, which the Firewall & Proxy Quest alone refuses
+    /// over: a copy of a cluster's file without its firewall beside it is
+    /// probed by every other Quest all the same. The proxy settings beside it
+    /// and each node's own `[proxy]` the same way, the same Quest's alone to
     /// refuse over.
     pub(super) fn crossed(mut self, text: &str, path: &Path) -> Self {
         if !matches!(configure::document_kind(text), DocumentKind::Cluster) {

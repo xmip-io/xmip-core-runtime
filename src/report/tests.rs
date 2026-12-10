@@ -54,7 +54,7 @@ fn audited(program: &str, directory: Option<&Path>) -> ProgramAudit {
 /// What these tests carry before they list or open, once and in this
 /// order, as whatever composes Xmip's own carries it
 /// (`operate::reports::carried`): one a reader of its own presents, three
-/// section 25 reads itself, the Regulation and the Firewall Reports a Quest
+/// section 25 reads itself, the Regulation and the Firewall & Proxy Reports a Quest
 /// probes, and one not built yet.
 const CARRIED: [&str; 7] = [
     "Audit",

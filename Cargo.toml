@@ -75,16 +75,17 @@ observe = { workspace = true }
 xcluster = { workspace = true, default-features = false }
 configure = { workspace = true, optional = true }
 # The firewall a cluster's file names beside it: the direction each attempt
-# a node counts crosses in (`crossed`), and the crossings the Firewall Report
-# sets those counts beside (`report::composed`; ADR-0072, amendments
-# 2026-12-08 and 2026-12-09). xfirewall, as xcluster: the Report's tests,
-# and the report crate and the System Tests, hold modules named firewall.
+# a node counts crosses in (`crossed`), and the crossings the Firewall &
+# Proxy Report sets those counts beside (`report::composed`; ADR-0072,
+# amendments 2026-12-08, 2026-12-09 and 2026-12-10). xfirewall, as
+# xcluster: the Report's tests, and the report crate and the System Tests,
+# hold modules named firewall.
 xfirewall = { workspace = true, optional = true }
 # The proxy settings a cluster's file names beside it and each node's own
-# `[proxy]`, every crossing judged within them and probed through its
-# proxy, which the Proxy Report presents (`report::composed`; ADR-0079).
-# xproxy, as xfirewall: the runtime holds a module named proxied and the
-# report crate one named proxy.
+# `[proxy]`, every crossing judged within them and the one opened in full
+# probed through its proxy, which the Firewall & Proxy Report presents
+# (`report::composed`; ADR-0079). xproxy, as the workspace names
+# xmip-core-proxy beside the proxy library.
 xproxy = { workspace = true, optional = true }
 # Section 25: every Report in one list, and a Quest probing a node's
 # configuration the runtime composes (ADR-0072, amendment 2026-11-10). The

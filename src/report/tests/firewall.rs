@@ -1,10 +1,11 @@
-//! The Firewall Report opened over a cluster's file: the firewall the file
-//! names read from beside it, every crossing of every node declared, and
-//! what the nodes attempted set beside them from the publication given.
+//! The Firewall & Proxy Report opened over a cluster's file: the firewall
+//! the file names read from beside it, every crossing of every node tried
+//! against it, and what the nodes attempted set beside them from the
+//! publication given.
 
 use file::temporary::Folder;
 use observe::{Publication, Snapshot};
-use report::firewall::crossing;
+use report::firewall::{NAME, crossing};
 use serde_json::json;
 
 use super::{folder, opened};
@@ -163,7 +164,7 @@ fn the_firewall_beside_the_file_is_read_and_the_publication_s_attempts_set_besid
     let names = names();
     let (_folder, cluster, directory) = written("firewall", &names, Some(&firewall(&names)));
     let answer = opened(&json!({
-        "report": "Firewall", "configuration": cluster, "node": names.receiving,
+        "report": NAME, "configuration": cluster, "node": names.receiving,
         "program": "xmip", "directory": directory, "publication": publication(&names),
     }))
     .expect("opened");
@@ -176,8 +177,7 @@ fn the_firewall_beside_the_file_is_read_and_the_publication_s_attempts_set_besid
         .expect("rows")
         .iter()
         .map(|row| {
-            ["name", "detail", "state"]
-                .map(|key| row[key].as_str().unwrap_or_default().to_string())
+            ["name", "detail", "state"].map(|key| row[key].as_str().unwrap_or_default().to_string())
         })
         .collect();
     let receiving = names.receiving.as_str();
@@ -191,19 +191,36 @@ fn the_firewall_beside_the_file_is_read_and_the_publication_s_attempts_set_besid
     assert_eq!(
         rows[..3],
         [
-            row(("outbound", "invoices-to-party-x", ""), "not declared", "refused"),
-            row(("inbound", "orders-from-party-a", "EXT1"), "open", "used"),
-            row(("inbound", "orders-from-party-a", "EXT2"), "closed", "closed"),
+            row(
+                ("inbound", "orders-from-party-a", "EXT2"),
+                "firewall closed, proxy not declared",
+                "blocked by firewall"
+            ),
+            row(
+                ("outbound", "invoices-to-party-x", ""),
+                "firewall not declared, proxy not declared",
+                "refused"
+            ),
+            row(
+                ("inbound", "orders-from-party-a", "EXT1"),
+                "firewall open, proxy not declared",
+                "open"
+            ),
         ]
     );
     let nodes = [&names.receiving, &names.operator, &names.storage];
     assert!(
-        nodes
+        nodes.iter().all(|node| rows
             .iter()
-            .all(|node| rows.iter().any(|row| row[0].starts_with(&format!("{node} ")))),
+            .any(|row| row[0].starts_with(&format!("{node} ")))),
         "every node's crossings: {rows:?}"
     );
-    assert!(rows[3..].iter().all(|row| row[2] == "not counted"));
+    assert!(
+        rows[3..]
+            .iter()
+            .all(|row| row[1] == "inside the cluster" && row[2] == "open"),
+        "{rows:?}"
+    );
 }
 
 #[test]
@@ -211,7 +228,7 @@ fn a_publication_that_does_not_read_refuses_the_open_in_words() {
     let names = names();
     let (_folder, cluster, directory) = written("firewall-unread", &names, Some(&firewall(&names)));
     let Err(Unanswered::Refused(refused)) = opened(&json!({
-        "report": "Firewall", "configuration": cluster, "node": names.receiving,
+        "report": NAME, "configuration": cluster, "node": names.receiving,
         "program": "xmip", "directory": directory, "publication": "not = [toml",
     })) else {
         panic!("a publication that does not read is refused");
@@ -227,7 +244,7 @@ fn a_firewall_named_and_not_there_refuses_the_open_in_words() {
     let names = names();
     let (_folder, cluster, directory) = written("firewall-missing", &names, None);
     let Err(Unanswered::Refused(refused)) = opened(&json!({
-        "report": "Firewall", "configuration": cluster, "node": names.receiving,
+        "report": NAME, "configuration": cluster, "node": names.receiving,
         "program": "xmip", "directory": directory,
     })) else {
         panic!("a firewall named and missing is refused");

@@ -4,19 +4,18 @@
 //! would serve is built and held; serving begins at the node's activation
 //! (`super::activation`; ADR-0031, amendment 2026-11-12).
 
+mod located;
 mod operator;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use configure::{ConfiguredLocation, XmipApplication, XmipConfigurationDocument};
-use node::Stage;
+use configure::{XmipApplication, XmipConfigurationDocument};
 use transport::{Guard, Pinned};
 use xcore::{Clock, SystemClock};
 
 use super::activation::Attempt;
-use super::publication::Started;
 use super::serving::Served;
 use super::{Refusal, Running, certificate_standing, origin, publication};
 use crate::budget::{Ceiling, NodeBudget};
@@ -34,6 +33,7 @@ use crate::startup::{Checked, check, load, open, start_host_services};
 use crate::stopping::Stopping;
 use crate::storage::Reached;
 use crate::work_step::WorkStep;
+use located::{delivered, locations};
 use operator::{paused, picked_up};
 
 /// What phases 2 to 5 made of the configuration: the tree, what its gates
@@ -365,43 +365,4 @@ fn accepted_only(linked: &mut Linked, receiving: &[Receiving]) {
     linked
         .authenticators
         .retain(|authenticator| accepted.contains(authenticator.mechanism().name()));
-}
-
-/// Each Send Location started that delivers to a Party, by its name and
-/// that Party's: the one it, its Send Ports or their Groups name, whoever
-/// presents (`configure::presenting::delivers_to`; ADR-0052, amendment
-/// 2026-12-09).
-fn delivered(sends: &Sends) -> Vec<(String, String)> {
-    sends
-        .locations
-        .iter()
-        .filter_map(|s| {
-            let location = &s.configured;
-            let named = (location.name.as_str(), location.party.as_deref());
-            let party = configure::presenting::delivers_to(named, &sends.ports, &sends.groups)?;
-            Some((location.name.clone(), party))
-        })
-        .collect()
-}
-
-/// Every Location the node started, as [`Started`] says.
-fn locations(receiving: &[Receiving], sends: &Sends, tree: &ExecutionTree) -> Vec<Started> {
-    let at = |stage: Stage, configured: &ConfiguredLocation| {
-        (
-            stage,
-            tree.scoped(stage, &configured.name),
-            configured.clone(),
-            tree.lane(stage, &configured.name),
-        )
-    };
-    receiving
-        .iter()
-        .map(|r| at(Stage::Receive, &r.configured))
-        .chain(
-            sends
-                .locations
-                .iter()
-                .map(|s| at(Stage::Send, &s.configured)),
-        )
-        .collect()
 }
