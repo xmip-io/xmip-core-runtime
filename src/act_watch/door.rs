@@ -19,6 +19,7 @@
 //! in Xmip Storage, never expiring, and its node takes it as soon as it
 //! runs.
 
+use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -64,6 +65,16 @@ pub struct Door {
     within: Duration,
 }
 
+impl fmt::Debug for Door {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Door")
+            .field("node", &self.node)
+            .field("carries", &self.carries)
+            .field("within", &self.within)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Door {
     /// The door of no node: an act is written only where the node it is
     /// asked of runs in this process.
@@ -104,6 +115,10 @@ impl Door {
     #[must_use]
     pub fn ask(&self, orders: &[Order], asker: Asker<'_>) -> Vec<(ActOutcome, String)> {
         let started = SystemClock.monotonic_nanos();
+        #[expect(
+            clippy::needless_collect,
+            reason = "every order is written before any is waited on: the one bound holds them all"
+        )]
         let written: Vec<_> = orders
             .iter()
             .map(|order| self.written(order, asker))
@@ -111,10 +126,10 @@ impl Door {
         written
             .into_iter()
             .map(|one| match one {
-                Ok((storage, asked)) => {
+                Ok((storage, placed)) => {
                     let spent = SystemClock.monotonic_nanos().saturating_sub(started);
                     let spent = Duration::from_nanos(u64::try_from(spent).unwrap_or(u64::MAX));
-                    answered(storage.as_ref(), &asked, self.within.saturating_sub(spent))
+                    answered(storage.as_ref(), &placed, self.within.saturating_sub(spent))
                 }
                 Err(said) => said,
             })
@@ -138,8 +153,7 @@ impl Door {
         let (of, word) = order
             .action
             .declared()
-            .map(|(of, action)| (of.word, action.word()))
-            .unwrap_or_default();
+            .map_or_default(|(of, action)| (of.word, action.word()));
         let act = ActRecord {
             act: UuidV7Generator.next_u128(),
             node: node.to_string(),
@@ -157,7 +171,7 @@ impl Door {
             ..ActRecord::default()
         };
         match storage.ask_act(&act) {
-            Ok(asked) => Ok((storage, asked)),
+            Ok(placed) => Ok((storage, placed)),
             Err(failed) => Err((
                 ActOutcome::Failed,
                 format!(
@@ -182,6 +196,10 @@ fn answered(
     }];
     let waiter = Arc::new(Waiter::new());
     // An answer with nothing moved, or none, is read as it stands.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the wait only paces the read: whatever it answers, the act is read as it stands"
+    )]
     let _ = storage.wait_queues(&watched, (within, 0), &waiter);
     let page = (asked.place.saturating_sub(1), 1);
     let decided = storage

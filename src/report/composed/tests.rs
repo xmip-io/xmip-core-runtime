@@ -98,13 +98,13 @@ fn what_a_running_node_publishes_is_read_at_its_local_endpoint() {
 
     let audit = ProgramAudit::new("runtime-report-test", Some(FileSink::new(&*folder)));
     let me = running_as().expect("this process's account");
-    let none: &[String] = &[];
+    let nobody: &[String] = &[];
     let board = Arc::new(Board::default());
     let _listener = Listener::local(
         &endpoint,
         Admitting::default(),
         Arc::clone(&board) as Arc<dyn Published>,
-        Grants::listed([std::slice::from_ref(&me), none, none]),
+        Grants::listed([std::slice::from_ref(&me), nobody, nobody]),
         &audit,
         Arc::new(xcore::SystemClock),
     )
@@ -124,7 +124,8 @@ fn what_a_running_node_publishes_is_read_at_its_local_endpoint() {
             counts: vec![taken],
             ..Publication::default()
         }
-        .to_toml(),
+        .to_toml()
+        .expect("written"),
     );
     let answer = opened(&opening).expect("read");
     assert_eq!(answer["done"], "read");

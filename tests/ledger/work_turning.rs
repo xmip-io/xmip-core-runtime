@@ -6,6 +6,7 @@
 //! a Correlation — and the Work Process step dispatching while a test runs,
 //! closed after.
 
+use std::mem::DropGuard;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -26,7 +27,7 @@ use super::sending::Gate;
 use super::work_design::{compiled, per_client, sending_nothing};
 
 /// An hour: no scan comes while a test runs.
-pub(super) const HOUR: Duration = Duration::from_secs(3600);
+pub(super) const HOUR: Duration = Duration::from_hours(1);
 
 /// What a [`Hooked`] flow runs before each advance: a test's record of it,
 /// a refusal of the advance, or a panic.
@@ -93,6 +94,10 @@ impl WorkUnits for Gated {
 pub(super) struct Panicking;
 
 impl WorkUnits for Panicking {
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "a unit that panics is what the tests turning with it carry"
+    )]
     fn call(&self, _: &Call, _: &Message, _: &dyn IdGenerator) -> Result<Vec<Message>, Thrown> {
         panic!("a unit that panics")
     }
@@ -163,17 +168,9 @@ pub(super) fn sequenced(mut sender: Sender, name: &str, on_failure: OnFailure) -
 pub(super) fn turning<T>(runtime: &Runtime<'_>, pickup: &Pickup, run: impl FnOnce() -> T) -> T {
     std::thread::scope(|scope| {
         scope.spawn(|| dispatch(scope, runtime, pickup));
-        let _closing = Closing(runtime.work);
+        // Closed however the test got there: a failing test fails rather
+        // than waits.
+        let _closing = DropGuard::new(runtime.work, WorkStep::close);
         run()
     })
-}
-
-/// A Work Process step closed when this is dropped, however the test got
-/// there, so a failing test fails rather than waits.
-pub(super) struct Closing<'a>(pub(super) &'a WorkStep);
-
-impl Drop for Closing<'_> {
-    fn drop(&mut self) {
-        self.0.close();
-    }
 }

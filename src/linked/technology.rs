@@ -26,6 +26,15 @@ pub struct LinkedTransport {
     listens: Listens,
 }
 
+impl std::fmt::Debug for LinkedTransport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LinkedTransport")
+            .field("technology", &self.technology())
+            .field("schemes", &self.schemes)
+            .finish_non_exhaustive()
+    }
+}
+
 /// What a Receive Location of a technology, at an address and with its
 /// settings, listens over where it waits for what is sent to it, or `None`
 /// where it goes to look.

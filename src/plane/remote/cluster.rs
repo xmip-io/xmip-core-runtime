@@ -159,6 +159,7 @@ impl Remote {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     #[test]
     fn a_number_names_which_publication_and_no_other() {
@@ -193,8 +194,9 @@ mod tests {
         let words = "REFUSED. This node declares no monitoring role";
         for status in ["UNIMPLEMENTED", "PERMISSION_DENIED", "FAILED_PRECONDITION"] {
             let refused = answered(&call::refusal(status, words));
-            assert!(
-                matches!(Follows::Answered.waited(refused), Waited::Lost(why) if why.starts_with("lost: ")),
+            assert_matches!(
+                Follows::Answered.waited(refused),
+                Waited::Lost(why) if why.starts_with("lost: "),
                 "{status}"
             );
         }

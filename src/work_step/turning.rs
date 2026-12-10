@@ -27,6 +27,7 @@ use std::panic::{self, AssertUnwindSafe};
 use journey::JourneyState;
 use persist::storage::{Claim, Held, InstanceRecord, Position, Turn, Watched};
 use process::{Act, Event, Handling, Instance, Outcome, Refused, form};
+use xcore::told::told;
 
 use super::acts::{self, Made};
 use super::running::Running;
@@ -87,7 +88,7 @@ pub(super) fn turn(
     match panic::catch_unwind(AssertUnwindSafe(turned)) {
         Ok(turned) => turned,
         Err(thrown) => {
-            let said = crate::pool::said(thrown.as_ref());
+            let said = xcore::told::said(thrown.as_ref());
             written::panicked(runtime, running, (held, &claim), &said)
         }
     }
@@ -109,7 +110,10 @@ fn claimed(
         on: Vec::new(),
     };
     let release = |why: String, on: Vec<Position>| {
-        let _ = runtime.storage.release(claim);
+        told(
+            runtime.storage.release(claim),
+            "the claim of a turn that waits given back",
+        );
         Turned::Waits { why, on }
     };
     let mut work = match read(runtime, id, &held.hold.body) {
@@ -136,9 +140,9 @@ fn claimed(
     if let Some(sequenced) = work.journey.sequences.first() {
         match waits_on(runtime.storage.as_ref(), sequenced.queue, id.value()) {
             Ok(None) => {}
-            Ok(Some(head)) => {
+            Ok(Some(ahead)) => {
                 let why = "it waits behind another at its Work Process".to_string();
-                return release(why, vec![head]);
+                return release(why, vec![ahead]);
             }
             Err(why) => return release(why, Vec::new()),
         }
@@ -257,7 +261,7 @@ impl Taking<'_> {
             work,
             (instance_id, over),
             (before, instance),
-            ended,
+            ended.as_ref(),
             now,
         )))
     }

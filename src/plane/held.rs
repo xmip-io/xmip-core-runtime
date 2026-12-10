@@ -27,11 +27,12 @@
 //! for a caller no host holds.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
-use xcore::lock::Locked;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 use context::AuthenticatedIdentity;
+use xcore::lock::Locked;
 
 use crate::plane::handle::{drawn, now};
 
@@ -68,6 +69,15 @@ pub struct Proof {
     leaf: Option<Vec<u8>>,
     vouched: Mutex<Vec<Vouch>>,
     refusals: Mutex<Vec<(u64, String)>>,
+}
+
+impl fmt::Debug for Proof {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Proof")
+            .field("identity", &self.identity)
+            .field("certified", &self.leaf.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Proof {
@@ -143,12 +153,9 @@ impl Proof {
 
 impl Drop for Proof {
     fn drop(&mut self) {
-        let vouched = self
-            .vouched
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner);
-        for vouch in vouched.iter_mut() {
-            if let Some(ended) = vouch.ended.take() {
+        let vouched = std::mem::take(&mut *self.vouches());
+        for vouch in vouched {
+            if let Some(ended) = vouch.ended {
                 ended(vouch.handle);
             }
         }
@@ -279,6 +286,10 @@ pub fn again(handle: u64) -> u64 {
 }
 
 /// Release `handle`: after this it is no one. Whether it was held.
+#[expect(
+    clippy::must_use_candidate,
+    reason = "a release is asked for what it does; whether it was held is the caller's to read or not"
+)]
 pub fn release(handle: u64) -> bool {
     let released = held().callers.remove(&handle);
     released.is_some()
@@ -306,6 +317,7 @@ mod tests {
     use super::*;
     use authenticate::mechanism;
     use context::Verified;
+    use std::assert_matches;
     use xcore::Established;
 
     fn caller(verified: Verified) -> AuthenticatedIdentity {
@@ -322,10 +334,10 @@ mod tests {
         let handle = hold(caller(Verified::Proven), None, None, None);
         assert_ne!(handle, 0);
         assert_eq!(proven(handle).expect("held").value, "CN=a");
-        assert!(proven(handle ^ 1).is_none(), "a handle never handed out");
-        assert!(proven(0).is_none());
+        assert_matches!(proven(handle ^ 1), None, "a handle never handed out");
+        assert_matches!(proven(0), None);
         assert!(release(handle));
-        assert!(proven(handle).is_none(), "released");
+        assert_matches!(proven(handle), None, "released");
         assert!(!release(handle));
     }
 
@@ -339,9 +351,9 @@ mod tests {
             0
         );
         let ending = hold(caller(Verified::Proven), Some(now() + 2), None, None);
-        assert!(proven(ending).is_some());
+        assert_matches!(proven(ending), Some(_));
         held().callers.get_mut(&ending).expect("held").until = Some(now() - 1);
-        assert!(proven(ending).is_none(), "its certificate has ended");
+        assert_matches!(proven(ending), None, "its certificate has ended");
         assert!(!release(ending), "dropped when it was asked after");
     }
 
@@ -352,17 +364,14 @@ mod tests {
         let circuit = again(session);
         assert!(circuit != 0 && circuit != session);
         assert!(release(session));
-        assert!(
-            proven(circuit).is_some(),
-            "the circuit outlives the session"
-        );
+        assert_matches!(proven(circuit), Some(_), "the circuit outlives the session");
         assert_eq!(again(session), 0, "a released handle holds no one");
         let other = hold(caller(Verified::Proven), None, Some(Prover::next()), None);
         revoke(listener);
-        assert!(proven(circuit).is_none(), "revoked with its listener");
+        assert_matches!(proven(circuit), None, "revoked with its listener");
         let late = hold(caller(Verified::Proven), None, Some(listener), None);
         assert_eq!(late, 0, "a stopped listener proves no one after");
-        assert!(proven(other).is_some(), "another listener's stays");
+        assert_matches!(proven(other), Some(_), "another listener's stays");
         assert!(release(other));
     }
 

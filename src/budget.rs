@@ -62,6 +62,10 @@ pub const NODE_RECEIVE_THREADS_PER_HARDWARE_THREAD: usize = 4;
 /// carries at once, where `[tuning] receive_chunks_per_thread` does not say:
 /// what one carry holds ([`CARRY_CHUNKS`]), so by default the carries bound
 /// the bytes, and a node set lower holds fewer bytes than carries.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "CARRY_CHUNKS is eight, which every usize holds"
+)]
 pub const RECEIVE_CHUNKS_PER_THREAD: usize = CARRY_CHUNKS as usize;
 
 /// The chunks of Messages the node's sends hold, for each thread of the
@@ -196,6 +200,7 @@ impl Budget {
         let mut state = self.room(|held| held > 0 && held + charge > self.most);
         state.held += charge;
         self.gauge.holds(state.held);
+        drop(state);
         Ok(Held {
             budget: self,
             charge,
@@ -212,6 +217,7 @@ impl Budget {
         let charge = wanted.min(self.most - state.held);
         state.held += charge;
         self.gauge.holds(state.held);
+        drop(state);
         Held {
             budget: self,
             charge,
@@ -299,7 +305,7 @@ impl NodeBudget {
         let ceiling = Ceiling::of(
             tuning
                 .whole_chunks
-                .map_or(received.min(sent), |chunks| chunks as u64 * chunk),
+                .map_or_else(|| received.min(sent), |chunks| chunks as u64 * chunk),
         );
         let gathered = Ceiling::of(sending(chunk, ceiling.bytes(), true));
         // The large lane streams all it carries and sends: each holds a few
@@ -379,6 +385,7 @@ fn sending(chunk: u64, length: u64, gathered: bool) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
 
@@ -457,16 +464,13 @@ mod tests {
                 scope.spawn(move || {
                     for round in 0..50u64 {
                         let charge = (thread * 7 + round * 3) % 20 + 1;
-                        match budget.hold(charge) {
-                            Ok(held) => {
-                                most.fetch_max(budget.held(), Ordering::Relaxed);
-                                std::thread::yield_now();
-                                drop(held);
-                            }
-                            Err(_) => {
-                                assert!(charge > 16, "{charge} refused");
-                                refusals.fetch_add(1, Ordering::Relaxed);
-                            }
+                        if let Ok(held) = budget.hold(charge) {
+                            most.fetch_max(budget.held(), Ordering::Relaxed);
+                            std::thread::yield_now();
+                            drop(held);
+                        } else {
+                            assert!(charge > 16, "{charge} refused");
+                            refusals.fetch_add(1, Ordering::Relaxed);
                         }
                     }
                 });
@@ -557,17 +561,12 @@ mod tests {
         };
         let budget = NodeBudget::of(&two);
         assert_eq!(budget.ceiling, Ceiling::of(2 * budget.chunk));
-        assert!(
-            budget
-                .hold_send(Lane::Small, 2 * budget.chunk, true)
-                .is_ok()
+        assert_matches!(budget.hold_send(Lane::Small, 2 * budget.chunk, true), Ok(_));
+        assert_matches!(
+            budget.hold_send(Lane::Small, 2 * budget.chunk + 1, true),
+            Err(_)
         );
-        assert!(
-            budget
-                .hold_send(Lane::Small, 2 * budget.chunk + 1, true)
-                .is_err()
-        );
-        assert!(budget.ceiling.admits(2 * budget.chunk).is_ok());
+        assert_matches!(budget.ceiling.admits(2 * budget.chunk), Ok(()));
     }
 
     #[test]
@@ -582,8 +581,14 @@ mod tests {
         assert_eq!(budget.large.carries.most(), 2);
         assert_eq!(budget.large.received.most(), 6 * chunk);
         assert_eq!(budget.large.sent.most(), 6 * chunk);
-        assert!(std::ptr::eq(budget.lane(Lane::Large), &budget.large));
-        assert!(std::ptr::eq(budget.lane(Lane::Small), &budget.small));
+        assert!(std::ptr::eq(
+            budget.lane(Lane::Large),
+            &raw const budget.large
+        ));
+        assert!(std::ptr::eq(
+            budget.lane(Lane::Small),
+            &raw const budget.small
+        ));
         assert_eq!(
             (Lane::of(true), Lane::of(false)),
             (Lane::Large, Lane::Small)
@@ -602,11 +607,9 @@ mod tests {
         drop(sent);
 
         let ceiling = budget.ceiling.bytes();
-        assert!(
-            budget
-                .ceiling
-                .taken_by(ceiling, "the Send Port 'Billing'")
-                .is_ok()
+        assert_matches!(
+            budget.ceiling.taken_by(ceiling, "the Send Port 'Billing'"),
+            Ok(())
         );
         let said = budget
             .ceiling

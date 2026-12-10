@@ -24,6 +24,7 @@ use journey::{Journey, JourneyMessageRef};
 use persist::storage::{AuditEntry, DeadEntry, Replay, Replayed, dead_message_queue};
 use route::{Promoted, publish};
 use xaudit::audit_record::AuditRecord;
+use xcore::told::told;
 use xcore::{
     AuditId, Clock, ExecutionPhase, IdGenerator, MessageId, Severity, SystemClock, UuidV7Generator,
 };
@@ -67,6 +68,10 @@ impl Pickup {
     /// changed.
     pub fn replay(&self, message: &str, who: &str) -> Result<String, String> {
         let node = &self.node;
+        #[expect(
+            clippy::map_err_ignore,
+            reason = "the refusal says the text names no Message, all the parse failure knows"
+        )]
         let id = MessageId::from_str(message)
             .map_err(|_| format!("REFUSED: '{message}' names no Message"))?;
         let queue = dead_message_queue(node);
@@ -222,12 +227,15 @@ impl Pickup {
         ]);
         let action = MESSAGE.audit(Act::Replay);
         let phase = ExecutionPhase::Execute;
-        let _ = audit.record(
-            &action,
-            phase,
-            Severity::Information,
-            Some(said),
-            properties,
+        told(
+            audit.record(
+                &action,
+                phase,
+                Severity::Information,
+                Some(said),
+                properties,
+            ),
+            "a Replay was not audited",
         );
     }
 

@@ -12,9 +12,16 @@
 //!
 //! A node does not run a step entry yet (`configure::step::unrun`): this is
 //! the table's loader, and its tests are what call it.
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "the promote trait is called through a module's table (header \
+              section 14), in the runtime's one C boundary folder (ADR-0050)"
+)]
 
 use std::ffi::c_void;
+use std::fmt;
+use std::num::ParseFloatError;
+use std::str::Utf8Error;
 
 use abi::Expectation;
 use abi::ffi::{PromoteVtable, PromotionSink, Reader, Slice, Str, status, value_kind};
@@ -23,9 +30,10 @@ use node::Stage;
 use xcore::ScalarValue;
 use xcore::settings::Given;
 
-use crate::ffi::lifecycle::{self, Lifecycle};
+use crate::ffi::lent::{lent, read_str};
+use crate::ffi::lifecycle::{self, Lifecycle, Undriven};
 use crate::ffi::loaded_contract::read_source;
-use crate::ffi::loaded_module::{LoadedModule, read_str};
+use crate::ffi::loaded_module::LoadedModule;
 
 /// The trait this file drives, as `descriptor.module` spells it: the
 /// promote capability's word, as a manifest writes it.
@@ -39,6 +47,7 @@ pub fn expectation() -> Expectation {
 
 /// The promote table of one loaded module, borrowed for as long as the
 /// module is held.
+#[derive(Debug)]
 pub struct LoadedPromotion<'a> {
     module: &'a LoadedModule,
     table: &'a PromoteVtable,
@@ -91,11 +100,8 @@ impl<'a> LoadedPromotion<'a> {
         let answer = unsafe {
             open(
                 self.module.state(),
-                Str::from_static(word),
-                Str {
-                    ptr: settings.as_ptr(),
-                    len: settings.len(),
-                },
+                Str::new(word),
+                Str::new(&settings),
                 &raw mut step,
             )
         };
@@ -135,6 +141,7 @@ fn transferred_value(value: &Given) -> serde_json::Value {
 
 /// One opened step. Released through the unit that opened it — no
 /// allocator is shared across the boundary (specification section 4).
+#[derive(Debug)]
 pub struct PromoteStep<'a> {
     of: &'a LoadedPromotion<'a>,
     step: *mut c_void,
@@ -145,7 +152,46 @@ pub struct PromoteStep<'a> {
 #[derive(Default)]
 struct Gathered {
     values: Vec<(String, ScalarValue)>,
-    refused: Option<String>,
+    refused: Option<Unpromoted>,
+}
+
+/// Why a promoted value is not one the context holds.
+#[derive(Debug, PartialEq, Eq)]
+enum Unpromoted {
+    /// Its bytes are not UTF-8.
+    NotUtf8(Utf8Error),
+    /// A boolean that reads neither `true` nor `false`: what it reads.
+    Boolean(String),
+    /// A number that reads as none: what it reads, and why not as a
+    /// decimal.
+    Number(String, ParseFloatError),
+    /// A kind the header gives no promoted value.
+    Kind(i32),
+}
+
+impl fmt::Display for Unpromoted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotUtf8(error) => write!(f, "a promoted value is not UTF-8 ({error})"),
+            Self::Boolean(read) => write!(f, "a promoted boolean reads '{read}'"),
+            Self::Number(read, error) => write!(f, "a promoted number reads '{read}' ({error})"),
+            Self::Kind(kind) => write!(
+                f,
+                "a promoted value is of kind {kind}; a Promote unit hands a boolean, a number, \
+                 text or bytes (header section 14)"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Unpromoted {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::NotUtf8(error) => Some(error),
+            Self::Number(_, error) => Some(error),
+            Self::Boolean(_) | Self::Kind(_) => None,
+        }
+    }
 }
 
 impl PromoteStep<'_> {
@@ -156,11 +202,12 @@ impl PromoteStep<'_> {
     /// A table with no `promote`, the unit's own status with why, or a value
     /// handed in a kind the header does not give a promoted value.
     pub fn promote(&self, content: &[u8]) -> Result<Vec<(String, ScalarValue)>, String> {
+        let module = self.of.module;
         let promote = self
             .of
             .table
             .promote
-            .ok_or_else(|| format!("{} carries no promote", self.of.module.descriptor()))?;
+            .ok_or_else(|| Undriven::Missing(module.descriptor(), "promote"))?;
         let mut source = Cursor::new(content);
         let reader = Reader {
             ctx: (&raw mut source).cast(),
@@ -176,21 +223,23 @@ impl PromoteStep<'_> {
         // table's own `open` and is not yet released.
         let answer = unsafe {
             promote(
-                self.of.module.state(),
+                module.state(),
                 self.step,
                 &raw const reader,
                 &raw const sink,
             )
         };
         if let Some(refused) = gathered.refused {
-            return Err(format!("{}: {refused}", self.of.module.descriptor()));
+            return Err(format!("{}: {refused}", module.descriptor()));
         }
         if answer != status::OK {
-            return Err(format!(
-                "{} answered status {answer} to promote: {}",
-                self.of.module.descriptor(),
-                self.of.module.last_error()
-            ));
+            return Err(Undriven::Answered {
+                module: module.descriptor(),
+                call: "promote",
+                answer,
+                said: module.last_error(),
+            }
+            .into());
         }
         Ok(gathered.values)
     }
@@ -210,9 +259,9 @@ impl Drop for PromoteStep<'_> {
 /// for that call alone (header section 14).
 unsafe extern "C" fn take_promoted(
     ctx: *mut c_void,
-    property: Str,
+    property: Str<'_>,
     kind: i32,
-    value: Slice,
+    value: Slice<'_>,
 ) -> i32 {
     abi::guarded(status::PANIC, || {
         if ctx.is_null() || (value.ptr.is_null() && value.len > 0) {
@@ -221,15 +270,14 @@ unsafe extern "C" fn take_promoted(
         // SAFETY: `ctx` is the `Gathered` that `promote` above keeps on its
         // stack across the one call it hands this sink to.
         let gathered = unsafe { &mut *ctx.cast::<Gathered>() };
-        let bytes = if value.len == 0 {
-            &[][..]
-        } else {
-            // SAFETY: the header lends `value` for this call; copied below.
-            unsafe { std::slice::from_raw_parts(value.ptr, value.len) }
-        };
+        // SAFETY: the header lends `value` for this call; copied below.
+        let bytes = unsafe { lent(value) };
         match scalar(kind, bytes) {
             Ok(scalar) => {
-                gathered.values.push((read_str(property), scalar));
+                // SAFETY: the header lends `property` for this call, and it
+                // is copied here.
+                let property = unsafe { read_str(property) };
+                gathered.values.push((property, scalar));
                 status::OK
             }
             Err(why) => {
@@ -242,14 +290,13 @@ unsafe extern "C" fn take_promoted(
 
 /// A promoted value as the context holds it, from its kind and its bytes
 /// written as section 10 writes a leaf.
-fn scalar(kind: i32, bytes: &[u8]) -> Result<ScalarValue, String> {
-    let text =
-        || std::str::from_utf8(bytes).map_err(|_| "a promoted value is not UTF-8".to_string());
+fn scalar(kind: i32, bytes: &[u8]) -> Result<ScalarValue, Unpromoted> {
+    let text = || str::from_utf8(bytes).map_err(Unpromoted::NotUtf8);
     match kind {
         value_kind::BOOL => match text()? {
             "true" => Ok(ScalarValue::Bool(true)),
             "false" => Ok(ScalarValue::Bool(false)),
-            other => Err(format!("a promoted boolean reads '{other}'")),
+            other => Err(Unpromoted::Boolean(other.to_string())),
         },
         value_kind::NUMBER => {
             let written = text()?;
@@ -257,14 +304,11 @@ fn scalar(kind: i32, bytes: &[u8]) -> Result<ScalarValue, String> {
                 .parse::<i64>()
                 .map(ScalarValue::Integer)
                 .or_else(|_| written.parse::<f64>().map(ScalarValue::Decimal))
-                .map_err(|_| format!("a promoted number reads '{written}'"))
+                .map_err(|error| Unpromoted::Number(written.to_string(), error))
         }
         value_kind::STRING => Ok(ScalarValue::Text(text()?.to_string())),
         value_kind::BINARY => Ok(ScalarValue::Binary(bytes.to_vec())),
-        other => Err(format!(
-            "a promoted value is of kind {other}; a Promote unit hands a boolean, a number, \
-             text or bytes (header section 14)"
-        )),
+        other => Err(Unpromoted::Kind(other)),
     }
 }
 

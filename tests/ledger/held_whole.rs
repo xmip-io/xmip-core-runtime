@@ -18,6 +18,7 @@
 //!   higher, each node's its own — its Journey Failed and kept in its
 //!   queue for an operator's Resume or Dismiss, nothing held for it.
 
+use std::assert_matches;
 use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 use xcore::Mechanism;
@@ -223,10 +224,10 @@ fn refused_before_told(lane: Lane, words: &str) {
     });
     ended.expect("the Location went on, and stopped when asked");
     let arrived = arrived.locked().clone();
-    assert!(
-        matches!(arrived[0], Arrived::Routed { .. }),
-        "at the ceiling, read whole and routed: {:?}",
-        arrived[0]
+    assert_matches!(
+        arrived[0],
+        Arrived::Routed { .. },
+        "at the ceiling, read whole and routed"
     );
     let Arrived::Refused {
         reason: Refused::Ceiling(over),
@@ -276,15 +277,11 @@ fn refused_unread() {
         "HELD WHOLE a Message of {LENGTH} bytes over a ceiling of {CEILING} held {most} bytes \
          at most, refused"
     );
-    assert!(
-        matches!(
-            carried.arrived,
-            Arrived::Refused {
-                reason: Refused::Ceiling(_)
-            }
-        ),
-        "{:?}",
-        carried.arrived
+    assert_matches!(
+        carried.arrived,
+        Arrived::Refused {
+            reason: Refused::Ceiling(_)
+        }
     );
     assert_eq!(carried.cycle(), ReceiveCycle::Refused, "never acknowledged");
     // What `bounded.rs` holds a Stream carried in to: a few chunks, never

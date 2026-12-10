@@ -45,7 +45,7 @@ pub const INSTANCE_PAGE: u32 = 100;
 
 /// What an Instance is said to be once an operator dismissed the Message
 /// that failed it: ended, failed.
-pub const DISMISSED: &str = "dismissed";
+pub(super) const DISMISSED: &str = "dismissed";
 
 /// What a node publishes of one Work Process it runs, kept between
 /// publications.
@@ -110,7 +110,9 @@ impl WorkStep {
                 let moved = window
                     .paths
                     .is_none_or(|when| now - when >= nanos(self.scan));
-                (window.read, stale, moved)
+                let read = window.read;
+                drop(windows);
+                (read, stale, moved)
             };
             let window = INSTANCE_WINDOW.try_into().unwrap_or(u32::MAX);
             let instances = (!read)
@@ -137,8 +139,7 @@ impl WorkStep {
             let (failed_count, failed) = kept
                 .failed
                 .as_ref()
-                .map(|(_, count, failed)| (*count, failed.clone()))
-                .unwrap_or_default();
+                .map_or_default(|(_, count, failed)| (*count, failed.clone()));
             drop(windows);
             if moved {
                 self.paths_settled(at, &mut instances, now);
@@ -199,6 +200,7 @@ impl WorkStep {
             };
             window.seen.remove(&oldest);
         }
+        drop(windows);
     }
 
     /// What this node publishes of `running`'s failed Messages read again
@@ -288,8 +290,8 @@ impl WorkStep {
             })?;
         let failed = read
             .failed
-            .iter()
-            .map(|one| FailedMessage::of(one).published())
+            .into_iter()
+            .map(|one| observe::FailedMessage::from(FailedMessage::from(one)))
             .collect();
         Ok((read.count, failed))
     }
@@ -319,8 +321,7 @@ pub fn described(running: &Running, record: &InstanceRecord) -> Option<WorkProce
     };
     let failed_by = instance
         .failed_by()
-        .map(|journey| JourneyId::new(journey).to_string())
-        .unwrap_or_default();
+        .map_or_default(|journey| JourneyId::new(journey).to_string());
     // Failed and ended: an operator dismissed the Message that failed it.
     let word = match &state {
         State::Failed { .. } if record.ended => DISMISSED,

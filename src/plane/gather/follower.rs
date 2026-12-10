@@ -3,6 +3,7 @@
 //! asked again and again (ADR-0052, amendment 2026-09-15). What is told
 //! while a read is under way is read together, next.
 
+use std::mem::DropGuard;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -40,9 +41,14 @@ pub(super) fn started(gathering: &Arc<Gathering>) -> Vec<JoinHandle<()>> {
 }
 
 /// Follow the member at `place` through `through` until the gatherer or
-/// what it follows through ends.
+/// what it follows through ends. A follow that panics is heard as saying
+/// nothing, so a gatherer starting never waits on it.
 fn follow(gathering: &Gathering, place: usize, through: &dyn Follow) {
-    let _unheard = Unheard { gathering, place };
+    let _unheard = DropGuard::new((gathering, place), |(gathering, place)| {
+        if std::thread::panicking() {
+            gathering.heard(place, Said::Nothing("its follow ended".to_string()));
+        }
+    });
     let mut seen = through.told();
     loop {
         gathering.heard(place, read(through));
@@ -66,21 +72,5 @@ fn read(through: &dyn Follow) -> Said {
             naming: publication.naming,
         },
         Err(why) => Said::Nothing(why),
-    }
-}
-
-/// A follow that panicked, heard as saying nothing, so a gatherer starting
-/// never waits on it.
-struct Unheard<'a> {
-    gathering: &'a Gathering,
-    place: usize,
-}
-
-impl Drop for Unheard<'_> {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            let said = Said::Nothing("its follow ended".to_string());
-            self.gathering.heard(self.place, said);
-        }
     }
 }

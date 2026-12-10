@@ -82,7 +82,7 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use xcore::JourneyId;
 
-    /// Counts from one. Not UUIDv7, and deliberately so: a test that asserts on
+    /// Counts from one. Not `UUIDv7`, and deliberately so: a test that asserts on
     /// identifiers needs them to be the same on every run.
     ///
     /// `AtomicU64` rather than `AtomicU128`, which is not stable.

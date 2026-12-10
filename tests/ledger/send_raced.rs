@@ -108,7 +108,8 @@ fn a_sequential_scan_never_sends_a_message_another_node_sent_between_its_read_an
 fn a_publication_asked_again_after_a_lost_answer_never_resends_what_another_node_sent() {
     let clock = std::sync::Arc::new(Pinned::default());
     let failing = xmip_core_runtime::fixture::Failing::over(telling(&clock));
-    let storage: std::sync::Arc<dyn persist::storage::XmipStorage> = failing.clone();
+    let storage: std::sync::Arc<dyn persist::storage::XmipStorage> =
+        std::sync::Arc::<xmip_core_runtime::fixture::Failing>::clone(&failing);
     let (far, taken) = FarEnd::answering(taking());
     let id = on_node(
         &storage,
@@ -121,7 +122,7 @@ fn a_publication_asked_again_after_a_lost_answer_never_resends_what_another_node
             let elsewhere = std::sync::Arc::clone(&storage);
             let lapsing = std::sync::Arc::clone(&clock);
             failing.lose_answer(Box::new(move || {
-                lapsing.pass(std::time::Duration::from_secs(60));
+                lapsing.pass(std::time::Duration::from_mins(1));
                 let read = elsewhere.read_held(queue, 0, 1).expect("read");
                 sent_elsewhere(elsewhere.as_ref(), queue, read.held[0].hold.journey);
             }));

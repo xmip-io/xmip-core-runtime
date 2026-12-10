@@ -17,6 +17,7 @@
 
 use std::path::{Path, PathBuf};
 
+use abi::ModuleEntrypoint;
 use configure::{ModuleConfiguration, WorkProcessConfiguration};
 
 /// What a Module's manifest claims it serves, as the trait `descriptor.module`
@@ -75,6 +76,21 @@ pub struct Libraries {
         String,
         std::sync::Arc<crate::ffi::loaded_work_process::UnitModule>,
     )>,
+}
+
+#[cfg(feature = "dynamic-loading")]
+impl std::fmt::Debug for Libraries {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let units: Vec<(&str, &str)> = self
+            .flows
+            .iter()
+            .map(|(module, unit, _)| (module.as_str(), unit.as_str()))
+            .collect();
+        f.debug_struct("Libraries")
+            .field("opened", &self.opened.len())
+            .field("units", &units)
+            .finish()
+    }
 }
 
 /// How an instance of a Module is made: the Module, and what the capability
@@ -201,7 +217,7 @@ impl Libraries {
             .iter()
             .find(|(of, name, _)| of == module && name == unit)
             .ok_or_else(|| format!("no module '{module}' opened holds the unit '{unit}'"))?;
-        crate::ffi::loaded_work_process::LoadedFlow::of(loaded.clone())
+        crate::ffi::loaded_work_process::LoadedFlow::of(std::sync::Arc::clone(loaded))
             .map(|flow| Box::new(flow) as Box<dyn process::Flow>)
     }
 }
@@ -248,24 +264,23 @@ fn platform_named(path: &Path) -> PathBuf {
 /// The Module names no library — it runs as its own executable, or names
 /// nothing to load — or names an entrypoint other than the header's one.
 pub fn library(module: &ModuleConfiguration) -> Result<&str, String> {
-    let entrypoint = &module.manifest.entrypoint;
-    if let Some(symbol) = &entrypoint.symbol
-        && symbol != abi::XMIP_ENTRYPOINT
-    {
-        return Err(format!(
+    match &module.manifest.entrypoint {
+        ModuleEntrypoint::Library {
+            symbol: Some(symbol),
+            ..
+        } if symbol != abi::XMIP_ENTRYPOINT => Err(format!(
             "the module '{}' names the entrypoint '{symbol}'; a conforming module exports \
              exactly {} (header section 7)",
             module.name,
             abi::XMIP_ENTRYPOINT
-        ));
-    }
-    match (&entrypoint.library_path, &entrypoint.executable_path) {
-        (Some(path), _) if !path.trim().is_empty() => Ok(path),
-        (_, Some(_)) => Err(format!(
+        )),
+        ModuleEntrypoint::Library { path, .. } => Ok(path),
+        ModuleEntrypoint::Executable { .. } => Err(format!(
             "the module '{}' runs as its own executable, and this runtime starts no \
              Module out of process yet",
             module.name
         )),
+        // Nothing, and any way of starting a later ABI adds.
         _ => Err(format!(
             "the module '{}' names no library to load",
             module.name
@@ -344,6 +359,11 @@ mod tests {
         configure::parse_toml(&text).expect("reads").modules
     }
 
+    /// An entrypoint naming the library at `path` and no symbol.
+    const fn library_at(path: String) -> ModuleEntrypoint {
+        ModuleEntrypoint::Library { path, symbol: None }
+    }
+
     #[test]
     fn a_library_is_read_against_the_configurations_folder_an_absolute_one_as_written() {
         let [module] =
@@ -356,7 +376,7 @@ mod tests {
         let base = Path::new("configuration");
         assert_eq!(located(&module, base), Ok(base.join(&file)));
         let mut below = module.clone();
-        below.manifest.entrypoint.library_path = Some(format!("work-process/{name}"));
+        below.manifest.entrypoint = library_at(format!("work-process/{name}"));
         assert_eq!(
             located(&below, base),
             Ok(base.join("work-process").join(&file))
@@ -364,7 +384,7 @@ mod tests {
         // A library written as a file is that file, on every system.
         for written in ["unit.dll", "libunit.so", "libunit.so.1", "libunit.dylib"] {
             let mut as_file = module.clone();
-            as_file.manifest.entrypoint.library_path = Some(format!("work-process/{written}"));
+            as_file.manifest.entrypoint = library_at(format!("work-process/{written}"));
             assert_eq!(
                 located(&as_file, base),
                 Ok(base.join("work-process").join(written))
@@ -372,8 +392,8 @@ mod tests {
         }
         let folder = file::temporary::Folder::new("runtime-library-absolute");
         let absolute = folder.join(&file);
-        let mut elsewhere = module.clone();
-        elsewhere.manifest.entrypoint.library_path = Some(absolute.display().to_string());
+        let mut elsewhere = module;
+        elsewhere.manifest.entrypoint = library_at(absolute.display().to_string());
         assert_eq!(located(&elsewhere, base), Ok(absolute));
     }
 
@@ -434,14 +454,13 @@ mod tests {
         // program: one folder up from `deps/` before Cargo 1.100, and four up
         // from a unit's own `build/<package>/<hash>/out/` in the build
         // directory's layout 1.100 brought.
-        let built = ::file::built::found(std::path::Path::new("examples").join(&file))
-            .unwrap_or_else(|| {
-                panic!(
-                    "no unit library in an examples folder above {}: build the example \
+        let built = ::file::built::found(Path::new("examples").join(&file)).unwrap_or_else(|| {
+            panic!(
+                "no unit library in an examples folder above {}: build the example \
                      first, cargo build --example approval_unit (cargo test builds it)",
-                    std::env::current_exe().expect("the test program").display()
-                )
-            });
+                std::env::current_exe().expect("the test program").display()
+            )
+        });
         let configuration = file::temporary::Folder::new("runtime-library");
         let folder = configuration.join("work-process");
         std::fs::create_dir_all(&folder).expect("the configuration's folder");
@@ -455,8 +474,7 @@ mod tests {
         let modules = modules(&entry);
 
         let elsewhere = Libraries::open(&modules, Path::new("elsewhere"))
-            .err()
-            .expect("not against the working directory");
+            .expect_err("not against the working directory");
         assert!(elsewhere[0].contains("would not open"), "{elsewhere:?}");
         let libraries = Libraries::open(&modules, &configuration).expect("opens");
         let flow = libraries
@@ -589,7 +607,7 @@ mod tests {
                 "refuses-configure" => Some("configure"),
                 _ => None,
             });
-            let problems = libraries.err().expect("refused");
+            let problems = libraries.expect_err("refused");
             assert_eq!(problems.len(), 2, "{problems:?}");
             assert!(
                 problems[0].contains("'refuses-start'") && problems[0].contains("to start"),
@@ -621,7 +639,7 @@ mod tests {
                 records.push(record);
                 loaded
             });
-            let problems = taken.err().expect("refused");
+            let problems = taken.expect_err("refused");
             assert!(problems[0].contains("its table says 1.1"), "{problems:?}");
             assert_eq!(records[0].calls(), ["destroy"]);
         }

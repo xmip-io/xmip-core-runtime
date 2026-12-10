@@ -28,6 +28,10 @@ fn a_dropped_watch_ends_its_thread_at_once() {
     for round in 0..4 * FIVE {
         let (told, tells) = mpsc::channel();
         let watch = DirectoryWatch::spawn(&directory, move || {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a change after the round's first finds nobody waiting, and needs none"
+            )]
             let _ = told.send(());
         })
         .expect("watched");

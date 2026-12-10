@@ -12,7 +12,7 @@ use xmip_core_runtime::fixture::Authority;
 
 /// `beneath` served on loopback, and a node's Xmip Storage reaching it over
 /// the wire, each read bounded by `timeout`.
-pub fn over_the_wire(
+pub(crate) fn over_the_wire(
     beneath: &Arc<dyn XmipStorage>,
     timeout: Duration,
 ) -> (StorageServer, Arc<dyn XmipStorage>) {

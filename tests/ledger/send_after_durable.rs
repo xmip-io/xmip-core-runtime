@@ -42,7 +42,7 @@ const SETTLE: Duration = Duration::from_millis(50);
 fn patient(node: String, far: FarEnd) -> Sender {
     let mut sending = sender(node, far, out(|_| {}));
     sending.tuning.send_lease = Duration::from_secs(30);
-    sending.tuning.send_scan = Duration::from_secs(3600);
+    sending.tuning.send_scan = Duration::from_hours(1);
     sending
 }
 
@@ -80,7 +80,7 @@ fn within(span: Duration, happens: impl Fn() -> bool) -> bool {
 fn a_message_its_publication_hands_on_waits_for_another_nodes_hand_on_ahead_to_be_durable() {
     let (beneath, hooks) = hooked();
     let failing = Failing::over(Arc::clone(&beneath));
-    let second_storage: Arc<dyn XmipStorage> = Arc::clone(&failing) as _;
+    let second_storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
     let open = Arc::new(AtomicBool::new(false));
     let first_far = held_until(Arc::clone(&open));
     let first_asked = first_far.keys();

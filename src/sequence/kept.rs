@@ -66,7 +66,7 @@ impl<'a> Kept<'a> {
 /// and who holds it: its origin. The one list of them, which a step reads
 /// beside each Message ([`Kept`]) and asks under its claim
 /// (`super::held_by`).
-pub fn streamed(received: Option<&Received>) -> impl Iterator<Item = (u128, u128)> + '_ {
+pub fn streamed(received: Option<&Received>) -> impl Iterator<Item = (u128, u128)> {
     received.into_iter().flat_map(|received| {
         let origin = received.origin;
         received.sequences.iter().map(move |queue| (*queue, origin))
@@ -75,6 +75,8 @@ pub fn streamed(received: Option<&Received>) -> impl Iterator<Item = (u128, u128
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
 
     #[test]
@@ -92,6 +94,6 @@ mod tests {
         assert_eq!(kept.identity, b"facts");
         let none = Kept::write(None, b"");
         assert_eq!(Kept::read(&none).expect("read").places, []);
-        assert!(Kept::read(&[0, 1, 2]).is_err(), "a place cut short");
+        assert_matches!(Kept::read(&[0, 1, 2]), Err(_), "a place cut short");
     }
 }

@@ -44,9 +44,11 @@ pub(super) fn keep(
     .map_err(|reason| Box::new(Arrived::Failed { reason }))?;
     let length = ledgered.length;
     if !large && length > gate.ceiling.bytes() {
-        let taker = format!("the Receive Location '{}'", gate.location);
+        let over = gate
+            .ceiling
+            .refused_by(format_args!("the Receive Location '{}'", gate.location));
         return Err(Box::new(Arrived::Refused {
-            reason: Refused::Ceiling(gate.ceiling.refused_by(&taker)),
+            reason: Refused::Ceiling(over),
         }));
     }
     let stream = ledgered

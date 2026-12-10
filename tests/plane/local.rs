@@ -6,6 +6,7 @@
 //! endpoint at once. How fast a follower is told and a connection answered
 //! is the module's timing program's (`tests/measured`).
 
+use std::assert_matches;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -147,5 +148,8 @@ fn a_surface_with_no_node_at_the_endpoint_says_so() {
     let surface = surface(&endpoint());
     let said = surface.publication().expect_err("nothing there");
     assert!(said.contains("unreachable"), "{said}");
-    assert!(Remote::local(" ", Duration::ZERO, Arc::new(xcore::SystemClock)).is_err());
+    assert_matches!(
+        Remote::local(" ", Duration::ZERO, Arc::new(xcore::SystemClock)),
+        Err(_)
+    );
 }

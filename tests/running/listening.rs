@@ -68,9 +68,7 @@ fn a_port_that_is_taken_refuses_the_start_at_phase_nine_naming_it() {
         let configuration = receiving_over(scheme, &taken, &unheld().to_string());
         let path = written(&folder, &configuration);
 
-        let refused = started(path_text(&path), || linked(&path))
-            .err()
-            .expect("refused");
+        let refused = started(path_text(&path), || linked(&path)).expect_err("refused");
 
         assert_eq!(refused.phase, StartupPhase::AcceptWork, "{scheme}");
         let named = format!("at {taken}: port {port} is taken");

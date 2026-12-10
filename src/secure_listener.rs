@@ -22,10 +22,11 @@ use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Duration;
-use xcore::lock::Locked;
+use xcore::lock::{Locked, Waited};
+use xcore::told::told;
 
 use tls::duplex::{ServedReading, ServedWriting};
 use tls::peer::Unanswered;
@@ -176,11 +177,7 @@ impl SecureListener {
                     Err(Unanswered::Failed(said)) => Accepted::Failed(said.message),
                 };
             }
-            finished = self
-                .waiting
-                .ready
-                .wait(finished)
-                .unwrap_or_else(PoisonError::into_inner);
+            finished = self.waiting.ready.waited(finished);
         }
     }
 
@@ -198,7 +195,12 @@ impl SecureListener {
         let accepting = self.accepting.locked().take();
         if let Some(accepting) = accepting {
             let local = self.local;
-            let _ = net::accepting::woken(accepting, WAKE, || net::accepting::knock(local, WAKE));
+            let ended =
+                net::accepting::woken(accepting, WAKE, || net::accepting::knock(local, WAKE));
+            told(
+                ended.map_err(|thrown| xcore::told::said(thrown.as_ref())),
+                "the secure listener's accepting thread panicked",
+            );
         }
     }
 }
@@ -368,6 +370,10 @@ impl SecureSession {
         if let Ok(mut writing) = self.writing.try_lock() {
             writing.close();
         }
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a socket its client already closed refuses the shutdown, and is shut"
+        )]
         let _ = self.socket.shutdown(Shutdown::Both);
     }
 }
@@ -407,7 +413,7 @@ mod tests {
         authority: &Authority,
         identity: Option<&tls::Identity>,
         word: &'static [u8],
-    ) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
+    ) -> JoinHandle<std::io::Result<Vec<u8>>> {
         let address = listener.address();
         let config = match identity {
             Some(identity) => identity.client().expect("a client"),
@@ -464,8 +470,8 @@ mod tests {
         assert!(caller.verified.is_proven());
         assert!(caller.value.contains("alice"), "{}", caller.value);
         assert_eq!(
-            crate::plane::held::proven(named.caller()).map(|held| held.value),
-            Some(caller.value.clone()),
+            held::proven(named.caller()).map(|held| held.value),
+            Some(caller.value),
             "held for the session"
         );
         answer(&named, 3);
@@ -494,7 +500,7 @@ mod tests {
         .expect("an identity");
         let refused = browse(&listener, &authority, Some(&stranger), b"act");
         assert_matches!(listener.accept(), Accepted::Refused(said) if said.contains("handshake"));
-        assert!(refused.join().expect("the stranger").is_err());
+        assert_matches!(refused.join().expect("the stranger"), Err(_));
 
         let silent = TcpStream::connect(listener.address()).expect("connected");
         drop(silent);
@@ -514,7 +520,7 @@ mod tests {
         let reader = Arc::clone(&held);
         let reading = std::thread::spawn(move || {
             let mut word = [0u8; 4];
-            let _ = reader.read(&mut word);
+            reader.read(&mut word).expect("the word the browser sent");
             reader.read(&mut word)
         });
         std::thread::sleep(Duration::from_millis(20));
@@ -526,7 +532,7 @@ mod tests {
             "{:?}",
             closed.elapsed()
         );
-        assert!(browser.join().expect("the browser").is_err());
+        assert_matches!(browser.join().expect("the browser"), Err(_));
 
         let accepting = Arc::clone(&listener);
         let waiting = std::thread::spawn(move || accepting.accept());
@@ -548,7 +554,7 @@ mod tests {
         let refused =
             SecureListener::listen(Protection::Tls, "127.0.0.1:0", &certificate, &key, "")
                 .expect_err("no anchors");
-        assert!(!refused.is_empty());
+        assert_ne!(refused, "", "refused in words");
         let refused =
             SecureListener::listen(Protection::Tls, "127.0.0.1:0", "", &key, &certificate)
                 .expect_err("no chain");

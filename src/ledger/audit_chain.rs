@@ -37,13 +37,14 @@ pub fn verify_audit_chain(
         most: u32::MAX,
         newest_first: false,
     };
-    let mut links = Vec::new();
-    for id in storage.query(&asked)? {
+    let ids = storage.query(&asked)?;
+    let mut links = Vec::with_capacity(ids.len());
+    for id in ids {
         let id = AuditId::new(id);
         let Some(kept) = storage.read_kept_audit(id)? else {
             continue;
         };
-        let mut streams = Vec::new();
+        let mut streams = Vec::with_capacity(kept.streams.len());
         for stream in &kept.streams {
             streams.extend(storage.read_kept_audit_stream(kept.id, *stream)?);
         }

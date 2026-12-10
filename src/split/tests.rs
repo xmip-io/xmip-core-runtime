@@ -1,3 +1,5 @@
+use std::assert_matches;
+
 use context::MessageContext;
 use message::{Message, MessageCreationSource, MessageSection, MessageTreatment};
 use stream::Stream;
@@ -6,7 +8,7 @@ use xcore::{IdGenerator, MessageId, ScalarValue, SectionId, StreamId, UuidV7Gene
 use super::{BATCH, COUNT, POSITION, Splitting, whole};
 use crate::fixture::Lines;
 
-fn received(ids: &UuidV7Generator, bytes: &[u8]) -> Message {
+fn received(ids: UuidV7Generator, bytes: &[u8]) -> Message {
     let section = MessageSection {
         section_id: SectionId::new(ids.next_u128()),
         name: None,
@@ -30,7 +32,7 @@ fn text(section: &MessageSection) -> String {
 fn a_message_split_whole_makes_a_part_per_record_in_order_each_kept_together() {
     let ids = UuidV7Generator;
     let storage = crate::ledger::in_memory();
-    let from = received(&ids, b"one\ntwo\nthree");
+    let from = received(ids, b"one\ntwo\nthree");
     // A chunk of two bytes, so records end across chunks.
     let parts = whole((storage, &ids, 2), &from, (&mut Lines::default(), None))
         .expect("split")
@@ -43,7 +45,7 @@ fn a_message_split_whole_makes_a_part_per_record_in_order_each_kept_together() {
         assert_eq!(part.previous_message_id(), Some(from.message_id()));
         let context = part.context();
         assert_eq!(
-            context.get("Client").and_then(|v| v.text()).as_deref(),
+            context.get("Client").and_then(ScalarValue::text).as_deref(),
             Some("C-1"),
             "a part carries its context"
         );
@@ -54,8 +56,9 @@ fn a_message_split_whole_makes_a_part_per_record_in_order_each_kept_together() {
         assert_eq!(context.get(POSITION), Some(&ScalarValue::Integer(position)));
         assert_eq!(context.get(COUNT), Some(&ScalarValue::Integer(3)));
         let stream = part.sections()[0].stream.id();
-        assert!(
-            storage.read_stream(stream).expect("read").is_some(),
+        assert_matches!(
+            storage.read_stream(stream).expect("read"),
+            Some(_),
             "a part's Stream is kept in the Ledger"
         );
     }
@@ -64,7 +67,7 @@ fn a_message_split_whole_makes_a_part_per_record_in_order_each_kept_together() {
 #[test]
 fn every_refused_record_is_gathered_and_the_split_fails_once_with_a_summary() {
     let ids = UuidV7Generator;
-    let from = received(&ids, b"one\nbad!\nthree\nworse!\nfive\n");
+    let from = received(ids, b"one\nbad!\nthree\nworse!\nfive\n");
     let failures = whole(
         (crate::ledger::in_memory(), &ids, 64),
         &from,

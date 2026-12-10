@@ -39,10 +39,10 @@ use super::queued::Queued;
 mod hand_over;
 
 /// The most Messages kept behind one sequence's head: a page of a queue.
-pub const KEPT: usize = crate::queue_watch::DUE as usize;
+pub(super) const KEPT: usize = crate::queue_watch::DUE as usize;
 
 /// The most Messages kept for one queue.
-pub const MOST: usize = 65_536;
+pub(super) const MOST: usize = 65_536;
 
 /// What a step makes of an entry its read of the queue met ([`Heads::met`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,7 +131,7 @@ impl Heads {
     pub fn met(
         &mut self,
         storage: &dyn XmipStorage,
-        queued: Queued,
+        queued: &Queued,
     ) -> Result<(Met, Positions), String> {
         if self.known.contains(&queued.journey) {
             return Ok((Met::Known, Vec::new()));
@@ -160,10 +160,10 @@ impl Heads {
         if self.kept >= MOST {
             return Ok((Met::Full, Vec::new()));
         }
-        self.keep(&queued, None);
-        match self.standing(storage, &queued)? {
+        self.keep(queued, None);
+        match self.standing(storage, queued)? {
             None => {
-                self.take(&queued);
+                self.take(queued);
                 Ok((Met::Goes, Vec::new()))
             }
             Some(positions) => Ok((Met::Waits, positions)),

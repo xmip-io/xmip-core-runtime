@@ -17,13 +17,15 @@
 //! first turn, every entry handed to the pool, and the first configured
 //! Work Process's backlog was turned before another's first Message.
 
+use std::assert_matches;
+use std::mem::DropGuard;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use xcore::lock::Locked;
 
 use journey::JourneyState;
 use persist::storage::XmipStorage;
 use xcore::JourneyId;
+use xcore::lock::Locked;
 use xmip_core_runtime::fixture::{Failing, Operation};
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::Runtime;
@@ -58,16 +60,6 @@ fn backlog(
         .collect()
 }
 
-/// A gate opened when this is dropped, however the test got there, so a
-/// failing test fails rather than waits on turns held at it.
-struct Opened<'a>(&'a Gate);
-
-impl Drop for Opened<'_> {
-    fn drop(&mut self) {
-        self.0.open();
-    }
-}
-
 #[test]
 fn a_scan_takes_no_more_turns_than_the_work_pool_can_run() {
     let storage = memory();
@@ -87,7 +79,9 @@ fn a_scan_takes_no_more_turns_than_the_work_pool_can_run() {
         |works, pickup, carrying| {
             let ids = backlog((works, pickup), carrying, ("Calls", most + 8));
             turning(works, pickup, || {
-                let opened = Opened(&gate);
+                // Opened however the test gets there, so a failing test
+                // fails rather than waits on turns held at the gate.
+                let opened = DropGuard::new(&*gate, Gate::open);
                 until(|| entered.load(Ordering::Acquire) == most, "the pool full");
                 assert_eq!(works.work.held(), most, "no more turns than the pool runs");
                 let unclaimed = ids.iter().filter(|id| free(storage.as_ref(), **id)).count();
@@ -112,7 +106,7 @@ fn turns_another_node_holds_keep_no_place_from_those_behind_them() {
         let other = configure::fixture::test_cluster().node_scope(1);
         for id in &held {
             let claim = storage.claim(*id, &other, id.value() ^ 0x07e5, HOUR);
-            assert!(claim.expect("asked").is_some(), "held by another node");
+            assert_matches!(claim.expect("asked"), Some(_), "held by another node");
         }
         let last = carried_to((works, pickup), gate, "Absorb", "behind");
         turning(works, pickup, || {
@@ -161,7 +155,7 @@ fn a_backlog_in_one_work_process_holds_back_no_turn_of_another() {
         let mut ids = backlog((works, pickup), gate, ("First", 16 * most));
         ids.extend(backlog((works, pickup), gate, ("Second", 1)));
         turning(works, pickup, || {
-            let opened = Opened(&held);
+            let opened = DropGuard::new(&*held, Gate::open);
             let second = || record.locked().contains(&"Second");
             until(second, "Second's turn at its flow");
             let order = record.locked().clone();
@@ -180,7 +174,7 @@ fn a_backlog_in_one_work_process_holds_back_no_turn_of_another() {
 #[test]
 fn the_dispatching_reads_one_page_before_its_first_turn_however_long_the_backlog() {
     let failing = Failing::over(memory());
-    let storage: Arc<dyn XmipStorage> = Arc::clone(&failing) as _;
+    let storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
     let routes = routes_to(&["Absorb"]);
     let runs = (counted_node(), vec![running("Absorb", ABSORB)]);
     on_working_node(&storage, (CHUNK, &routes), runs, |works, pickup, gate| {
@@ -204,7 +198,7 @@ fn the_dispatching_reads_one_page_before_its_first_turn_however_long_the_backlog
 /// until its first claim, over a queue of `count` Messages.
 fn held_before_its_first_turn(count: usize) -> usize {
     let failing = Failing::over(memory());
-    let storage: Arc<dyn XmipStorage> = Arc::clone(&failing) as _;
+    let storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
     let routes = routes_to(&["Absorb"]);
     let runs = (counted_node(), vec![running("Absorb", ABSORB)]);
     on_working_node(&storage, (CHUNK, &routes), runs, |works, pickup, gate| {

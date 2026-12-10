@@ -17,11 +17,12 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
-use xcore::clock::{between, nanos};
-use xcore::lock::Locked;
 
 use serde_json::json;
 use tls::possession::{BINDING, binding};
+use xcore::clock::{between, nanos};
+use xcore::lock::Locked;
+use xcore::told::told;
 
 use crate::plane::call::NONCES;
 use crate::plane::shared::Shared;
@@ -34,7 +35,7 @@ const KEPT: Duration = Duration::from_secs(10);
 const AT_ONCE: usize = 8;
 
 /// How long a node that refused nonces is left before it is asked again.
-const REFUSED_FOR: Duration = Duration::from_secs(60);
+const REFUSED_FOR: Duration = Duration::from_mins(1);
 
 /// A surface's nonces of its node, by the listener each was issued for,
 /// each with when it was kept, and until when its node is left for a
@@ -140,9 +141,8 @@ fn taken(shared: &Arc<Shared>, listener: &[u8]) -> Option<Vec<u8>> {
         }
         None if reached => {
             refill(shared, listener);
-            let mut pool = shared.fresh.locked();
-            let kept = pool.nonces.entry(listener.to_vec()).or_default();
-            kept.pop_front().map(|(nonce, _)| nonce)
+            let kept = shared.fresh.locked().nonces.get_mut(listener)?.pop_front();
+            kept.map(|(nonce, _)| nonce)
         }
         None => {
             refill_behind(shared, listener);
@@ -152,7 +152,8 @@ fn taken(shared: &Arc<Shared>, listener: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Ask `shared`'s node for nonces on a thread of its own, one ask at a
-/// time.
+/// time; a thread that does not start is told, and the next take asks
+/// again.
 fn refill_behind(shared: &Arc<Shared>, listener: &[u8]) {
     {
         let mut pool = shared.fresh.locked();
@@ -169,7 +170,7 @@ fn refill_behind(shared: &Arc<Shared>, listener: &[u8]) {
                 refill(&shared, &listener);
             }
         });
-    if spawned.is_err() {
+    if told(spawned, "a surface's ask for nonces did not start").is_none() {
         shared.fresh.locked().refilling = false;
     }
 }
@@ -178,17 +179,16 @@ fn refill_behind(shared: &Arc<Shared>, listener: &[u8]) {
 /// gives none is left for a while.
 fn refill(shared: &Shared, listener: &[u8]) {
     let asked = json!({ "count": AT_ONCE, "listener": codec::base64::encode(listener) });
+    // A node lost or refusing gives none, as one answering none does: it is
+    // left for REFUSED_FOR, and a nonce that is no hexadecimal is no nonce.
     let answer = shared.called(NONCES, &asked, None).ok();
     let given: Vec<Vec<u8>> = answer
         .as_ref()
         .and_then(|answer| answer["nonces"].as_array())
-        .map(|nonces| {
-            nonces
-                .iter()
-                .filter_map(|one| one.as_str().and_then(|hex| codec::hex::decode(hex).ok()))
-                .collect()
-        })
-        .unwrap_or_default();
+        .into_iter()
+        .flatten()
+        .filter_map(|one| one.as_str().and_then(|hex| codec::hex::decode(hex).ok()))
+        .collect();
     let now = shared.clock.monotonic_nanos();
     let mut pool = shared.fresh.locked();
     pool.refilling = false;

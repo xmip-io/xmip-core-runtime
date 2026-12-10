@@ -35,8 +35,7 @@ use audit_file::FileSink;
 use authenticate::x509::Chain;
 use expression::Expression;
 use node::{Capability, NodeRole};
-use persist::fixture::Memory;
-use persist::storage::{ActOutcome, ActRecord, Embedded, Position, Waiter, Watched, XmipStorage};
+use persist::storage::{ActOutcome, ActRecord, Position, Waiter, Watched, XmipStorage};
 use route::Subscriber;
 use xaudit::program_audit::ProgramAudit;
 use xcore::fastest::FIVE;
@@ -48,7 +47,8 @@ use xmip_core_runtime::pickup::Pickup;
 use xmip_core_runtime::plane::grant::Presented;
 use xmip_core_runtime::plane::{Grants, Role};
 
-use super::sending::memory_node;
+use super::printed;
+use super::sending::{MemoryNode, memory_node};
 
 /// How many acts are measured.
 const ROUNDS: usize = 8 * FIVE;
@@ -130,7 +130,7 @@ fn storage_own(storage: &dyn XmipStorage, node: &str) -> Duration {
 
 /// Until the act watch of `node` waits on the acts asked of it again: the
 /// act before decided, audited and done with.
-fn idle(storage: &Embedded<Memory, Memory>, node: &str) {
+fn idle(storage: &MemoryNode, node: &str) {
     let watched = Watched::Acts(ActRecord::of_node(node));
     let deadline = Instant::now() + Duration::from_secs(5);
     while storage.waiting_on(watched) == 0 {
@@ -144,7 +144,7 @@ fn idle(storage: &Embedded<Memory, Memory>, node: &str) {
 
 /// A wait on the acts asked of `node`, woken by a write, as the act watch
 /// is: from the write's answer to the wait's, and the write's own time.
-fn woken_by_a_write(storage: &Arc<Embedded<Memory, Memory>>, node: &str) -> (Duration, Duration) {
+fn woken_by_a_write(storage: &Arc<MemoryNode>, node: &str) -> (Duration, Duration) {
     let key = ActRecord::of_node(node);
     let at = storage
         .read_acts(node, (0, u32::MAX), false)
@@ -191,7 +191,7 @@ fn an_act_asked_at_a_door_is_taken_and_answered_within_a_millisecond_of_storages
     let audit = ProgramAudit::new("acted timing", Some(FileSink::new(&*at)));
     let grants = Grants::listed([&[], &operators, &[]]);
     let watch = ActWatch::new(&node, Arc::clone(&storage), grants, &audit);
-    let _watching = watch.start(Duration::from_secs(60)).expect("watching");
+    let _watching = watch.start(Duration::from_mins(1)).expect("watching");
     let capability = Capability::of(&[NodeRole::Operational]);
     let door = Door::of(
         &node,
@@ -234,16 +234,18 @@ fn an_act_asked_at_a_door_is_taken_and_answered_within_a_millisecond_of_storages
     let mut recorded = Vec::new();
     for _ in 0..FIVE * 4 {
         let began = Instant::now();
-        let _ = audit.record(
-            "act",
-            xcore::ExecutionPhase::Finished,
-            xcore::Severity::Information,
-            Some("CN=alice asked to pause subscription 'Orders': taken"),
-            std::collections::BTreeMap::new(),
-        );
+        audit
+            .record(
+                "act",
+                xcore::ExecutionPhase::Finished,
+                xcore::Severity::Information,
+                Some("CN=alice asked to pause subscription 'Orders': taken"),
+                std::collections::BTreeMap::new(),
+            )
+            .expect("an act's audit record kept");
         recorded.push(began.elapsed());
     }
-    let _ = spread("the act watch's audit record of an act, its load", recorded);
+    printed("the act watch's audit record of an act, its load", recorded);
 
     // The write and the pickup apart: a wait on the acts asked of a node,
     // woken by the write, as the act watch is.
@@ -254,7 +256,7 @@ fn an_act_asked_at_a_door_is_taken_and_answered_within_a_millisecond_of_storages
         pickups.push(pickup);
         woke.push(plain.round().0);
     }
-    let _ = spread("an act's write, Xmip Storage's own", writes);
+    printed("an act's write, Xmip Storage's own", writes);
     let pickup = spread("its pickup by a wait on its node's acts", pickups).fastest_of_five;
     let usual = spread("a plain channel beside it", woke).fastest_of_five;
     woke_beside_a_plain_wake("its pickup by a wait on its node's acts", pickup, usual, 1);

@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use tcp::TcpTransport;
 use transport::{Arrivals, Arrived, Configured, Directions, Transport, Waiting};
+use xcore::lock::Locked;
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::receiving::Receiving;
 use xmip_core_runtime::stopping::Stopping;
@@ -74,6 +75,11 @@ impl Transport for Backlogged {
         self.tcp.waiting()
     }
 
+    #[expect(
+        clippy::panic_in_result_fn,
+        clippy::unwrap_in_result,
+        reason = "a test's transport: what it cannot go on past fails the test where it happens"
+    )]
     fn receive_up_to(&self, _most: usize) -> transport::Result<Vec<Arrived>> {
         if self.filled.swap(true, Ordering::AcqRel) {
             return self.tcp.receive();
@@ -157,7 +163,7 @@ fn a_stop_takes_every_connection_already_queued_at_the_listener() {
         let location = location("tcp://in", Box::new(backlogged), gate);
         let began = Instant::now();
         until_stopped(&location, (runtime, pickup), &stopping, |_| {
-            *told.lock().expect("lock") += 1;
+            *told.locked() += 1;
         })
         .expect("the Location stopped when asked");
         began.elapsed()
@@ -189,7 +195,7 @@ fn a_stop_raised_before_the_first_receive_takes_every_connection_queued() {
     on_runtime(&storage, CHUNK, |runtime, pickup, gate| {
         let location = location("tcp://in", Box::new(tcp), gate);
         until_stopped(&location, (runtime, pickup), &stopping, |_| {
-            *told.lock().expect("lock") += 1;
+            *told.locked() += 1;
         })
         .expect("the Location stopped when asked");
     });

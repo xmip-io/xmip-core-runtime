@@ -61,6 +61,7 @@ pub fn guard(
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
     use std::path::PathBuf;
 
     use super::*;
@@ -93,10 +94,10 @@ mod tests {
             "[provision.receive]\ncertificate = \"receive.pem\"\nkey = \"receive.key\"\n\
              anchors = \"parties.pem\"\n",
         );
-        assert!(guard(&document, &place).expect("read").is_some());
+        assert_matches!(guard(&document, &place).expect("read"), Some(_));
 
         let (bare, place) = configured(&authority, "");
-        assert!(guard(&bare, &place).expect("read").is_none());
+        assert_matches!(guard(&bare, &place).expect("read"), None);
     }
 
     #[test]

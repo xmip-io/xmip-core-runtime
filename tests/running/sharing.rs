@@ -36,7 +36,7 @@ fn benched(address: &str, side: Applies, given: &[(String, Given)], on: OnNode<'
     let line = SerialTransport::open(address, side, given)?.opened_by(Arc::new(bench));
     let (sharing, start) = (Arc::as_ptr(on.3).cast::<()>().addr(), on.0.start());
     let line = built_on(line, side, on)?;
-    BUILT.with(|built| built.borrow_mut().push((line.clone(), sharing, start)));
+    BUILT.with_borrow_mut(|built| built.push((line.clone(), sharing, start)));
     Ok(Box::new(line))
 }
 

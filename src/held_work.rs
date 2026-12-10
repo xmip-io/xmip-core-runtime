@@ -25,6 +25,7 @@
 use std::time::Duration;
 
 use persist::storage::{HandOn, Hold};
+use xcore::told::told;
 
 use crate::departure::Progress;
 use crate::message_path::Runtime;
@@ -77,20 +78,26 @@ pub fn pick_up(runtime: &Runtime<'_>, pickup: &Pickup, released: &Released) -> R
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("the Message of the Journey {id} is claimed by another"))?;
     let body = &released.held.hold.body;
+    let given_back = || {
+        told(
+            storage.release(&claim),
+            "a held Message's claim given back as it was not picked up",
+        )
+    };
     let (work, facts) = match read(runtime, id, body) {
         Ok(send_step::Found::Waiting(found)) => *found,
         Ok(send_step::Found::Failed(_) | send_step::Found::Finished) => {
-            let _ = storage.release(&claim);
+            given_back();
             pickup.unreadable(released, "its Journey has ended");
             return Ok(());
         }
         Ok(send_step::Found::Unreadable(why)) => {
-            let _ = storage.release(&claim);
+            given_back();
             pickup.unreadable(released, &why);
             return Ok(());
         }
         Err(why) => {
-            let _ = storage.release(&claim);
+            given_back();
             return Err(why);
         }
     };
@@ -143,7 +150,7 @@ pub fn pick_up(runtime: &Runtime<'_>, pickup: &Pickup, released: &Released) -> R
         }
         Err(error) => {
             // Given back, so reading it again claims it again at once.
-            let _ = storage.release(&claim);
+            given_back();
             return not_moved(error.to_string());
         }
     }

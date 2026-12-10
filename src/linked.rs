@@ -56,7 +56,7 @@ pub type OnNode<'a> = (
     &'a Arc<Pinned>,
     &'a Arc<dyn Sharing>,
     (Option<Presenting>, &'a Presenters),
-    std::time::Duration,
+    Duration,
     &'a Arc<dyn xcore::Clock>,
 );
 
@@ -73,6 +73,7 @@ pub type OpenEngine = fn(&Path) -> Result<Box<dyn Engine>, PersistError>;
 /// or the administration database's, `xmip-core-persist-sqlite`
 /// (`crate::storage::ADMINISTRATION`) — the two engines of an embedded
 /// Storage node (ADR-0015, amendment 2026-10-01).
+#[derive(Debug)]
 pub struct LinkedEngine {
     technology: &'static str,
     open: OpenEngine,
@@ -106,6 +107,7 @@ pub type OpenKeyStore = fn(&Path) -> Box<dyn KeyStore>;
 
 /// A key store linked into the program (`xmip-core-secret`'s technologies),
 /// by the module name a node's `[store]` names it by.
+#[derive(Debug)]
 pub struct LinkedKeyStore {
     technology: &'static str,
     open: OpenKeyStore,
@@ -207,6 +209,27 @@ pub struct Linked {
     /// The program's own audit, where an operator's act on a Subscription
     /// is recorded (ADR-0062).
     pub audit: Option<ProgramAudit>,
+}
+
+impl std::fmt::Debug for Linked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Linked")
+            .field("transports", &self.transports)
+            .field("sources", &self.sources.len())
+            .field("authenticators", &self.authenticators.len())
+            .field("mechanisms", &self.mechanisms)
+            .field("policies", &self.policies.len())
+            .field("location_policies", &self.location_policies.len())
+            .field("retry", &self.retry.is_some())
+            .field("transport_identifiers", &self.transport_identifiers.len())
+            .field("message_identifiers", &self.message_identifiers.len())
+            .field("engine", &self.engine)
+            .field("administration", &self.administration)
+            .field("key_stores", &self.key_stores)
+            .field("storage", &self.storage.is_some())
+            .field("audit", &self.audit.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Linked {

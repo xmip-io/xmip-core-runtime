@@ -198,6 +198,7 @@ mod tests {
     use super::*;
     use authenticate::mechanism;
     use context::Verified;
+    use std::assert_matches;
     use xcore::Established;
 
     #[test]
@@ -220,7 +221,7 @@ mod tests {
         let a = caller(Verified::Proven);
         let a = Some(&a);
         let (observer, operator) = (Some(Role::Observer), Some(Role::Operator));
-        assert!(admitted(a, operator, call::ACT, ("pause", "x")).is_ok());
+        assert_matches!(admitted(a, operator, call::ACT, ("pause", "x")), Ok(()));
         let watching = admitted(a, observer, call::ACT, ("pause", "x")).unwrap_err();
         assert!(watching.starts_with("REFUSED. CN=a may not pause x: CN=a is Observer"));
         let developer = Some(Role::Developer);
@@ -229,16 +230,16 @@ mod tests {
         // The publication to anyone granted a role; the secrets' names to an
         // Operator.
         let read = ("read", "the publication");
-        assert!(admitted(a, observer, call::PUBLICATION, read).is_ok());
+        assert_matches!(admitted(a, observer, call::PUBLICATION, read), Ok(()));
         // The cluster's a monitoring node gathered, to an Observer too: what
         // a monitoring node reading another is.
         for method in [call::CLUSTER, call::CLUSTER_WAIT] {
-            assert!(admitted(a, observer, method, read).is_ok(), "{method}");
+            assert_matches!(admitted(a, observer, method, read), Ok(()), "{method}");
         }
         let names = ("list", "the secrets");
-        assert!(admitted(a, observer, call::SECRETS, names).is_err());
-        assert!(admitted(a, operator, call::SECRETS, names).is_ok());
-        assert!(admitted(a, developer, "Nothing", names).is_err());
+        assert_matches!(admitted(a, observer, call::SECRETS, names), Err(_));
+        assert_matches!(admitted(a, operator, call::SECRETS, names), Ok(()));
+        assert_matches!(admitted(a, developer, "Nothing", names), Err(_));
     }
 
     #[test]
@@ -279,7 +280,7 @@ mod tests {
     fn a_screens_act_is_admitted_by_the_same_rule_and_a_handle_held_by_no_one_is_no_one() {
         use crate::plane::held;
         let a = held::hold(caller(Verified::Proven), None, None, None);
-        assert!(act_admitted(a, Role::Operator, ("pause", "x")).is_ok());
+        assert_matches!(act_admitted(a, Role::Operator, ("pause", "x")), Ok(()));
         let observer = act_admitted(a, Role::Observer, ("pause", "x"));
         assert!(
             observer

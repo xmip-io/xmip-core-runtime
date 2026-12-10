@@ -80,6 +80,11 @@ impl Running {
     /// `own`, its publication; every other over its operate address,
     /// presenting its own `[operate]` identity, the surface telling time by
     /// the node's Clock.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the surfaces kept are held across an open, so an address is opened once \
+                  however many ask"
+    )]
     fn reaching(&self, itself: &str, own: &Arc<dyn Published>) -> Reaching {
         let identity = self.operate.as_ref().map_or_else(
             || Err(NO_IDENTITY.to_string()),

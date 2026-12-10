@@ -6,6 +6,8 @@
 //! — a Journey's entries and Message references, a Message's Sections and
 //! context, an audit record's properties — is in the body alone.
 
+use std::borrow::Cow;
+
 use context::property::PARTY;
 use journey::Journey;
 use message::Message;
@@ -14,7 +16,7 @@ use persist::storage::{
     AuditEntry, AuditFacts, Audited, JourneyFacts, JourneyRecord, MessageFacts, MessageRecord,
 };
 use xaudit::audit_record::{AuditRecord, Properties};
-use xcore::StreamId;
+use xcore::{JourneyId, MessageId, ScalarValue, StreamId};
 
 use crate::sequence::lets_go;
 
@@ -29,7 +31,7 @@ pub(crate) fn journey_record(journey: &Journey) -> JourneyRecord {
         body: journey.record(),
         facts: JourneyFacts {
             state: journey.state.word().to_string(),
-            previous_journey: journey.previous_journey_id().map(|id| id.value()),
+            previous_journey: journey.previous_journey_id().map(JourneyId::value),
             subscription: cause.map(|cause| cause.subscription_id.clone()),
             cause_work_process: cause.and_then(|cause| cause.work_process.clone()),
             depth: journey.depth(),
@@ -69,13 +71,13 @@ fn held(journey: &Journey) -> Option<&journey::Received> {
 /// came from, and its first Section's contract and Stream.
 pub(crate) fn message_record(message: &Message) -> MessageRecord {
     let first = message.sections().first();
-    let party = message.context().get(PARTY).and_then(|value| value.text());
+    let party = message.context().get(PARTY).and_then(ScalarValue::text);
     let treatment = message.treatment();
     MessageRecord {
         message: message.message_id(),
         body: message.record(),
         facts: MessageFacts {
-            previous_message: message.previous_message_id().map(|id| id.value()),
+            previous_message: message.previous_message_id().map(MessageId::value),
             generation: message.generation(),
             created_by: message.created_by().word().to_string(),
             priority: treatment.priority.word().to_string(),
@@ -86,7 +88,7 @@ pub(crate) fn message_record(message: &Message) -> MessageRecord {
                 .iter()
                 .map(|section| section.stream.length())
                 .sum(),
-            party: party.map(|party| party.into_owned()),
+            party: party.map(Cow::into_owned),
             contract: first.and_then(|section| section.contract.clone()),
             stream: first.map(|section| section.stream.id().value()),
             ..MessageFacts::default()
@@ -99,7 +101,7 @@ pub(crate) fn message_record(message: &Message) -> MessageRecord {
 /// it — and every Stream its Sections are over, in their order, each once,
 /// whose bytes the audit keeper keeps beside the audit record.
 pub(crate) fn audited(message: &Message, body: &[u8]) -> Audited {
-    let mut streams: Vec<StreamId> = Vec::new();
+    let mut streams: Vec<StreamId> = Vec::with_capacity(message.sections().len());
     for section in message.sections() {
         let stream = section.stream.id();
         if !streams.contains(&stream) {
@@ -124,8 +126,17 @@ pub(crate) fn audited(message: &Message, body: &[u8]) -> Audited {
 pub(crate) fn audit_entry<P: Properties>(record: AuditRecord<P>) -> AuditEntry {
     let body = record.toml().into_bytes();
     let failed = record.is_failure();
-    let scope = record.scope.as_ref();
-    let artifact = scope.map(|scope| &scope.artifact);
+    let scope = record.scope;
+    let execution = scope.as_ref().map(|scope| scope.execution_id.value());
+    let journey = scope.as_ref().map(|scope| scope.journey_id.value());
+    let message = scope.as_ref().map(|scope| scope.message_id.value());
+    let artifact = scope.map(|scope| scope.artifact);
+    let artifact_kind = artifact
+        .as_ref()
+        .map(|artifact| artifact.artifact_type.to_string());
+    let (artifact_name, artifact_version) = artifact
+        .map(|artifact| (artifact.name, artifact.version))
+        .unzip();
     let origin = record.origin;
     let writer = origin.writer();
     let location = origin.location.as_deref().map(Scope::new);
@@ -148,12 +159,12 @@ pub(crate) fn audit_entry<P: Properties>(record: AuditRecord<P>) -> AuditEntry {
             host: origin.host,
             process: origin.process,
             location: origin.location,
-            execution: scope.map(|scope| scope.execution_id.value()),
-            journey: scope.map(|scope| scope.journey_id.value()),
-            message: scope.map(|scope| scope.message_id.value()),
-            artifact_kind: artifact.map(|artifact| artifact.artifact_type.to_string()),
-            artifact_name: artifact.map(|artifact| artifact.name.clone()),
-            artifact_version: artifact.and_then(|artifact| artifact.version.clone()),
+            execution,
+            journey,
+            message,
+            artifact_kind,
+            artifact_name,
+            artifact_version: artifact_version.flatten(),
             node,
             cluster,
             writer,

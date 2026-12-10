@@ -9,7 +9,7 @@ use crate::split::{Record, Split};
 use crate::work_step::{NO_UNIT, Thrown, WorkUnits};
 
 /// A record a line; a line holding `!` is refused, naming it.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Lines {
     pending: Vec<u8>,
 }
@@ -47,6 +47,7 @@ impl Split for Lines {
 
 /// The units a node carries in a test: [`Lines`] as the unit `Lines`, and
 /// no other.
+#[derive(Debug)]
 pub struct LinesUnits;
 
 impl LinesUnits {

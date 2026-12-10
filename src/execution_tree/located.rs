@@ -13,15 +13,18 @@ impl ExecutionTree {
     /// published beneath its node ([`ExecutionTree::scoped`]).
     #[must_use]
     pub fn not_started(&self) -> Vec<String> {
-        let at = |stage: Stage, names: &[String]| {
-            names
-                .iter()
-                .map(move |name| self.scoped(stage, name))
-                .collect::<Vec<_>>()
-        };
-        let mut known = at(Stage::Receive, &self.receive_locations_not_started);
-        known.extend(at(Stage::Send, &self.send_locations_not_started));
-        known
+        let receive = self
+            .receive_locations_not_started
+            .iter()
+            .map(|name| (Stage::Receive, name));
+        let send = self
+            .send_locations_not_started
+            .iter()
+            .map(|name| (Stage::Send, name));
+        receive
+            .chain(send)
+            .map(|(stage, name)| self.scoped(stage, name))
+            .collect()
     }
 
     /// Where the Location `name` of `stage` is published beneath its node,

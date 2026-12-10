@@ -75,6 +75,10 @@ impl Running {
                 Arc::clone(&self.clock),
             )?;
             // Where it answers, as bound: what its membership row says.
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "set once, as a node operates once; a second address is let go"
+            )]
             let _ = self.operated.set(listener.address());
             listeners.push(listener);
         }

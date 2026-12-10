@@ -56,8 +56,12 @@ pub fn delivered(sends: &Sends, opened: &mut [Opened], ids: &dyn IdGenerator) {
                     .map(|member| member.journey.journey_id().value())
                     .collect(),
             };
-            for member in &mut opened[at..end] {
-                member.journey.group = Some(delivery.clone());
+            // Every member but the last told a copy; the last takes it.
+            if let Some((last, others)) = opened[at..end].split_last_mut() {
+                for member in others {
+                    member.journey.group = Some(delivery.clone());
+                }
+                last.journey.group = Some(delivery);
             }
         }
         at = end;

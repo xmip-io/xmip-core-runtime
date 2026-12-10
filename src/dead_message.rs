@@ -52,17 +52,14 @@ pub(crate) fn entry(
         node: node.to_string(),
         location: location.to_string(),
         received_unix_nanos,
-        validation: unmatched.facts.map(validation).unwrap_or_default(),
-        promoted: unmatched
-            .promoted
-            .map(|promoted| {
-                promoted
-                    .names()
-                    .into_iter()
-                    .map(|name| Named::new(name, promoted.get(name).unwrap_or_default()))
-                    .collect()
-            })
-            .unwrap_or_default(),
+        validation: unmatched.facts.map_or_default(validation),
+        promoted: unmatched.promoted.map_or_default(|promoted| {
+            promoted
+                .names()
+                .into_iter()
+                .map(|name| Named::new(name, promoted.get(name).unwrap_or_default()))
+                .collect()
+        }),
         declines: routing
             .evaluations
             .iter()

@@ -27,12 +27,13 @@
 //! the node's act watch starts. Whatever process asked it, an act has one
 //! taker, so it is never applied twice by two.
 
+use std::fmt;
 use std::sync::{Arc, Mutex, Weak};
-use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use persist::storage::{ActRecord, Position, Waiter, Watched, XmipStorage};
 use xaudit::program_audit::ProgramAudit;
+use xcore::ending::Ends;
 use xcore::lock::Locked;
 
 use crate::plane::{Grants, Published};
@@ -63,10 +64,28 @@ pub struct ActWatch {
     waiter: Arc<Waiter>,
 }
 
-/// An act watch on its thread, stopped as it is dropped.
+impl fmt::Debug for ActWatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ActWatch")
+            .field("node", &self.node)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An act watch on its thread, stopped as it is dropped: its thread waited
+/// for at most the bound of one wait, and left to end alone past it.
 pub struct ActWatching {
     watch: Arc<ActWatch>,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<Ends<()>>,
+    bound: Duration,
+}
+
+impl fmt::Debug for ActWatching {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ActWatching")
+            .field("watch", &self.watch)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Every act watch running in this process: what a door finds the owning
@@ -115,13 +134,13 @@ impl ActWatch {
             running.push(Arc::downgrade(&watch));
         }
         let watched = Arc::clone(&watch);
-        let thread = std::thread::Builder::new()
-            .name("xmip-act-watch".to_string())
-            .spawn(move || watched.run(bound))
+        let named = std::thread::Builder::new().name("xmip-act-watch".to_string());
+        let thread = Ends::spawn(named, move || watched.run(bound))
             .map_err(|error| format!("the act watch has no thread: {error}"))?;
         Ok(ActWatching {
             watch,
             thread: Some(thread),
+            bound,
         })
     }
 
@@ -228,7 +247,9 @@ impl Drop for ActWatching {
     fn drop(&mut self) {
         self.watch.stop();
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            // Its wait ends at once on the stop; an act it is taking is
+            // decided first. A panic it ended in is told.
+            thread.joined_by(Instant::now() + self.bound, "the act watch");
         }
         RUNNING.locked().retain(|held| {
             held.upgrade()

@@ -27,9 +27,9 @@ impl Shared {
         let began = self.clock.monotonic_nanos();
         let patience = self.patience;
         self.deadline.arm(patience);
-        let called = self.calling(method, message, caller, began);
+        let answered = self.calling(method, message, caller, began);
         let fired = self.deadline.disarm();
-        called.map_err(|(lost, why)| {
+        answered.map_err(|(lost, why)| {
             if lost && self.ran_out(began, fired) {
                 (true, deadline::not_answered(patience))
             } else {
@@ -38,6 +38,10 @@ impl Shared {
         })
     }
 
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the surface's one asking line, held for the whole call, a fresh one's opening too, so calls on it go one at a time"
+    )]
     fn calling(
         &self,
         method: &str,

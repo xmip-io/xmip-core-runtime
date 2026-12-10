@@ -14,8 +14,14 @@
 //!
 //! The third of the files in this crate that cross the boundary inward;
 //! every `unsafe` block names the invariant that makes it sound.
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "the work process trait is called through a module's table \
+              (header section 13), in the runtime's one C boundary folder \
+              (ADR-0050)"
+)]
 
+use std::fmt;
 use std::sync::Arc;
 
 use abi::Expectation;
@@ -23,6 +29,7 @@ use abi::ffi::{Slice, WorkProcessVtable, status};
 use process::form::{self, read_acts, write_turn};
 use process::{Act, Declared, Event, Flow, Instance, Refused};
 
+use crate::ffi::lent::lent;
 use crate::ffi::lifecycle::{self, Started};
 use crate::ffi::loaded_module::LoadedModule;
 
@@ -42,8 +49,14 @@ const FIRST_ROOM: usize = 4096;
 
 /// A loaded Work Process unit's module, started once and shared by every
 /// flow taken from it: stopped, then destroyed, when the last lets it go.
+#[derive(Debug)]
 pub struct UnitModule(Started);
 
+#[expect(
+    clippy::non_send_fields_in_send_ty,
+    reason = "a loaded module is not Send of itself; a work process module is, \
+              by header section 13, and this claims that and no more"
+)]
 // SAFETY: header section 13 - a work process module keeps nothing between
 // turns, and `advance` may be called from any thread, many at once, between
 // its start and its stop: it is started before it is shared, and stopped
@@ -70,6 +83,7 @@ impl UnitModule {
 }
 
 /// A loaded unit's flow: its module held while any turn may still ask it.
+#[derive(Debug)]
 pub struct LoadedFlow {
     module: Arc<UnitModule>,
     table: *const WorkProcessVtable,
@@ -95,7 +109,7 @@ impl LoadedFlow {
     /// does not read.
     pub fn of(unit: Arc<UnitModule>) -> Result<Self, String> {
         let module = unit.module();
-        let descriptor = module.descriptor().clone();
+        let descriptor = module.descriptor();
         if descriptor.module != WORK_PROCESS {
             return Err(format!(
                 "{descriptor} does not answer the '{WORK_PROCESS}' trait"
@@ -109,10 +123,7 @@ impl LoadedFlow {
         let Some(declared) = (unsafe { (*table).declared }) else {
             return Err(format!("{descriptor} carries no 'declared'"));
         };
-        let mut out = Slice {
-            ptr: std::ptr::null(),
-            len: 0,
-        };
+        let mut out = Slice::empty();
         // SAFETY: `state` is the module's own; `out` is ours for the call.
         let answer = unsafe { declared(module.state(), &raw mut out) };
         if answer != status::OK || out.ptr.is_null() {
@@ -120,10 +131,11 @@ impl LoadedFlow {
                 "{descriptor} did not say what it declares: {answer}"
             ));
         }
-        // SAFETY: header section 13 — borrowed until destroy; copied now.
-        let bytes = unsafe { std::slice::from_raw_parts(out.ptr, out.len) }.to_vec();
+        // SAFETY: header section 13 — borrowed until destroy, and read
+        // whole here.
+        let bytes = unsafe { lent(out) };
         let declared =
-            form::read::<Declared>(&bytes).map_err(|why| format!("{descriptor}: {why}"))?;
+            form::read::<Declared>(bytes).map_err(|why| format!("{descriptor}: {why}"))?;
         Ok(Self {
             module: unit,
             table,
@@ -131,15 +143,12 @@ impl LoadedFlow {
         })
     }
 
-    fn turn(&self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+    fn turn(&self, bytes: &[u8]) -> Result<Vec<u8>, Unturned<'_>> {
         // SAFETY: the table lives as long as `self.module`.
         let Some(advance) = (unsafe { (*self.table).advance }) else {
-            return Err("the unit carries no 'advance'".to_string());
+            return Err(Unturned::NoAdvance);
         };
-        let turn = Slice {
-            ptr: bytes.as_ptr(),
-            len: bytes.len(),
-        };
+        let turn = Slice::new(bytes);
         let mut room = vec![0u8; FIRST_ROOM];
         loop {
             let mut written = 0usize;
@@ -161,16 +170,37 @@ impl LoadedFlow {
                 }
                 status::CAPACITY if written > room.len() => room.resize(written, 0),
                 other => {
-                    return Err(format!(
-                        "the unit '{}' answered {other}: {}",
-                        self.declared.name,
-                        self.module.module().last_error()
+                    return Err(Unturned::Answered(
+                        &self.declared.name,
+                        other,
+                        self.module.module().last_error(),
                     ));
                 }
             }
         }
     }
 }
+
+/// Why a turn has no answer: the unit carries no `advance`, or answered
+/// another status, naming the unit, the status and what it said.
+#[derive(Debug)]
+enum Unturned<'a> {
+    NoAdvance,
+    Answered(&'a str, i32, String),
+}
+
+impl fmt::Display for Unturned<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoAdvance => f.write_str("the unit carries no 'advance'"),
+            Self::Answered(unit, answer, said) => {
+                write!(f, "the unit '{unit}' answered {answer}: {said}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Unturned<'_> {}
 
 impl Flow for LoadedFlow {
     fn declared(&self) -> &Declared {
@@ -185,7 +215,7 @@ impl Flow for LoadedFlow {
     ) -> Result<Vec<Act>, Refused> {
         let answer = self
             .turn(&write_turn(instance, event, now_unix_nanos))
-            .map_err(Refused::Unfit)?;
+            .map_err(|unturned| Refused::Unfit(unturned.to_string()))?;
         let (after, acts) =
             read_acts(&answer).map_err(|why| Refused::Unfit(format!("its answer: {why}")))??;
         *instance = after;
@@ -245,10 +275,9 @@ mod tests {
         let flow = LoadedFlow::of(unit).expect("its table drives");
         assert_eq!(flow.declared().name, "Approval");
         let mut instance = Instance::new();
-        assert!(
-            flow.advance(&mut instance, &arrived(1), 0)
-                .expect("starts")
-                .is_empty()
+        assert_eq!(
+            flow.advance(&mut instance, &arrived(1), 0).expect("starts"),
+            [] as [Act; 0]
         );
         assert!(instance.waits_for_a_message(), "the Instance crossed back");
         let acts = flow

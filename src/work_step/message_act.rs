@@ -29,6 +29,7 @@ use action::{Act, JOURNEY};
 use journey::{Journey, JourneyState};
 use persist::storage::{Claim, InstanceKey, InstanceRecord, InstanceWrite, Turn, Wait};
 use process::{Handling, Instance, form};
+use xcore::told::told;
 use xcore::{IdGenerator, JourneyId, UuidV7Generator};
 
 use super::WorkStep;
@@ -72,6 +73,10 @@ impl WorkStep {
     /// answer or take it, and nothing changed.
     pub fn act(&self, journey: &str, act: Act, who: &str) -> Result<String, String> {
         let act = JOURNEY.takes(act)?;
+        #[expect(
+            clippy::map_err_ignore,
+            reason = "the refusal says the text names no Journey, all the parse failure knows"
+        )]
         let id = JourneyId::from_str(journey)
             .map_err(|_| format!("REFUSED: '{journey}' names no Journey"))?;
         let acting = self.acting();
@@ -89,7 +94,10 @@ impl WorkStep {
             Err(error) => return Err(acting.not_done(act, id, &error.to_string())),
         };
         let released = |said: String| {
-            let _ = self.storage.release(&claim);
+            told(
+                self.storage.release(&claim),
+                "the claim of an operator's act not done given back",
+            );
             Err(said)
         };
         if let Err(refused) = acting.unchanged(act, id, &seen) {

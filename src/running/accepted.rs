@@ -45,7 +45,7 @@ impl TransportIdentifier for Subject {
 struct Admitting(Vec<String>);
 
 impl Authorizer for Admitting {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "admitting"
     }
 
@@ -158,9 +158,23 @@ fn send(address: &str, client: tls::ClientConfig) {
     let Ok(mut stream) = tls::client_with("localhost", tcp, Arc::new(client)) else {
         return;
     };
+    // A client the node refuses may fail at any step: what the test counts
+    // is the node's outcome, never the client's.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a refused client's write fails"
+    )]
     let _ = stream.write_all(b"<order/>");
     stream.conn.send_close_notify();
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a refused client's flush fails"
+    )]
     let _ = stream.flush();
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a refused client's read fails"
+    )]
     let _ = stream.read_to_end(&mut Vec::new());
 }
 
@@ -202,9 +216,7 @@ fn a_location_terminating_tls_on_a_node_with_no_receive_certificate_is_refused()
     let path = crate::fixture::configuration_folder(&authority.directory).join("node.xmip");
     crate::fixture::write_signed(&path, &node(&unheld().to_string(), ""));
 
-    let refused = started(path.to_str().expect("UTF-8"), linked)
-        .err()
-        .expect("refused");
+    let refused = started(path.to_str().expect("UTF-8"), linked).expect_err("refused");
 
     let said = refused.problems.join("\n");
     assert!(said.contains(tcp::NO_RECEIVE_CERTIFICATE), "{said}");

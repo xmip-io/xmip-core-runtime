@@ -30,6 +30,11 @@ pub(super) struct OneRead {
 
 pub(super) struct Source {
     reader: ChunkReader<'static>,
+    #[expect(
+        clippy::rc_buffer,
+        reason = "a chunk is kept as Xmip Storage read it, its Vec moved in whole: an Arc<[u8]> \
+                  would copy every chunk once more"
+    )]
     pub(super) window: VecDeque<Arc<Vec<u8>>>,
     /// The place in the Stream of the window's first chunk; the read's
     /// next is the window's end, `first + window.len()`.
@@ -51,6 +56,10 @@ pub(super) struct Reader {
 
 /// What a read gives a departure for the chunk at its place.
 pub(super) enum Next {
+    #[expect(
+        clippy::rc_buffer,
+        reason = "a chunk is lent as Xmip Storage read it: an Arc<[u8]> would copy it once more"
+    )]
     Chunk(Arc<Vec<u8>>),
     End,
     Behind,
@@ -140,6 +149,11 @@ impl OneRead {
     /// the chunks between kept for those behind it, and the next held back
     /// while one of them is to take the first kept and is still taking
     /// ([`Source::waits`]).
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the read's lock is the loop's: each pass takes, reads on or waits under it, and \
+                  each return lets it go"
+    )]
     pub(super) fn chunk(&self, number: u64, place: u64) -> io::Result<Next> {
         let mut source = self.source.locked();
         loop {

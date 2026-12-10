@@ -10,12 +10,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use xcore::Clock;
-use xcore::lock::Locked;
 
 use net::http2::{BoxedClient, Now};
 use net::watched::Watched;
 use serde_json::Value;
+use xcore::Clock;
+use xcore::lock::Locked;
 
 use crate::plane::call;
 use crate::plane::call::WATCH;
@@ -279,14 +279,15 @@ pub fn host_of(address: &str) -> Result<&str, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     #[test]
     fn an_operate_address_is_a_host_and_a_port() {
         assert_eq!(host_of("node1:7401"), Ok("node1"));
         assert_eq!(host_of("[::1]:7401"), Ok("::1"));
-        assert!(host_of("node1").is_err());
-        assert!(host_of("https://node1").is_err());
-        assert!(host_of("http://node1:5087").is_err());
-        assert!(host_of(":7401").is_err());
+        assert_matches!(host_of("node1"), Err(_));
+        assert_matches!(host_of("https://node1"), Err(_));
+        assert_matches!(host_of("http://node1:5087"), Err(_));
+        assert_matches!(host_of(":7401"), Err(_));
     }
 }

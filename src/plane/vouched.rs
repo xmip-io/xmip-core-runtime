@@ -28,13 +28,14 @@
 //! replay a certificate it once saw.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
-use xcore::Clock;
-use xcore::lock::Locked;
 
 use authenticate::x509::{Anchors, Chain, Usage, verify};
 use context::AuthenticatedIdentity;
 use serde_json::{Value, json};
+use xcore::Clock;
+use xcore::lock::Locked;
 
 use crate::plane::caller;
 use crate::plane::fresh::Fresh;
@@ -62,6 +63,15 @@ pub struct Relaying {
     /// until their leaves end: a browser opens several connections with one
     /// certificate, and each proves its possession again, not its chain.
     known: Mutex<HashMap<Vec<Vec<u8>>, Known>>,
+}
+
+impl fmt::Debug for Relaying {
+    /// Who may relay, without the anchors, the nonces and the callers held.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Relaying")
+            .field("relay", &self.relay)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A browser's verified caller and until when its path is valid.
@@ -120,6 +130,7 @@ impl Relaying {
             known.clear();
         }
         known.insert(chain.to_vec(), verified.clone());
+        drop(known);
         Ok(verified)
     }
 }
@@ -194,6 +205,7 @@ pub fn vouch(
             through: through.to_string(),
         },
     );
+    drop(held);
     Ok(handle)
 }
 
@@ -212,24 +224,26 @@ pub fn proven(
         held.remove(&handle);
         return None;
     }
-    (caller.through == through).then(|| {
+    let theirs = (caller.through == through).then(|| {
         let presented = caller.presented.clone();
         (caller.identity.clone(), caller.role, presented)
-    })
+    });
+    drop(held);
+    theirs
 }
 
 /// Let the node's `handle` go, where `through` is the account it was
 /// vouched for: whether it was.
 pub fn unvouch(relaying: &Relaying, handle: u64, through: &str) -> bool {
     let mut held = relaying.held();
-    if held
+    let theirs = held
         .get(&handle)
-        .is_some_and(|caller| caller.through == through)
-    {
+        .is_some_and(|caller| caller.through == through);
+    if theirs {
         held.remove(&handle);
-        return true;
     }
-    false
+    drop(held);
+    theirs
 }
 
 /// The answer to a relay's `Nonces` — `{"count", "listener": <base64>}`,
@@ -266,15 +280,13 @@ pub fn vouched_for(relaying: &Relaying, through: &str, message: &Value, grants: 
         .and_then(|text| {
             codec::base64::decode(text).map_err(|failed| format!("REFUSED. {failed}"))
         });
+    // A nonce that is no hexadecimal is no nonce, and binds nothing.
     let nonces: Vec<Vec<u8>> = message["nonces"]
         .as_array()
-        .map(|listed| {
-            listed
-                .iter()
-                .filter_map(|one| one.as_str().and_then(|hex| codec::hex::decode(hex).ok()))
-                .collect()
-        })
-        .unwrap_or_default();
+        .into_iter()
+        .flatten()
+        .filter_map(|one| one.as_str().and_then(|hex| codec::hex::decode(hex).ok()))
+        .collect();
     let proved = transcript.and_then(|transcript| {
         crate::plane::possessed::possessed(relaying, through, &transcript, &nonces)
     });
@@ -296,6 +308,7 @@ mod tests {
     use super::*;
     use crate::fixture::Authority;
     use crate::plane::fresh::WITHIN;
+    use std::assert_matches;
     use std::time::Duration;
     use xcore::clock::Stepped;
 
@@ -333,7 +346,7 @@ mod tests {
         let grants = Grants::listed([&nobody, &alice, &nobody]);
         let handle = vouch(&relaying, "HOST\\gui", &[leaf], &grants).expect("vouched");
         let (caller, role, presented) = proven(&relaying, handle, "HOST\\gui").expect("the caller");
-        assert!(presented.certificate().is_some(), "what it proved is kept");
+        assert_matches!(presented.certificate(), Some(_), "what it proved is kept");
         assert!(caller.value.contains("alice"), "{}", caller.value);
         assert_eq!(role, Some(Role::Operator));
         let (other, _, _) = authority.pem("bob");
@@ -343,17 +356,19 @@ mod tests {
             proven(&relaying, bob, "HOST\\gui").map(|(_, role, _)| role),
             Some(None)
         );
-        assert!(
-            proven(&relaying, handle, "HOST\\other").is_none(),
+        assert_matches!(
+            proven(&relaying, handle, "HOST\\other"),
+            None,
             "another account's is no one"
         );
-        assert!(
-            proven(&relaying, handle ^ 1, "HOST\\gui").is_none(),
+        assert_matches!(
+            proven(&relaying, handle ^ 1, "HOST\\gui"),
+            None,
             "a forged handle is no one"
         );
         assert!(!unvouch(&relaying, handle, "HOST\\other"));
         assert!(unvouch(&relaying, handle, "HOST\\gui"));
-        assert!(proven(&relaying, handle, "HOST\\gui").is_none(), "let go");
+        assert_matches!(proven(&relaying, handle, "HOST\\gui"), None, "let go");
 
         let stranger = Authority::new();
         let (theirs, _, _) = stranger.pem("mallory");
@@ -361,7 +376,10 @@ mod tests {
         let refused =
             vouch(&relaying, "HOST\\gui", &[leaf], &grants).expect_err("not under the anchors");
         assert!(refused.starts_with("REFUSED. The certificate"), "{refused}");
-        assert!(Relaying::new(Vec::new(), "", Arc::new(Stepped::default())).is_err());
+        assert_matches!(
+            Relaying::new(Vec::new(), "", Arc::new(Stepped::default())),
+            Err(_)
+        );
     }
 
     #[test]

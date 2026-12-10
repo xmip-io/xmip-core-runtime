@@ -35,12 +35,21 @@ pub struct Followed {
     rest: Duration,
 }
 
+impl std::fmt::Debug for Followed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Followed")
+            .field("bound", &self.bound)
+            .field("rest", &self.rest)
+            .finish_non_exhaustive()
+    }
+}
+
 /// What was read of the members last, why the last try failed, and why its
 /// start was refused, where Xmip Storage refused it.
 #[derive(Default)]
 struct Known {
     written: bool,
-    members: Arc<Vec<MemberRecord>>,
+    members: Arc<[MemberRecord]>,
     problem: Option<String>,
     refused: Option<String>,
 }
@@ -89,7 +98,7 @@ impl Followed {
     /// The members as last read: each node's latest row, running or
     /// stopped in order; none before the node's row was written.
     #[must_use]
-    pub fn rows(&self) -> Arc<Vec<MemberRecord>> {
+    pub fn rows(&self) -> Arc<[MemberRecord]> {
         Arc::clone(&self.known.locked().members)
     }
 
@@ -124,6 +133,7 @@ impl Followed {
                     let mut known = self.known.locked();
                     known.written = true;
                     known.problem = None;
+                    drop(known);
                     break;
                 }
                 Err(PersistError::Superseded { latest, reason }) => {
@@ -205,7 +215,7 @@ impl Followed {
     fn took(&self, members: Vec<MemberRecord>) {
         {
             let mut known = self.known.locked();
-            known.members = Arc::new(members);
+            known.members = Arc::from(members);
             known.problem = None;
         }
         self.read.raise();

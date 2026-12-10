@@ -66,7 +66,7 @@ fn drained(carried: Carried) -> Drained {
         Ok(())
     }));
     let mut sending = sender(node(), far, out(|_| {}));
-    sending.tuning.send_scan = Duration::from_secs(600);
+    sending.tuning.send_scan = Duration::from_mins(10);
     let subscriptions = onward();
     let runs = (sending, Vec::new());
     on_working_node(

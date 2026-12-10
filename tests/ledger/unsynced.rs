@@ -8,6 +8,7 @@
 //! amendment 2026-10-20: the write-ahead log is written to its file by a
 //! sync).
 
+use std::assert_matches;
 use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
@@ -43,7 +44,7 @@ fn entries(engine: &dyn Engine) -> usize {
 /// the runtime database holds then; every sync held from there, and a
 /// second Stream received until its Publication is answered and its sync
 /// waits, said with how many it holds then; then it waits to be killed.
-pub fn answered_until_killed(place: &Path) {
+pub(crate) fn answered_until_killed(place: &Path) {
     std::fs::create_dir_all(place).expect("its directory");
     let hooks = Arc::new(Hooks::default());
     let runtime = RocksDb::open(&place.join("runtime")).expect("the runtime database");
@@ -113,8 +114,9 @@ fn a_receive_killed_between_its_answer_and_its_sync_leaves_exactly_what_was_dura
     );
     drop(runtime);
     let node = test_node(&place);
-    assert!(
-        node.read_message(message).expect("read").is_some(),
+    assert_matches!(
+        node.read_message(message).expect("read"),
+        Some(_),
         "the Message durable before is there"
     );
     drop(node);

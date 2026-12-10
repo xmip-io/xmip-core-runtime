@@ -8,6 +8,7 @@
 //! - a record the unit refuses throws `record-refused`, naming the record,
 //!   which the design's error boundary catches.
 
+use std::assert_matches;
 use std::sync::Arc;
 
 use expression::Expression;
@@ -131,7 +132,11 @@ fn a_message_is_split_a_record_a_message_each_published_in_the_order_of_its_reco
         published_to(&storage, "Lines"),
         vec![vec!["one"], vec!["two"], vec!["three"]]
     );
-    assert!(published_to(&storage, "Refused").is_empty());
+    assert_matches!(
+        published_to(&storage, "Refused").as_slice(),
+        [],
+        "none refused"
+    );
 }
 
 #[test]

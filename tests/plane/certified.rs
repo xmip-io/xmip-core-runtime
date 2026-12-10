@@ -14,7 +14,11 @@ use xmip_core_runtime::plane::{Board, Grants, Listener, Remote};
 
 /// A node's listener over `board` on a loopback port, each caller holding
 /// the role `grants` grants it, and the file its audit is kept in.
-pub fn node(authority: &Authority, board: &Arc<Board>, grants: Grants) -> (Listener, PathBuf) {
+pub(crate) fn node(
+    authority: &Authority,
+    board: &Arc<Board>,
+    grants: Grants,
+) -> (Listener, PathBuf) {
     let sink = FileSink::new(&*authority.directory);
     let audited = sink.path();
     let audit = ProgramAudit::new("plane-test", Some(sink));
@@ -32,12 +36,12 @@ pub fn node(authority: &Authority, board: &Arc<Board>, grants: Grants) -> (Liste
 }
 
 /// A surface on `listener`, as `surface` of `authority`.
-pub fn remote(authority: &Authority, listener: &Listener) -> Remote {
+pub(crate) fn remote(authority: &Authority, listener: &Listener) -> Remote {
     remote_as(authority, listener, "surface")
 }
 
 /// A surface on `listener`, as `name` of `authority`.
-pub fn remote_as(authority: &Authority, listener: &Listener, name: &str) -> Remote {
+pub(crate) fn remote_as(authority: &Authority, listener: &Listener, name: &str) -> Remote {
     let address = listener.address();
     Remote::retrying(
         &address,

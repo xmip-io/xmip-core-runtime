@@ -183,6 +183,18 @@ pub struct Running {
     libraries: Option<crate::library::Libraries>,
 }
 
+impl fmt::Debug for Running {
+    /// Which node of which cluster, and which start of it, without what it
+    /// runs.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Running")
+            .field("cluster", &self.cluster)
+            .field("node", &self.node)
+            .field("process", &self.process)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Running {
     /// The cluster the node belongs to, `service.cluster_name`.
     #[must_use]
@@ -196,11 +208,7 @@ impl Running {
     #[must_use]
     pub fn naming(&self) -> observe::Naming {
         observe::Naming {
-            short_name: self
-                .short_name
-                .as_ref()
-                .map(ToString::to_string)
-                .unwrap_or_default(),
+            short_name: self.short_name.as_ref().map_or_default(ToString::to_string),
             ..observe::Naming::default()
         }
     }
@@ -364,7 +372,7 @@ pub fn origin(program: Option<&ProgramAudit>, node: &str) -> Origin {
         location: Some(node.to_string()),
         ..program.map_or_else(
             || Origin::here(env!("CARGO_PKG_NAME")),
-            |audit| audit.origin(),
+            ProgramAudit::origin,
         )
     }
 }

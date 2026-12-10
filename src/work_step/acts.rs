@@ -246,8 +246,9 @@ pub(super) fn publish(
     let places = crate::sequence::places(cluster, runtime.sends, &mut opened, &promoted)?;
     made.holds.extend(places);
     let holding = pickup.holding(&opened, || body.to_vec());
-    made.holds.extend(holding.holds().iter().cloned());
-    for (journey, to) in holding.departing(&opened) {
+    let departing = holding.departing(&opened);
+    made.holds.extend(holding.into_holds());
+    for (journey, to) in departing {
         made.holds.push(Hold {
             queue: runtime.send.queue(to),
             journey: journey.journey_id(),

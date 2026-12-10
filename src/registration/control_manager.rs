@@ -10,8 +10,9 @@
 //! The handler only says a stop arrived, and who asked; the drain is the
 //! program's, the same one a console's Ctrl+C and a Unix SIGTERM reach.
 
+use std::fmt;
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use windows_service::service::{
@@ -21,6 +22,8 @@ use windows_service::service_control_handler::{
     self, ServiceControlHandlerResult, ServiceStatusHandle,
 };
 use windows_service::service_dispatcher;
+use xcore::lock::Locked;
+use xcore::told::told;
 
 /// What a program does when the manager asks it to stop: told who asked,
 /// "the Service Control Manager" or "the system shutting down".
@@ -38,7 +41,7 @@ struct Given {
     serving: Serving,
 }
 
-static GIVEN: OnceLock<Mutex<Option<Given>>> = OnceLock::new();
+static GIVEN: Mutex<Option<Given>> = Mutex::new(None);
 static ENDED: OnceLock<Result<u8, String>> = OnceLock::new();
 
 /// How long the manager is told a start or a drain may take before it hears
@@ -59,29 +62,40 @@ pub fn run(name: &str, stopping: Stopping, serving: Serving) -> Result<u8, Strin
         stopping,
         serving,
     };
-    *GIVEN
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = Some(given);
+    *GIVEN.locked() = Some(given);
     service_dispatcher::start(name, service_main)
         .map_err(|error| format!("the Service Control Manager did not start it ({error})"))?;
     ENDED.get().cloned().unwrap_or(Ok(0))
 }
 
 /// The service's main, as the dispatcher calls it. The arguments a start
-/// passes are not read: the program is what its own command line said.
+/// passes are not read: the program is what its own command line said. A
+/// panic in the program is caught here, at the C boundary, and ends the
+/// service with an error that says so.
 extern "system" fn service_main(_count: u32, _arguments: *mut *mut u16) {
-    let given = GIVEN
-        .get()
-        .and_then(|given| given.lock().unwrap_or_else(PoisonError::into_inner).take());
+    let given = GIVEN.locked().take();
     if let Some(given) = given {
-        let _ = ENDED.set(serve(given));
+        let ended = abi::guarded(Err("the service's program panicked".to_string()), || {
+            serve(given)
+        });
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "the dispatcher calls a service's main once a process, and \
+                      GIVEN was taken above, so ENDED is set here once"
+        )]
+        let _ = ENDED.set(ended);
     }
 }
 
 /// What the service says to the manager while it runs.
 pub struct Reporter {
     status: ServiceStatusHandle,
+}
+
+impl fmt::Debug for Reporter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Reporter").finish_non_exhaustive()
+    }
 }
 
 impl Reporter {
@@ -110,9 +124,10 @@ impl Reporter {
             wait_hint: WAIT,
             process_id: None,
         });
-        if let Err(error) = reported {
-            eprintln!("could not report {state:?} to the Service Control Manager: {error}");
-        }
+        told(
+            reported,
+            &format!("could not report {state:?} to the Service Control Manager"),
+        );
     }
 }
 
@@ -153,8 +168,11 @@ fn answer(control: ServiceControl, stop: &Sender<&'static str>) -> ServiceContro
         ServiceControl::Interrogate => return ServiceControlHandlerResult::NoError,
         _ => return ServiceControlHandlerResult::NotImplemented,
     };
-    // The receiver is gone only once the program has drained; a stop then
-    // asks for nothing.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the receiver is gone only once the program has drained; a stop \
+                  then asks for nothing"
+    )]
     let _ = stop.send(by);
     ServiceControlHandlerResult::NoError
 }
@@ -175,7 +193,7 @@ mod tests {
             assert_matches!(answer(control, &stop), ServiceControlHandlerResult::NoError);
             assert_eq!(stops.try_recv(), Ok(by));
         }
-        assert!(stops.try_recv().is_err(), "one stop per control");
+        assert_matches!(stops.try_recv(), Err(_), "one stop per control");
     }
 
     #[test]
@@ -190,7 +208,7 @@ mod tests {
             answer(ServiceControl::Pause, &stop),
             ServiceControlHandlerResult::NotImplemented
         );
-        assert!(stops.try_recv().is_err());
+        assert_matches!(stops.try_recv(), Err(_));
     }
 
     #[test]

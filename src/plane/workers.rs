@@ -12,8 +12,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+use xcore::ending::Ends;
 use xcore::lock::Locked;
 
 /// What a connection's thread runs.
@@ -28,7 +29,7 @@ pub(crate) struct Workers {
     name: &'static str,
     /// Each waiting thread, by what hands it its next connection.
     idle: Mutex<Vec<Sender<Work>>>,
-    threads: Mutex<Vec<JoinHandle<()>>>,
+    threads: Mutex<Vec<Ends<()>>>,
     stopped: AtomicBool,
 }
 
@@ -66,14 +67,12 @@ impl Workers {
             None => work,
         };
         let workers = Arc::clone(self);
-        let Ok(thread) = std::thread::Builder::new()
-            .name(self.name.to_string())
-            .spawn(move || workers.answering(work))
-        else {
+        let named = std::thread::Builder::new().name(self.name.to_string());
+        let Ok(thread) = Ends::spawn(named, move || workers.answering(work)) else {
             return false;
         };
         let mut threads = self.threads.locked();
-        threads.retain(|thread| !thread.is_finished());
+        threads.retain(|thread| !thread.ended());
         threads.push(thread);
         true
     }
@@ -108,12 +107,7 @@ impl Workers {
         let threads = std::mem::take(&mut *self.threads.locked());
         let until = Instant::now() + within;
         for thread in threads {
-            while !thread.is_finished() && Instant::now() < until {
-                std::thread::sleep(Duration::from_micros(200));
-            }
-            if thread.is_finished() {
-                let _ = thread.join();
-            }
+            thread.joined_by(until, self.name);
         }
     }
 }

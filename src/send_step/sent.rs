@@ -36,7 +36,7 @@ pub(super) fn take<'env>(
     pool.run(Box::new(move || {
         let mut taking = Taking {
             runtime,
-            spot: Some(unclaimed.spot().clone()),
+            spot: Some(unclaimed.spot()),
             untaken: Untaken::Unanswered,
         };
         match claimed::take(runtime, &unclaimed) {
@@ -98,7 +98,7 @@ fn passed<'env>(
     let next = sending
         .departure
         .take()
-        .and_then(|departure| runtime.send.settle(settled, departure, ended));
+        .and_then(|departure| runtime.send.settle(settled, &departure, &ended));
     // A Message of a Stream that holds a sequence has ended its Journey: what waits
     // behind it in either step may go on now (`crate::sequence`).
     if closed {
@@ -133,19 +133,19 @@ fn beside_or_behind(runtime: &Runtime<'_>, sending: &mut Sending<'_>) -> Option<
     }
 }
 
-/// A Message a scan found, being claimed on a send thread: its place given
-/// back unless it was claimed and owned, however the claim ended — as
-/// unanswered where it panicked.
-struct Taking<'env> {
+/// A Message a scan found, being claimed on a send thread: its place,
+/// borrowed from what the scan found, given back unless it was claimed and
+/// owned, however the claim ended — as unanswered where it panicked.
+struct Taking<'env, 'found> {
     runtime: &'env Runtime<'env>,
-    spot: Option<Spot>,
+    spot: Option<&'found Spot>,
     untaken: Untaken,
 }
 
-impl Drop for Taking<'_> {
+impl Drop for Taking<'_, '_> {
     fn drop(&mut self) {
         if let Some(spot) = self.spot.take() {
-            self.runtime.send.untake(&spot, self.untaken);
+            self.runtime.send.untake(spot, self.untaken);
         }
     }
 }
@@ -169,7 +169,7 @@ impl Drop for Sending<'_> {
         };
         let why = "its send thread panicked before its hand-on was written";
         let ended = abandoned(self.runtime, &mut departure, why);
-        if let Some(next) = self.runtime.send.settle(self.settled, departure, ended) {
+        if let Some(next) = self.runtime.send.settle(self.settled, &departure, &ended) {
             self.runtime.send.hand_back(next);
         }
     }

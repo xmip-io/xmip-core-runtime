@@ -4,7 +4,7 @@
 //! 2026-10-12; ADR-0063), on the node's local endpoint, a named pipe or a
 //! Unix domain socket, from its own (ADR-0014, amendment 2026-10-13;
 //! ADR-0052, amendment 2026-10-05). Every .NET surface operates a node
-//! this way, on its machine and elsewhere alike. SignalR stays
+//! this way, on its machine and elsewhere alike. `SignalR` stays
 //! between a web host and the browser it serves, and running a command on
 //! another machine stays shell remoting (ADR-0014 clause 6).
 //!

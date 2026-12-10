@@ -2,6 +2,7 @@
 //! Correlations it follows read from the cluster's, the names its
 //! decisions and its keys read compiled once, and its queue.
 
+use std::fmt;
 use std::sync::Arc;
 
 use journey::Journey;
@@ -51,6 +52,7 @@ pub struct Thrown {
 pub const NO_UNIT: &str = "no-unit";
 
 /// No unit at all: every call throws [`NO_UNIT`].
+#[derive(Debug)]
 pub struct NoUnits;
 
 impl NoUnits {
@@ -88,6 +90,15 @@ pub struct Running {
     /// Its queue in the Ledger.
     pub queue: u128,
     pub units: Arc<dyn WorkUnits>,
+}
+
+impl fmt::Debug for Running {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Running")
+            .field("name", &self.name)
+            .field("queue", &self.queue)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Running {

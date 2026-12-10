@@ -32,6 +32,6 @@ pub(super) fn step_tuned(tuning: &Tuning) -> SendStep {
     );
     let cluster = configure::fixture::test_cluster();
     let node = cluster.node_scope(0);
-    let told = (None, Arc::new(xcore::SystemClock) as _);
-    SendStep::new((&cluster.scope(), &node), storage, tuning, told)
+    let clock: Arc<dyn xcore::Clock> = Arc::new(xcore::SystemClock);
+    SendStep::new((&cluster.scope(), &node), storage, tuning, (None, clock))
 }

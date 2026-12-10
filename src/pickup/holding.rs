@@ -26,6 +26,13 @@ impl Holding {
         &self.holds
     }
 
+    /// What the Publication keeps, moved out where nothing counts them
+    /// after: never copied.
+    #[must_use]
+    pub fn into_holds(self) -> Vec<Hold> {
+        self.holds
+    }
+
     /// Of the Journeys a Publication `opened`, those whose Message no
     /// Subscription holds, each with where it leads: what goes on to be sent now.
     #[must_use]
@@ -59,10 +66,9 @@ impl Pickup {
         body: impl FnOnce() -> Vec<u8>,
         every: bool,
     ) -> Holding {
-        let state = self.lock();
         let mut holding = Holding::default();
-        let mut body = Some(body);
-        let mut kept = Vec::new();
+        let mut queued = Vec::new();
+        let state = self.lock();
         for Opened {
             journey,
             subscription,
@@ -78,15 +84,20 @@ impl Pickup {
                 holding.picked.push(index);
                 continue;
             }
-            if let Some(body) = body.take() {
-                kept = body();
-            }
-            holding.holds.push(Hold {
-                queue: entry.queue,
-                journey: journey.journey_id(),
-                body: kept.clone(),
-            });
+            queued.push((entry.queue, journey.journey_id()));
             holding.held.push((index, name.to_string()));
+        }
+        drop(state);
+        if !queued.is_empty() {
+            let kept = body();
+            holding.holds = queued
+                .into_iter()
+                .map(|(queue, journey)| Hold {
+                    queue,
+                    journey,
+                    body: kept.clone(),
+                })
+                .collect();
         }
         holding
     }
@@ -108,6 +119,7 @@ impl Pickup {
                 woken = true;
             }
         }
+        drop(state);
         if woken {
             self.wake.notify_all();
         }

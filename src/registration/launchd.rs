@@ -3,7 +3,9 @@
 //! Pure, as the rest of `registration` is; applying it is the installer's
 //! (`xmip-service --install`).
 
-use super::ServiceDefinition;
+use std::fmt;
+
+use super::{Lines, ServiceDefinition};
 use crate::plane::local::{MACOS_FOLDER, MACOS_SOCKET_PATH, own_folder};
 
 /// The launchd daemon that makes the node's folder, named as the local
@@ -30,9 +32,7 @@ pub fn launchd_run_directory(definition: &ServiceDefinition) -> Result<String, S
     let owner = definition
         .service_identity
         .as_deref()
-        .map_or(String::new(), |user| {
-            format!(" &amp;&amp; chown {user} {folder}")
-        });
+        .map_or_default(|user| format!(" &amp;&amp; chown {user} {folder}"));
     Ok(format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <plist version=\"1.0\">\n\
@@ -61,14 +61,12 @@ pub fn launchd_run_directory(definition: &ServiceDefinition) -> Result<String, S
 /// throttle interval, until an operator fixes its configuration.
 #[must_use]
 pub fn launchd_plist(definition: &ServiceDefinition) -> String {
-    let mut arguments = String::new();
-
-    arguments.push_str(&format!("\t\t<string>{}</string>\n", definition.executable));
-
-    for argument in &definition.arguments {
-        arguments.push_str(&format!("\t\t<string>{argument}</string>\n"));
-    }
-
+    let arguments = Lines(
+        &definition.arguments,
+        |argument: &String, f: &mut fmt::Formatter<'_>| {
+            writeln!(f, "\t\t<string>{argument}</string>")
+        },
+    );
     let identity = match &definition.service_identity {
         Some(user) => format!("\t<key>UserName</key>\n\t<string>{user}</string>\n"),
         None => String::new(),
@@ -76,11 +74,12 @@ pub fn launchd_plist(definition: &ServiceDefinition) -> String {
     let environment = if definition.environment.is_empty() {
         String::new()
     } else {
-        let pairs: String = definition
-            .environment
-            .iter()
-            .map(|(name, value)| format!("\t\t<key>{name}</key>\n\t\t<string>{value}</string>\n"))
-            .collect();
+        let pairs = Lines(
+            &definition.environment,
+            |(name, value): &(String, String), f: &mut fmt::Formatter<'_>| {
+                writeln!(f, "\t\t<key>{name}</key>\n\t\t<string>{value}</string>")
+            },
+        );
         format!("\t<key>EnvironmentVariables</key>\n\t<dict>\n{pairs}\t</dict>\n")
     };
 
@@ -91,7 +90,9 @@ pub fn launchd_plist(definition: &ServiceDefinition) -> String {
          \t<key>Label</key>\n\
          \t<string>{name}</string>\n\
          \t<key>ProgramArguments</key>\n\
-         \t<array>\n{arguments}\t</array>\n\
+         \t<array>\n\
+         \t\t<string>{executable}</string>\n\
+         {arguments}\t</array>\n\
          \t<key>WorkingDirectory</key>\n\
          \t<string>{working}</string>\n\
          {identity}\
@@ -106,6 +107,7 @@ pub fn launchd_plist(definition: &ServiceDefinition) -> String {
          </dict>\n\
          </plist>\n",
         name = definition.name,
+        executable = definition.executable,
         arguments = arguments,
         working = definition.working_directory,
         identity = identity,

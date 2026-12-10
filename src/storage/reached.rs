@@ -35,6 +35,14 @@ pub struct Reached {
     pub(super) serving: Mutex<Option<StorageServer>>,
 }
 
+impl std::fmt::Debug for Reached {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Reached")
+            .field("chunk", &self.chunk)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Reached {
     /// Xmip Storage.
     #[must_use]
@@ -153,17 +161,12 @@ impl Reached {
     #[must_use]
     pub fn said(&self) -> String {
         let (_, what) = self.standing();
-        let serving = self
-            .serving
-            .locked()
-            .as_ref()
-            .map_or_else(String::new, |server| {
-                let refusing = server
-                    .refusing()
-                    .map(|refusing| format!(" ({refusing})"))
-                    .unwrap_or_default();
-                format!(", serving the others at {}{refusing}", server.address())
-            });
+        let serving = self.serving.locked().as_ref().map_or_default(|server| {
+            let refusing = server
+                .refusing()
+                .map_or_default(|refusing| format!(" ({refusing})"));
+            format!(", serving the others at {}{refusing}", server.address())
+        });
         format!(
             "{what}{serving}, Streams in chunks of {} KiB",
             self.chunk / 1024
@@ -194,7 +197,7 @@ impl Reached {
     pub fn versions(&self) -> Vec<DatabaseVersion> {
         match &self.behind {
             Behind::Alone(_, versions) => versions.to_vec(),
-            Behind::Several(node) => node.versions().map(|v| v.to_vec()).unwrap_or_default(),
+            Behind::Several(node) => node.versions().map_or_default(|v| v.to_vec()),
             Behind::Given | Behind::Reaching(_) => Vec::new(),
         }
     }

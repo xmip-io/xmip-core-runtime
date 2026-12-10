@@ -10,16 +10,16 @@
 //!   never lost.
 
 use std::sync::{Arc, Mutex};
-use xcore::lock::Locked;
 
 use persist::storage::XmipStorage;
 use xcore::JourneyId;
+use xcore::lock::Locked;
 use xmip_core_runtime::fixture::FarEnd;
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::{ReceiveCycle, carry};
 use xmip_core_runtime::send_step::{Departure, Ended, dispatch};
 
-use super::child_process::ChildProcess;
+use super::child_process::{ChildProcess, held_until_killed};
 use super::receive_cycle::{node, on_node};
 use super::sending::{dispatching, onward, order, out, sender};
 use super::{STARTED, directory, say, test_node};
@@ -42,7 +42,7 @@ pub(super) fn receive_saying(
 
 /// The child that publishes, claiming each Message for its own send, and
 /// is killed before it sends any: it never dispatches.
-pub fn publish_until_killed(storage: &Arc<dyn XmipStorage>) {
+pub(crate) fn publish_until_killed(storage: &Arc<dyn XmipStorage>) {
     let (far, _) = FarEnd::answering(Box::new(|_| Ok(())));
     let sending = sender(node(), far, out(|_| {}));
     on_node(storage, (CHUNK, &onward()), sending, receive_saying);
@@ -50,12 +50,10 @@ pub fn publish_until_killed(storage: &Arc<dyn XmipStorage>) {
 
 /// The child that sends, its far end taking each Stream and never
 /// answering, killed mid-send.
-pub fn send_until_killed(storage: &Arc<dyn XmipStorage>) {
+pub(crate) fn send_until_killed(storage: &Arc<dyn XmipStorage>) {
     let (far, _) = FarEnd::answering(Box::new(|bytes| {
         say(&format!("sending {}", String::from_utf8_lossy(bytes)));
-        loop {
-            std::thread::park();
-        }
+        held_until_killed()
     }));
     let sending = sender(node(), far, out(|_| {}));
     on_node(
@@ -89,7 +87,7 @@ pub(super) fn every_acknowledged(
     let mut all = first;
     all.extend(
         said.iter()
-            .filter_map(|line| line.find("received ").map(|at| &line[at + 9..]))
+            .filter_map(|line| line.split_once("received ").map(|(_, said)| said))
             .map(acknowledged),
     );
     all

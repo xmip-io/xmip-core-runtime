@@ -19,11 +19,12 @@
 //! write unsafe code here: the entrypoints they link.
 
 use std::path::Path;
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use abi::ffi::{CreateModuleFn, status};
 use abi::{ModuleDescriptor, validate_module_abi};
 use libloading::Library;
+use xcore::lock::Locked;
 
 use crate::ffi::host_table::Heard;
 use crate::ffi::loaded_module::LoadedModule;
@@ -70,7 +71,7 @@ impl Probed {
 pub fn probe(path: &Path) -> Probed {
     match LoadedModule::resolved(path) {
         Err(unloadable) => Probed {
-            unloadable,
+            unloadable: unloadable.to_string(),
             status: status::NOT_FOUND,
             ..Probed::default()
         },
@@ -101,7 +102,9 @@ fn asked(path: &Path, create: CreateModuleFn, library: Option<Library>) -> Probe
             let descriptor = loaded.descriptor().clone();
             Probed {
                 status: status::OK,
-                refusal: validate_module_abi(&descriptor).err().unwrap_or_default(),
+                refusal: validate_module_abi(&descriptor)
+                    .err()
+                    .map_or_default(|refusal| refusal.to_string()),
                 last_error: loaded.last_error(),
                 descriptor: Some(descriptor),
                 ..Probed::default()
@@ -109,12 +112,18 @@ fn asked(path: &Path, create: CreateModuleFn, library: Option<Library>) -> Probe
         }
     };
 
-    probed.log = heard.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    // The instance is gone and nothing logs into `heard` any more: its lines
+    // are taken, not copied.
+    probed.log = std::mem::take(&mut *heard.locked());
     probed
 }
 
 #[cfg(test)]
-#[allow(unsafe_code)]
+#[expect(
+    unsafe_code,
+    reason = "the entrypoints the probe's tests link, the far side of the \
+              boundary"
+)]
 mod tests {
     use std::ffi::c_void;
 
@@ -127,12 +136,12 @@ mod tests {
         abi_version: u32,
         provider: &'static str,
         standard: &'static str,
-    ) -> WireDescriptor {
+    ) -> WireDescriptor<'static> {
         WireDescriptor {
             abi_version,
-            provider: Str::from_static(provider),
-            module: Str::from_static("contract"),
-            standard: Str::from_static(standard),
+            provider: Str::new(provider),
+            module: Str::new("contract"),
+            standard: Str::new(standard),
             trait_major: 1,
             trait_minor: 0,
             module_major: 0,
@@ -141,8 +150,8 @@ mod tests {
         }
     }
 
-    unsafe extern "C" fn said(_state: *mut c_void) -> Str {
-        Str::from_static("nothing failed yet")
+    unsafe extern "C" fn said(_state: *mut c_void) -> Str<'static> {
+        Str::new("nothing failed yet")
     }
 
     unsafe extern "C" fn gone(_state: *mut c_void) {}
@@ -151,19 +160,19 @@ mod tests {
     ///
     /// # Safety
     /// As the header's entrypoint: `host` and `out` valid for the call.
-    unsafe fn create(host: *const Host, out: *mut Module, wire: WireDescriptor) -> i32 {
-        // SAFETY: the host passes a table that outlives the module, and
-        // `out` is the host's to fill.
+    unsafe fn create(
+        host: *const Host<'_>,
+        out: *mut Module<'_>,
+        wire: WireDescriptor<'static>,
+    ) -> i32 {
+        // SAFETY: the host passes a table that outlives the module.
+        let host = unsafe { &*host };
+        if let Some(log) = host.log {
+            // SAFETY: the host's own callback, with its own `ctx`.
+            unsafe { log(host.ctx, 3, Str::new("probe"), Str::new("created")) };
+        }
+        // SAFETY: `out` is the host's to fill.
         unsafe {
-            let host = &*host;
-            if let Some(log) = host.log {
-                log(
-                    host.ctx,
-                    3,
-                    Str::from_static("probe"),
-                    Str::from_static("created"),
-                );
-            }
             *out = Module {
                 descriptor: wire,
                 state: std::ptr::null_mut(),
@@ -175,33 +184,27 @@ mod tests {
         status::OK
     }
 
-    unsafe extern "C" fn conforming(host: *const Host, out: *mut Module) -> i32 {
+    unsafe extern "C" fn conforming(host: *const Host<'_>, out: *mut Module<'_>) -> i32 {
         // SAFETY: passed on whole from the host.
         unsafe { create(host, out, descriptor(XMIP_ABI_VERSION, "core", "rust")) }
     }
 
-    unsafe extern "C" fn nameless(host: *const Host, out: *mut Module) -> i32 {
+    unsafe extern "C" fn nameless(host: *const Host<'_>, out: *mut Module<'_>) -> i32 {
         // SAFETY: passed on whole from the host.
         unsafe { create(host, out, descriptor(XMIP_ABI_VERSION, "example", "")) }
     }
 
-    unsafe extern "C" fn foreign(host: *const Host, out: *mut Module) -> i32 {
+    unsafe extern "C" fn foreign(host: *const Host<'_>, out: *mut Module<'_>) -> i32 {
         // SAFETY: passed on whole from the host.
         unsafe { create(host, out, descriptor(XMIP_ABI_VERSION + 1, "core", "rust")) }
     }
 
-    unsafe extern "C" fn refusing(host: *const Host, _out: *mut Module) -> i32 {
+    unsafe extern "C" fn refusing(host: *const Host<'_>, _out: *mut Module<'_>) -> i32 {
         // SAFETY: the host passes a table valid for the call.
-        unsafe {
-            let host = &*host;
-            if let Some(log) = host.log {
-                log(
-                    host.ctx,
-                    2,
-                    Str::from_static("probe"),
-                    Str::from_static("no"),
-                );
-            }
+        let host = unsafe { &*host };
+        if let Some(log) = host.log {
+            // SAFETY: the host's own callback, with its own `ctx`.
+            unsafe { log(host.ctx, 2, Str::new("probe"), Str::new("no")) };
         }
         status::UNSUPPORTED
     }
@@ -248,7 +251,7 @@ mod tests {
         // Header section 4: empty only when provider is core. The rule the
         // .NET probe kept until 2026-11-17 refused the first and took the
         // second.
-        assert!(linked(conforming).refusal.is_empty());
+        assert_eq!(linked(conforming).refusal, "");
 
         let refusal = linked(nameless).refusal;
 

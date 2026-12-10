@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use persist::storage::XmipStorage;
 use xmip_core_runtime::work_step::{Turned, dispatch, turn_due};
 
-use super::child_process::ChildProcess;
+use super::child_process::{ChildProcess, held_until_killed};
 use super::sending::memory;
 use super::work_design::{carried, published, working};
 use super::{STARTED, directory, say, test_node};
@@ -101,7 +101,7 @@ fn two_clients_carried_at_once_never_see_one_of_their_messages_overtake_another(
 
 /// The child that carries a client's first two Messages, takes their
 /// turns, says so, and waits to be killed with its Instance mid-Batch.
-pub fn work_until_killed(storage: &Arc<dyn XmipStorage>) {
+pub(crate) fn work_until_killed(storage: &Arc<dyn XmipStorage>) {
     working(storage, |runtime, pickup, gate| {
         for number in 0..2 {
             carried(runtime, pickup, gate, "A", number);
@@ -112,9 +112,7 @@ pub fn work_until_killed(storage: &Arc<dyn XmipStorage>) {
             );
         }
         say("waiting");
-        loop {
-            std::thread::park();
-        }
+        held_until_killed()
     });
 }
 

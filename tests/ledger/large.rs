@@ -12,6 +12,7 @@
 //!   nothing else, it is a Dead Message saying why, its sender told it was
 //!   taken.
 
+use std::assert_matches;
 use std::io::Cursor;
 
 use receive::ReceivedStream;
@@ -86,12 +87,14 @@ fn a_large_message_no_destination_takes_is_a_dead_message_saying_why() {
     );
     assert_eq!(routing.declines(), vec![("onward", why.as_str())]);
 
-    assert!(
-        matches!(routed(true, chunk + 1), Arrived::Routed { .. }),
+    assert_matches!(
+        routed(true, chunk + 1),
+        Arrived::Routed { .. },
         "a Send Port that takes large Messages takes it"
     );
-    assert!(
-        matches!(routed(false, chunk), Arrived::Routed { .. }),
+    assert_matches!(
+        routed(false, chunk),
+        Arrived::Routed { .. },
         "at the ceiling it is no large Message"
     );
 }

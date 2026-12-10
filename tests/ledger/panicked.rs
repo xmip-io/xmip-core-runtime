@@ -9,6 +9,7 @@ use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
+use xcore::lock::Locked;
 
 use transport::{Acknowledgement, Arrivals, Directions, Transport, Verdict};
 use xmip_core_runtime::ledger::CHUNK;
@@ -22,6 +23,10 @@ use super::{directory, test_node};
 struct Panics;
 
 impl Read for Panics {
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "a read that panics is the defect this test carries"
+    )]
     fn read(&mut self, _into: &mut [u8]) -> std::io::Result<usize> {
         panic!("a carry that panics");
     }
@@ -57,7 +62,7 @@ impl Transport for Once {
         }
         let told = Arc::clone(&self.told);
         let acknowledgement = Acknowledgement::deferred(move |verdict| {
-            told.lock().expect("the far end").push(verdict);
+            told.locked().push(verdict);
             Ok(())
         });
         Ok(vec![transport::Arrived::new(
@@ -124,6 +129,10 @@ fn a_carry_that_panics_settles_as_failed_and_the_location_stops() {
             });
             (ended, cycles)
         });
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "the word finds nobody only once the test stopped waiting, and failed"
+        )]
         let _ = done.send(served);
     });
 
@@ -133,7 +142,7 @@ fn a_carry_that_panics_settles_as_failed_and_the_location_stops() {
     ended.expect("the Location stopped cleanly");
     assert_eq!(cycles, [ReceiveCycle::Failed], "settled as failed");
     assert_eq!(
-        *told.lock().expect("the far end"),
+        *told.locked(),
         [Verdict::Failed],
         "the far end keeps it to send again"
     );

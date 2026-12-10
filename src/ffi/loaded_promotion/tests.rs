@@ -1,5 +1,10 @@
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "a Promote unit linked into the test, the far side of the table \
+              the host drives (header section 14)"
+)]
 
+use std::assert_matches;
 use std::ffi::c_void;
 use std::path::PathBuf;
 
@@ -13,6 +18,7 @@ use xcore::ScalarValue;
 use xcore::settings::{Given, given};
 
 use super::{LoadedPromotion, PROMOTE, expectation};
+use crate::ffi::lent::lent;
 use crate::ffi::loaded_module::LoadedModule;
 
 // ----------------------------------------------------------------------
@@ -20,7 +26,7 @@ use crate::ffi::loaded_module::LoadedModule;
 // property its step's `property` names, and its length as `Length`.
 // ----------------------------------------------------------------------
 
-unsafe extern "C" fn configure(_: *mut c_void, _: Str) -> i32 {
+unsafe extern "C" fn configure(_: *mut c_void, _: Str<'_>) -> i32 {
     status::OK
 }
 
@@ -28,25 +34,22 @@ unsafe extern "C" fn lifecycle(_: *mut c_void) -> i32 {
     status::OK
 }
 
-unsafe extern "C" fn last_error(_: *mut c_void) -> Str {
-    Str::from_static("the step names no property")
+unsafe extern "C" fn last_error(_: *mut c_void) -> Str<'static> {
+    Str::new("the step names no property")
 }
 
 unsafe extern "C" fn destroy(_: *mut c_void) {}
 
 unsafe extern "C" fn open(
     _: *mut c_void,
-    stage: Str,
-    settings: Str,
+    stage: Str<'_>,
+    settings: Str<'_>,
     out_step: *mut *mut c_void,
 ) -> i32 {
-    // SAFETY: both borrowed for this call, as the header lends them.
-    let (stage, settings) = unsafe {
-        (
-            std::slice::from_raw_parts(stage.ptr, stage.len),
-            std::slice::from_raw_parts(settings.ptr, settings.len),
-        )
-    };
+    // SAFETY: borrowed for this call, as the header lends it.
+    let stage = unsafe { lent(stage.as_slice()) };
+    // SAFETY: as `stage`.
+    let settings = unsafe { lent(settings.as_slice()) };
     let read: serde_json::Value = serde_json::from_slice(settings).unwrap_or_default();
     let Some(property) = read.get("property").and_then(serde_json::Value::as_str) else {
         return status::CONTRACT;
@@ -70,9 +73,12 @@ unsafe extern "C" fn promote(
     content: *const Reader,
     sink: *const PromotionSink,
 ) -> i32 {
-    // SAFETY: the step is `open`'s; the reader and the sink are the host's,
-    // lent for this call.
-    let (property, content, sink) = unsafe { (&*step.cast::<String>(), &*content, &*sink) };
+    // SAFETY: the step is `open`'s, not yet released.
+    let property = unsafe { &*step.cast::<String>() };
+    // SAFETY: the host's reader, lent for this call.
+    let content = unsafe { &*content };
+    // SAFETY: the host's sink, lent for this call.
+    let sink = unsafe { &*sink };
     let mut read = Vec::new();
     let mut buffer = [0u8; 3];
     loop {
@@ -98,18 +104,8 @@ unsafe extern "C" fn promote(
         ("Length", value_kind::NUMBER, length.as_bytes()),
     ];
     for (name, kind, value) in handed {
-        let (name, value) = (
-            Str {
-                ptr: name.as_ptr(),
-                len: name.len(),
-            },
-            Slice {
-                ptr: value.as_ptr(),
-                len: value.len(),
-            },
-        );
         // SAFETY: the host's sink; both borrows live across the call.
-        let answer = unsafe { promoted(sink.ctx, name, kind, value) };
+        let answer = unsafe { promoted(sink.ctx, Str::new(name), kind, Slice::new(value)) };
         if answer != status::OK {
             return answer;
         }
@@ -130,18 +126,19 @@ static TABLE: PromoteVtable = PromoteVtable {
     promote: Some(promote),
 };
 
-unsafe extern "C" fn create(host: *const Host, out: *mut Module) -> i32 {
-    // SAFETY: the host's table and its live `*out`, for this call.
+unsafe extern "C" fn create(host: *const Host<'_>, out: *mut Module<'_>) -> i32 {
+    // SAFETY: the host's table, for this call.
+    if unsafe { (*host).abi_version } != XMIP_ABI_VERSION {
+        return status::UNSUPPORTED;
+    }
+    // SAFETY: the host's live `*out`, for this call.
     unsafe {
-        if (*host).abi_version != XMIP_ABI_VERSION {
-            return status::UNSUPPORTED;
-        }
         *out = Module {
             descriptor: WireDescriptor {
                 abi_version: XMIP_ABI_VERSION,
-                provider: Str::from_static("Whole"),
-                module: Str::from_static(PROMOTE),
-                standard: Str::from_static("Whole"),
+                provider: Str::new("Whole"),
+                module: Str::new(PROMOTE),
+                standard: Str::new("Whole"),
                 trait_major: 1,
                 trait_minor: 0,
                 module_major: 0,
@@ -178,7 +175,7 @@ fn a_promote_unit_opens_a_step_and_promotes_through_its_table() {
     let empty = step.promote(b"").expect("an empty Stream promotes");
     assert_eq!(empty[1], ("Length".to_string(), ScalarValue::Integer(0)));
 
-    let refused = promotion.open(Stage::Receive, &[]).err().expect("refused");
+    let refused = promotion.open(Stage::Receive, &[]).expect_err("refused");
     assert!(refused.contains("names no property"), "{refused}");
     drop(step);
     promotion.lifecycle().stop().expect("stops");
@@ -200,8 +197,8 @@ fn a_value_is_read_as_its_kind_and_one_of_no_promoted_kind_is_refused() {
         scalar(value_kind::BINARY, b"\x01"),
         Ok(ScalarValue::Binary(vec![1]))
     );
-    assert!(scalar(value_kind::MAP, b"").is_err());
-    assert!(scalar(value_kind::NUMBER, b"many").is_err());
+    assert_matches!(scalar(value_kind::MAP, b""), Err(_));
+    assert_matches!(scalar(value_kind::NUMBER, b"many"), Err(_));
     let settings = super::transferred(&[
         given("member", "number"),
         ("lines".to_string(), Given::Integer(3)),
@@ -279,8 +276,7 @@ fn a_dotnet_module_from_the_template_promotes_through_the_c_abi() {
         .expect("a step");
     let unread = promotion
         .open(Stage::Receive, &[])
-        .err()
-        .expect("no member given");
+        .expect_err("no member given");
     assert!(unread.contains("member"), "{unread}");
     let promoted = step
         .promote(br#"{"number":"PO-4711","lines":3}"#)
@@ -301,10 +297,9 @@ fn a_dotnet_module_from_the_template_promotes_through_the_c_abi() {
     assert_eq!(none, []);
     let refused = promotion
         .open(Stage::Receive, &[given("member", "")])
-        .err()
-        .expect("an empty member is refused");
+        .expect_err("an empty member is refused");
     assert!(refused.contains("member"), "{refused}");
-    assert!(step.promote(b"not json").is_err());
+    assert_matches!(step.promote(b"not json"), Err(_));
     drop((step, named));
     promotion.lifecycle().stop().expect("stops");
 }

@@ -77,12 +77,18 @@ impl Changes {
     }
 
     /// Nothing: kqueue says the directory changed, never which file.
-    #[allow(clippy::unused_self)]
+    #[expect(
+        clippy::unused_self,
+        reason = "the same ask as every system's watch, which kqueue answers with nothing"
+    )]
     pub(crate) const fn heard(&self) -> Vec<transport::Heard> {
         Vec::new()
     }
 
     pub(crate) fn end(&self) {
-        let _ = (&self.end).write_all(&[1]);
+        xcore::told::told(
+            (&self.end).write_all(&[1]),
+            "a directory watch was not told to end",
+        );
     }
 }

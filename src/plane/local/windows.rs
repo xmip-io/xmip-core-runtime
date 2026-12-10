@@ -71,7 +71,11 @@ impl Stream {
     }
 
     /// A pipe has no read timeout: a wait is ended by [`Cancel`].
-    #[allow(clippy::unnecessary_wraps, clippy::unused_self)]
+    #[expect(
+        clippy::unnecessary_wraps,
+        clippy::unused_self,
+        reason = "one signature with Unix, where the socket's read timeout is set and may fail"
+    )]
     pub(crate) fn watch(&self, _: Duration) -> std::io::Result<()> {
         Ok(())
     }

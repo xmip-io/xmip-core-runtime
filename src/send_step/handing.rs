@@ -80,7 +80,7 @@ pub(super) fn handing(
             continue;
         };
         let entry = Entry {
-            held: &held,
+            held,
             steps: Steps::default(),
             due: None,
         };

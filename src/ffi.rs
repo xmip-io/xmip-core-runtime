@@ -13,6 +13,10 @@ pub(crate) mod directory_watch;
 /// The table a module is created with (`XmipHost`), kept beside it.
 #[cfg(feature = "loader")]
 pub(crate) mod host_table;
+/// What a module lent the host, read and copied: the one reading of a
+/// borrowed range.
+#[cfg(feature = "loader")]
+pub(crate) mod lent;
 /// The lifecycle every table begins with (header section 8), and a module
 /// held started.
 #[cfg(feature = "dynamic-loading")]

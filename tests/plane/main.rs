@@ -9,6 +9,11 @@
 //! (`clustered`). How fast a follower is told, a read is answered and a
 //! view assembled is the module's timing program's (`tests/measured`,
 //! `doc/governance/rust-style.md` section 5c).
+#![expect(
+    clippy::expect_used,
+    reason = "a test's helper: a failed expect is the test failing"
+)]
+#![expect(clippy::panic, reason = "a test's helper: a panic is the test failing")]
 
 mod bounded;
 mod browsing;
@@ -21,6 +26,7 @@ mod local;
 mod relayed;
 mod revoked;
 
+use std::assert_matches;
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -134,7 +140,7 @@ fn a_node_is_reached_at_its_address_and_trusted_by_its_name() {
 
     let named = at("localhost");
     assert!(named.wait(0, Duration::from_secs(5)).reachable);
-    assert!(named.publication().is_ok());
+    assert_matches!(named.publication(), Ok(_));
     let refused = at("elsewhere.invalid").publication().expect_err("refused");
     assert!(refused.contains("unreachable"), "{refused}");
 }
@@ -184,5 +190,5 @@ fn a_node_lost_is_told_and_found_again_on_the_recovery_loop() {
         found = surface.wait(found.told, Duration::from_secs(1));
     }
     assert!(found.reachable, "{}", found.reason);
-    assert!(surface.publication().is_ok());
+    assert_matches!(surface.publication(), Ok(_));
 }

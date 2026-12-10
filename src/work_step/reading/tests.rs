@@ -1,3 +1,5 @@
+use std::assert_matches;
+
 use xcore::JourneyId;
 
 use super::*;
@@ -69,7 +71,7 @@ fn a_starved_read_goes_on_from_the_entry_that_found_no_place_once_one_frees() {
     reading.went(Some(Went::Starved((0, 7))), (Some(7), false));
     assert!(!reading.goes_on(), "it waits for a place");
     assert!(reading.wants(), "its share is still wanted");
-    assert!(reading.reads().read.is_none(), "nothing while starved");
+    assert_matches!(reading.reads().read, None, "nothing while starved");
     reading.freed();
     assert_eq!(reading.reads().read, Some(((0, 7), None)));
 }

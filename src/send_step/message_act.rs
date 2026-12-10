@@ -32,6 +32,7 @@ use action::{Act, JOURNEY};
 use journey::{Journey, JourneyState};
 use persist::storage::HandOn;
 use route::Subscriber;
+use xcore::told::told;
 use xcore::{IdGenerator, JourneyId, UuidV7Generator};
 
 use super::SendStep;
@@ -49,6 +50,10 @@ impl SendStep {
     /// changed.
     pub fn act(&self, journey: &str, act: Act, who: &str) -> Result<String, String> {
         let act = JOURNEY.takes(act)?;
+        #[expect(
+            clippy::map_err_ignore,
+            reason = "the refusal says the text names no Journey, all the parse failure knows"
+        )]
         let id = JourneyId::from_str(journey)
             .map_err(|_| format!("REFUSED: '{journey}' names no Journey"))?;
         let acting = self.acting();
@@ -68,10 +73,15 @@ impl SendStep {
         // What was read before the claim may be another writer's past: read
         // again under it, the one writer now, and act only on what it saw.
         if let Err(refused) = acting.unchanged(act, id, &seen) {
-            let _ = self.storage.release(&claim);
+            told(
+                self.storage.release(&claim),
+                "the claim of an operator's act refused given back",
+            );
             return Err(refused);
         }
-        let queue = self.queue(&Subscriber::SendPort(port.clone()));
+        let to = Subscriber::SendPort(port);
+        let queue = self.queue(&to);
+        let port = to.name();
         let said = match act {
             Act::Resume => format!(
                 "The Message of the Journey {id} resumed by {who}; sent again from {port}'s queue"
@@ -111,13 +121,16 @@ impl SendStep {
                 return Err(acting.not_done(act, id, "its claim lapsed before it was written"));
             }
             Err(error) => {
-                let _ = self.storage.release(&claim);
+                told(
+                    self.storage.release(&claim),
+                    "the claim of an operator's act not written given back",
+                );
                 return Err(acting.not_done(act, id, &error.to_string()));
             }
         }
-        self.acted_on(id, &port);
+        self.acted_on(id, (port, queue));
         self.ask(queue);
-        acting.audited((act, id), (who, ("send_port", &port)), &said);
+        acting.audited((act, id), (who, ("send_port", port)), &said);
         Ok(said)
     }
 
@@ -149,11 +162,10 @@ impl SendStep {
         Ok((port, blocks))
     }
 
-    /// An operator's act on `journey`, of `port`, written: it is read again
-    /// at its place, and the Port's window on its failed Messages read
-    /// again, without it.
-    fn acted_on(&self, journey: JourneyId, port: &str) {
-        let queue = self.queue(&Subscriber::SendPort(port.to_string()));
+    /// An operator's act on `journey`, of `port` and its queue `queue`,
+    /// written: it is read again at its place, and the Port's window on its
+    /// failed Messages read again, without it.
+    fn acted_on(&self, journey: JourneyId, (port, queue): (&str, u128)) {
         if let Some(passed) = self.lock().passed.get_mut(&queue) {
             passed.retain(|(passed, _)| *passed != journey);
         }

@@ -19,6 +19,7 @@
 //! end's file made durable, after the far end can see it.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::time::{Duration, Instant};
 
 /// How many of a Send Port's latest sends each way its medians are told
@@ -172,29 +173,43 @@ impl Kept {
     /// The median of each step each way, in words; empty before a send
     /// timed any.
     pub(super) fn words(&self) -> String {
-        [
-            (&self.taken, "taken from its queue"),
-            (&self.handed, "handed in memory"),
-        ]
-        .into_iter()
-        .filter_map(|(kept, way)| {
-            let steps: Vec<String> = Step::ALL
-                .iter()
-                .filter_map(|&step| {
-                    median(kept.iter().filter_map(|steps| steps.took(step)))
-                        .map(|took| format!("{} {}", step.words(), millis(took)))
-                })
-                .collect();
-            (!steps.is_empty()).then(|| {
-                format!(
-                    "of its latest {} {way}, the median of each step here: {}",
-                    kept.len(),
-                    steps.join(", ")
-                )
-            })
-        })
-        .collect::<Vec<_>>()
-        .join("; ")
+        Medians(self).to_string()
+    }
+}
+
+/// The medians of a Send Port's latest sends in words, each written
+/// straight into the one text [`Kept::words`] makes.
+struct Medians<'a>(&'a Kept);
+
+impl fmt::Display for Medians<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut said = false;
+        for (kept, way) in [
+            (&self.0.taken, "taken from its queue"),
+            (&self.0.handed, "handed in memory"),
+        ] {
+            let mut medians = Step::ALL.into_iter().filter_map(|step| {
+                median(kept.iter().filter_map(|steps| steps.took(step))).map(|took| (step, took))
+            });
+            let Some((step, took)) = medians.next() else {
+                continue;
+            };
+            if said {
+                f.write_str("; ")?;
+            }
+            said = true;
+            write!(
+                f,
+                "of its latest {} {way}, the median of each step here: {} {:.2} ms",
+                kept.len(),
+                step.words(),
+                millis(took)
+            )?;
+            for (step, took) in medians {
+                write!(f, ", {} {:.2} ms", step.words(), millis(took))?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -205,13 +220,15 @@ fn median(took: impl Iterator<Item = Duration>) -> Option<Duration> {
     took.get(took.len() / 2).copied()
 }
 
-/// `took` in milliseconds, to a hundredth.
-fn millis(took: Duration) -> String {
-    format!("{:.2} ms", took.as_secs_f64() * 1000.0)
+/// `took` in milliseconds, as its words say it to a hundredth.
+fn millis(took: Duration) -> f64 {
+    took.as_secs_f64() * 1000.0
 }
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
 
     #[test]
@@ -265,7 +282,7 @@ mod tests {
         assert_eq!(steps.took(Step::Pool), None, "never ready");
         steps.ready();
         steps.taken_up();
-        assert!(steps.took(Step::Pool).is_some());
+        assert_matches!(steps.took(Step::Pool), Some(_));
         let took = steps.took(Step::Pool);
         steps.taken_up();
         assert_eq!(steps.took(Step::Pool), took, "once");

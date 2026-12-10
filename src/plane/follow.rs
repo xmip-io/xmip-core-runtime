@@ -126,7 +126,9 @@ fn held(shared: &Shared, mut line: Line) -> (String, bool) {
                     });
                 }
                 if !answered {
-                    let _ = shared.trying.disarm();
+                    // Its try is over, its deadline let go whether it fired
+                    // or not: the node answered.
+                    shared.trying.disarm();
                     line.hold(LONGEST_WAIT + shared.patience);
                 }
                 (reached, answered) = (true, true);
@@ -143,9 +145,12 @@ fn pause(shared: &Shared, delay: Duration) {
         return;
     }
     let state = shared.state.locked();
-    let _ = shared
-        .told
-        .wait_timeout_while(&shared.state, state, delay, |_| !shared.ending());
+    // Waited for its end alone: the guard is let go at once.
+    drop(
+        shared
+            .told
+            .wait_timeout_while(&shared.state, state, delay, |_| !shared.ending()),
+    );
 }
 
 #[cfg(test)]

@@ -102,6 +102,15 @@ pub struct Runtime<'a> {
     pub origin: &'a Origin,
 }
 
+impl std::fmt::Debug for Runtime<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Runtime")
+            .field("subscriptions", &self.subscriptions.len())
+            .field("chunk", &self.chunk)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Runtime<'_> {
     /// This Runtime over `statement`, the Xmip Storage one statement is
     /// bound to (`persist::storage::statement`): every write a receive
@@ -304,7 +313,7 @@ fn published(
         &unmatched,
         || facts.record(),
     ) {
-        Ok(published) => (arrived, Some(published)),
+        Ok(written) => (arrived, Some(written)),
         Err(reason) => (Arrived::Failed { reason }, None),
     }
 }

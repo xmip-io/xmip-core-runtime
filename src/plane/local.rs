@@ -44,8 +44,10 @@
 //! registration names the folder by, and it refuses a name that would leave
 //! its folder, or a socket's path longer than the system holds.
 
+use std::fmt;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
+use std::time::Duration;
 
 cfg_select! {
     unix => {
@@ -66,6 +68,12 @@ pub use system::running_as;
 #[cfg(feature = "node")]
 pub(crate) use system::{Acceptor, wake};
 pub(crate) use system::{Cancel, Stream, connect};
+
+/// How often a read on a local endpoint is cancelled again while its end is
+/// waited for: a pipe's read has no timeout to look between, and one begun
+/// after the cancel before waits on ([`Cancel`]). The listener's stop and a
+/// surface's drop wait so alike.
+pub(crate) const CANCELLED_AGAIN: Duration = Duration::from_micros(200);
 
 /// Whom a local endpoint admits beside the node's account and the
 /// machine's administrators: the accounts and groups `[operate] admit`
@@ -139,29 +147,67 @@ const SUFFIX: &str = if cfg!(windows) { "" } else { SOCKET_SUFFIX };
 ///
 /// A variable that names no absolute path, in words naming it.
 pub fn folder() -> Result<&'static str, String> {
-    static NAMED_FOLDER: OnceLock<Result<String, String>> = OnceLock::new();
+    static NAMED_FOLDER: LazyLock<Result<String, Unplaced>> =
+        LazyLock::new(|| named(std::env::var_os(DIRECTORY_VARIABLE).as_deref()));
     if cfg!(windows) {
         return Ok(FOLDER);
     }
-    NAMED_FOLDER
-        .get_or_init(|| named(std::env::var_os(DIRECTORY_VARIABLE).as_deref()))
-        .as_deref()
-        .map_err(Clone::clone)
+    NAMED_FOLDER.as_deref().map_err(ToString::to_string)
 }
+
+/// Why a local endpoint has no place by the one rule ([`place`]), said in
+/// words naming what was given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Unplaced {
+    /// [`DIRECTORY_VARIABLE`] holds this, which names no folder.
+    NoFolder(String),
+    /// The name is no name in the folder: empty, or one that would leave it.
+    NoName { name: String, folder: String },
+    /// The socket's path, placed, is longer than its `room` holds.
+    TooLong {
+        name: String,
+        placed: String,
+        room: usize,
+    },
+}
+
+impl fmt::Display for Unplaced {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoFolder(said) => write!(
+                f,
+                "{DIRECTORY_VARIABLE} = \"{said}\" names no folder: it names the folder of the \
+                 local endpoints for a node no service manager starts, an absolute path such as \
+                 $XDG_RUNTIME_DIR/xmip, or is left unset for {FOLDER}"
+            ),
+            Self::NoName { name, folder } => write!(
+                f,
+                "the local endpoint \"{name}\" is no name in {folder}; it is a name like \
+                 xmip-node1"
+            ),
+            Self::TooLong { name, placed, room } => write!(
+                f,
+                "the local endpoint \"{name}\" would be at {placed}, {} bytes, and a Unix domain \
+                 socket's path holds at most {} bytes there ({room} with its ending zero); \
+                 name a shorter endpoint, or a shorter folder in {DIRECTORY_VARIABLE}",
+                placed.len(),
+                room.saturating_sub(1)
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Unplaced {}
 
 /// The folder `variable`, what [`DIRECTORY_VARIABLE`] holds, names: the
 /// system's where it holds nothing.
-fn named(variable: Option<&std::ffi::OsStr>) -> Result<String, String> {
+fn named(variable: Option<&std::ffi::OsStr>) -> Result<String, Unplaced> {
     let Some(variable) = variable else {
         return Ok(FOLDER.to_string());
     };
     let said = variable.to_string_lossy();
     if said.trim().is_empty() || !said.starts_with('/') || variable.to_str().is_none() {
-        return Err(format!(
-            "{DIRECTORY_VARIABLE} = \"{said}\" names no folder: it names the folder of the \
-             local endpoints for a node no service manager starts, an absolute path such as \
-             $XDG_RUNTIME_DIR/xmip, or is left unset for {FOLDER}"
-        ));
+        return Err(Unplaced::NoFolder(said.into_owned()));
     }
     Ok(format!("{}/", said.trim_end_matches('/')))
 }
@@ -194,7 +240,7 @@ pub fn place(name: &str) -> Result<PathBuf, String> {
         socket: SOCKET_PATH,
         suffix: SUFFIX,
     };
-    place_in(layout, name)
+    place_in(layout, name).map_err(|unplaced| unplaced.to_string())
 }
 
 /// The node's folder, in `folder`, a Unix system's folder of local
@@ -212,7 +258,7 @@ pub fn own_folder(folder: &str, room: usize, name: &str) -> Result<String, Strin
         socket: Some(room),
         suffix: SOCKET_SUFFIX,
     };
-    let placed = place_in(layout, name)?;
+    let placed = place_in(layout, name).map_err(|unplaced| unplaced.to_string())?;
     let placed = placed.to_string_lossy();
     Ok(placed
         .rsplit_once('/')
@@ -220,23 +266,21 @@ pub fn own_folder(folder: &str, room: usize, name: &str) -> Result<String, Strin
 }
 
 /// [`place`] by `layout`: the rule, apart from the system it is on.
-fn place_in(layout: Layout<'_>, name: &str) -> Result<PathBuf, String> {
+fn place_in(layout: Layout<'_>, name: &str) -> Result<PathBuf, Unplaced> {
     let Layout {
         folder,
         socket,
         suffix,
     } = layout;
-    let refused = || {
-        format!(
-            "the local endpoint \"{name}\" is no name in {folder}; it is a name like \
-             xmip-node1"
-        )
+    let refused = || Unplaced::NoName {
+        name: name.to_string(),
+        folder: folder.to_string(),
     };
     let bare = match name.strip_prefix(folder) {
         None => name,
         // The place itself: in its node's folder, where the system has one.
         Some(inside) => {
-            let inside = inside.strip_suffix(suffix).unwrap_or(inside);
+            let inside = inside.trim_suffix(suffix);
             match (socket, inside.split_once('/')) {
                 (Some(_), Some((own, bare))) if own == bare => bare,
                 (Some(_), _) => return Err(refused()),
@@ -256,13 +300,11 @@ fn place_in(layout: Layout<'_>, name: &str) -> Result<PathBuf, String> {
     };
     let placed = format!("{folder}{bare}/{bare}{suffix}");
     if placed.len() >= room {
-        return Err(format!(
-            "the local endpoint \"{name}\" would be at {placed}, {} bytes, and a Unix domain \
-             socket's path holds at most {} bytes there ({room} with its ending zero); \
-             name a shorter endpoint, or a shorter folder in {DIRECTORY_VARIABLE}",
-            placed.len(),
-            room - 1
-        ));
+        return Err(Unplaced::TooLong {
+            name: name.to_string(),
+            placed,
+            room,
+        });
     }
     Ok(PathBuf::from(placed))
 }
@@ -270,6 +312,7 @@ fn place_in(layout: Layout<'_>, name: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     /// A Linux system's endpoints in `folder`, each in its node's folder.
     const fn unix(folder: &str) -> Layout<'_> {
@@ -320,7 +363,9 @@ mod tests {
     fn a_socket_path_longer_than_the_system_holds_is_refused_in_words() {
         // 20 + 43 + 1 + 43 + 5 = 112 bytes, past Linux's 107.
         let long = format!("xmip-{}", "n".repeat(38));
-        let refused = place_in(unix("/run/user/1000/xmip/"), &long).expect_err("too long");
+        let refused = place_in(unix("/run/user/1000/xmip/"), &long)
+            .expect_err("too long")
+            .to_string();
         let path = format!("/run/user/1000/xmip/{long}/{long}.sock");
         assert!(refused.contains(&path), "{refused}");
         assert!(refused.contains("112 bytes"), "{refused}");
@@ -328,17 +373,22 @@ mod tests {
         assert!(refused.contains("108 with its ending zero"), "{refused}");
         // 20 + 41 + 1 + 41 + 5 = 108: one byte too many still.
         let edge = format!("xmip-{}", "n".repeat(36));
-        assert!(place_in(unix("/run/user/1000/xmip/"), &edge).is_err());
+        assert_matches!(place_in(unix("/run/user/1000/xmip/"), &edge), Err(_));
         let fits = format!("xmip-{}", "n".repeat(35));
-        assert!(place_in(unix("/run/user/1000/xmip/"), &fits).is_ok());
+        assert_matches!(place_in(unix("/run/user/1000/xmip/"), &fits), Ok(_));
         // macOS has four bytes less.
         let mac = Layout {
             socket: Some(MACOS_SOCKET_PATH),
             ..unix("/var/run/xmip/")
         };
-        let refused = place_in(mac, &format!("xmip-{}", "n".repeat(40))).expect_err("too long");
+        let refused = place_in(mac, &format!("xmip-{}", "n".repeat(40)))
+            .expect_err("too long")
+            .to_string();
         assert!(refused.contains("at most 103 bytes"), "{refused}");
-        assert!(own_folder(LINUX_FOLDER, LINUX_SOCKET_PATH, &"n".repeat(60)).is_err());
+        assert_matches!(
+            own_folder(LINUX_FOLDER, LINUX_SOCKET_PATH, &"n".repeat(60)),
+            Err(_)
+        );
     }
 
     /// Decided by the owner, 2026-11-15: a folder per node, so two nodes
@@ -370,12 +420,14 @@ mod tests {
             "/run/xmip/xmip-n2/xmip-n1.sock",
             "/run/xmip/xmip-n1/xmip-n1/x.sock",
         ] {
-            let refused = place_in(unix("/run/xmip/"), name).expect_err(name);
+            let refused = place_in(unix("/run/xmip/"), name)
+                .expect_err(name)
+                .to_string();
             assert!(refused.contains("is no name in /run/xmip/"), "{refused}");
         }
-        assert!(place_in(PIPES, r"\\.\pipe\a\b").is_err());
-        assert!(place(" ").is_err());
-        assert!(place("xmip-n1").is_ok());
+        assert_matches!(place_in(PIPES, r"\\.\pipe\a\b"), Err(_));
+        assert_matches!(place(" "), Err(_));
+        assert_matches!(place("xmip-n1"), Ok(_));
     }
 
     /// Decided by the owner, 2026-11-15: the variable may name another
@@ -389,7 +441,9 @@ mod tests {
         let ended = std::ffi::OsStr::new("/tmp/xmip//");
         assert_eq!(named(Some(ended)), Ok("/tmp/xmip/".to_string()));
         for wrong in ["", " ", "xmip", "run/xmip"] {
-            let refused = named(Some(std::ffi::OsStr::new(wrong))).expect_err(wrong);
+            let refused = named(Some(std::ffi::OsStr::new(wrong)))
+                .expect_err(wrong)
+                .to_string();
             assert!(refused.starts_with(DIRECTORY_VARIABLE), "{refused}");
             assert!(refused.contains("an absolute path"), "{refused}");
         }
@@ -399,6 +453,6 @@ mod tests {
             PathBuf::from("/run/user/1000/xmip/xmip-n1/xmip-n1.sock")
         );
         let elsewhere = "/run/xmip/xmip-n1/xmip-n1.sock";
-        assert!(place_in(unix("/run/user/1000/xmip/"), elsewhere).is_err());
+        assert_matches!(place_in(unix("/run/user/1000/xmip/"), elsewhere), Err(_));
     }
 }

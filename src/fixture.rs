@@ -4,6 +4,7 @@
 //! `test-support` feature, which only a dev-dependency enables, so they are
 //! never in a production build.
 
+use std::fmt;
 use std::sync::{Arc, Mutex};
 use xcore::lock::Locked;
 
@@ -36,6 +37,7 @@ pub use signed::{configuration_folder, started, unsigned, write_signed};
 pub const EXAMPLE_UNIT: &str = "Approval \"unit\" \\ `\u{e9}`\n";
 
 /// Verifies every claim of its mechanism with the verdict it was given.
+#[derive(Debug)]
 pub struct Always(pub Mechanism, pub Verified);
 
 impl Always {
@@ -61,10 +63,11 @@ impl Authenticator for Always {
 /// Allows what the gates authenticated. The estate's real policies are
 /// technologies; this is the smallest thing that is not "nothing
 /// configured", which permits nothing.
+#[derive(Debug)]
 pub struct Open;
 
 impl Authorizer for Open {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "open"
     }
 
@@ -90,6 +93,14 @@ pub struct FarEnd {
     fences: Arc<Mutex<Vec<u64>>>,
     answer: Answer,
     prepared: Option<Arc<Mutex<Vec<Vec<u8>>>>>,
+}
+
+impl fmt::Debug for FarEnd {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FarEnd")
+            .field("holding", &self.prepared.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl FarEnd {
@@ -216,6 +227,7 @@ impl transport::Transport for FarEnd {
             if let Some(at) = held.iter().position(|one| one.as_slice() == bytes) {
                 held.remove(at);
             }
+            drop(held);
             kept?;
             self.taken.locked().push(bytes.to_vec());
             return Ok(());
@@ -264,7 +276,7 @@ pub fn work_step(storage: &Arc<dyn XmipStorage>) -> &'static crate::work_step::W
         (&cluster.scope(), &cluster.node_scope(0)),
         Arc::clone(storage),
         (
-            crate::pool::Limits::per_hardware_thread(1, std::time::Duration::from_secs(60)),
+            crate::pool::Limits::per_hardware_thread(1, std::time::Duration::from_mins(1)),
             crate::work_step::WORK_SCAN,
         ),
         None,

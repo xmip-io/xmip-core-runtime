@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 use action::{ActionId, Order};
 use persist::storage::{ActOutcome, ActRecord};
+use xcore::told::told;
 use xcore::{ExecutionPhase, Severity};
 
 use super::ActWatch;
@@ -122,9 +123,10 @@ impl ActWatch {
         if let Some(through) = &act.through {
             properties.insert("through".to_string(), through.clone());
         }
-        let _ = self
+        let recorded = self
             .audit
             .record(AUDIT_ACTION, phase, severity, Some(message), properties);
+        told(recorded, "an act taken at its node was not audited");
     }
 }
 
@@ -135,8 +137,7 @@ fn asked(act: &ActRecord) -> String {
     let through = act
         .through
         .as_ref()
-        .map(|through| format!(" through {through}"))
-        .unwrap_or_default();
+        .map_or_default(|through| format!(" through {through}"));
     format!(
         "{} asked at {}{through} to {} {} '{}' at {}",
         act.who, act.door, act.word, act.object_type, act.target, act.node

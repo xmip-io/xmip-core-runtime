@@ -14,9 +14,11 @@ use net::fixture::unheld;
 use transport::socket::connect_tcp;
 use transport::{Configured, Transport};
 use xcore::latency::{PlainWake, spread, woke_beside_a_plain_wake, worked_beside_a_plain_wake};
+use xcore::lock::Locked;
 use xmip_core_runtime::fixture::{Failing, started};
 
 use super::node::{linked, node, path_text, written};
+use super::printed;
 
 /// [`node`] over HTTP, the Send Port posting to `far`: a test carrying
 /// hundreds of Messages through a node keeps one connection a sender,
@@ -110,12 +112,12 @@ fn eight_senders_at_once_are_carried_side_by_side() {
         let mut linked = linked(&path);
         let beneath = linked.storage.take().expect("its Storage node");
         let counted = Failing::over(beneath);
-        *counting.lock().expect("held") = Some(Arc::clone(&counted));
+        *counting.locked() = Some(Arc::clone(&counted));
         linked.storage = Some(counted);
         linked
     })
     .expect("the node starts");
-    let counted = counting.lock().expect("held").clone().expect("opened");
+    let counted = counting.locked().clone().expect("opened");
     // Its Receive Location listens from the moment its start returns (the
     // owner, 2026-11-16, *Bind at open*): the warm-up connects once.
     posted_as(
@@ -133,6 +135,10 @@ fn eight_senders_at_once_are_carried_side_by_side() {
             .map(|_| (far_took(&far), plain.round()))
             .unzip::<_, _, Vec<FarTook>, Vec<(Duration, Duration)>>()
     });
+    #[expect(
+        clippy::needless_collect,
+        reason = "every sender starts before the first is joined: side by side, never one after the other"
+    )]
     let senders: Vec<_> = (0..SENDERS)
         .map(|sender| {
             let at = receive.clone();
@@ -177,7 +183,7 @@ fn eight_senders_at_once_are_carried_side_by_side() {
             (*answered, arrived.at.saturating_duration_since(*at))
         })
         .unzip();
-    let _ = spread(
+    printed(
         "a Message of eight senders at once, from its post to the far end taking it, for \
          information",
         carried,
@@ -186,7 +192,7 @@ fn eight_senders_at_once_are_carried_side_by_side() {
         "a Message of eight senders at once, its post answered",
         answered,
     );
-    let _ = spread(
+    printed(
         "a sender's Message after its last at the far end, for information",
         per_sender(&posted, &taken),
     );

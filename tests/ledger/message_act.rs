@@ -15,6 +15,7 @@
 //!   nothing of it once its failure is settled, so an act claims it at
 //!   once, never refused as though another node held it.
 
+use std::assert_matches;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
@@ -71,7 +72,7 @@ fn a_resume_sends_a_failed_message_again_once_its_fault_is_fixed_and_is_audited(
                 let id = carry(runtime, pickup, gate, order(1)).journeys[0].journey_id();
                 told.wait_for(id, "failed");
                 let refused = runtime.send.act(&id.to_string(), Act::Replay, "alice");
-                assert!(refused.is_err_and(|said| said.contains("Resume, Dismiss")));
+                assert_matches!(refused, Err(said) if said.contains("Resume, Dismiss"));
 
                 fixed.store(true, Ordering::Release);
                 let said = runtime
@@ -88,13 +89,14 @@ fn a_resume_sends_a_failed_message_again_once_its_fault_is_fixed_and_is_audited(
                 assert_eq!(waiting(runtime), [] as [JourneyId; 0]);
 
                 let again = runtime.send.act(&id.to_string(), Act::Resume, "alice");
-                assert!(
-                    again.is_err_and(|said| said.starts_with("REFUSED") && said.contains("Failed")),
+                assert_matches!(
+                    again,
+                    Err(said) if said.starts_with("REFUSED") && said.contains("Failed"),
                     "a Completed Journey is not resumed"
                 );
                 let none = JourneyId::new(7).to_string();
                 let unknown = runtime.send.act(&none, Act::Dismiss, "alice");
-                assert!(unknown.is_err_and(|said| said.contains("no Journey")));
+                assert_matches!(unknown, Err(said) if said.contains("no Journey"));
             });
         },
     );
@@ -224,6 +226,11 @@ fn a_scan_whose_read_came_before_a_failure_was_settled_takes_nothing_of_it() {
                     Operation::Claim,
                     Box::new(move || {
                         if holding.load(Ordering::Acquire) {
+                            #[expect(
+                                clippy::let_underscore_must_use,
+                                reason = "the hold ends either way: the test let it go, or its \
+                                          patience ran out and the test fails on what it holds"
+                            )]
                             let _ = released.recv_timeout(PATIENCE);
                         }
                     }),
@@ -233,6 +240,11 @@ fn a_scan_whose_read_came_before_a_failure_was_settled_takes_nothing_of_it() {
                 interleaved.after(
                     Operation::ReadDue,
                     Box::new(move || {
+                        #[expect(
+                            clippy::let_underscore_must_use,
+                            reason = "a later scan's word finds nobody once the test stopped \
+                                      waiting for the first"
+                        )]
                         let _ = scanned.send(());
                     }),
                 );

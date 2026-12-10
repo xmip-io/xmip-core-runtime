@@ -95,12 +95,12 @@ fn until(holds: impl Fn() -> bool, what: &str) {
 }
 
 /// A bound of an hour: only a write, or a renewal, wakes a wait.
-const HOUR: Duration = Duration::from_secs(3600);
+const HOUR: Duration = Duration::from_hours(1);
 
 /// Each queue asked, and how many were due in it as the wait answered.
 type Asked = Mutex<Vec<(u128, Option<usize>)>>;
 
-fn asking(asked: &Asked) -> impl Fn(u128, Woken) + '_ {
+fn asking(asked: &Asked) -> impl Fn(u128, Woken) {
     move |queue, woken: Woken| {
         let due = woken.due.map(|due| due.held.len());
         asked.locked().push((queue, due));

@@ -5,6 +5,7 @@
 //! landing stopped — closes the child's input, and a child ends when its
 //! input closes. Nothing a test starts outlives the test.
 
+use std::assert_matches;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -23,7 +24,7 @@ static LIVE: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
 const ENDING: Duration = Duration::from_secs(5);
 
 /// A child doing what it was started for, and what it says, line by line.
-pub struct ChildProcess {
+pub(crate) struct ChildProcess {
     process: Child,
     /// Held open while the test lives; closed, the child ends.
     input: Option<ChildStdin>,
@@ -33,7 +34,7 @@ pub struct ChildProcess {
 
 impl ChildProcess {
     /// This test program started again as a child doing `what` in `place`.
-    pub fn start(what: &str, place: &Path) -> Self {
+    pub(crate) fn start(what: &str, place: &Path) -> Self {
         let mut process = Command::new(std::env::current_exe().expect("this program"))
             .args(["child", "--exact", "--nocapture", "--test-threads=1"])
             .env(CHILD, what)
@@ -63,17 +64,17 @@ impl ChildProcess {
     }
 
     /// Whether the child `id` was started and not yet waited for.
-    pub fn is_live(id: u32) -> bool {
+    pub(crate) fn is_live(id: u32) -> bool {
         live().contains(&id)
     }
 
     /// The child's process identifier.
-    pub fn id(&self) -> u32 {
+    pub(crate) fn id(&self) -> u32 {
         self.process.id()
     }
 
     /// What follows `opening` in the next line the child says with it.
-    pub fn heard(&self, opening: &str, within: Duration) -> String {
+    pub(crate) fn heard(&self, opening: &str, within: Duration) -> String {
         let deadline = Instant::now() + within;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -89,7 +90,7 @@ impl ChildProcess {
     }
 
     /// The child killed, and every line it said before it died.
-    pub fn killed(mut self) -> Vec<String> {
+    pub(crate) fn killed(mut self) -> Vec<String> {
         self.end();
         // Its output closed with it, so this ends once what it said is read.
         self.lines.iter().collect()
@@ -97,7 +98,7 @@ impl ChildProcess {
 
     /// The child's input closed, as the test program's end closes it, and
     /// how the child ended; none if it did not end within [`ENDING`].
-    pub fn closed(&mut self) -> Option<ExitStatus> {
+    pub(crate) fn closed(&mut self) -> Option<ExitStatus> {
         drop(self.input.take());
         let deadline = Instant::now() + ENDING;
         while Instant::now() < deadline {
@@ -115,7 +116,10 @@ impl ChildProcess {
         if self.ended.is_some() {
             return;
         }
-        // An error here is a child already ended; the wait says which.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "an error here is a child already ended, and the wait that follows says which"
+        )]
         let _ = self.process.kill();
         match self.process.wait() {
             Ok(status) => self.waited(status),
@@ -144,11 +148,23 @@ fn live() -> std::sync::MutexGuard<'static, BTreeSet<u32>> {
 
 /// In a child: the process ended when the test that started it closes its
 /// input — on purpose, or because the test program ended however it did.
-pub fn ending_with_its_test() {
+#[expect(
+    clippy::exit,
+    reason = "a child ends with the test that started it, from whichever thread hears it end"
+)]
+pub(crate) fn ending_with_its_test() {
     std::thread::spawn(|| {
         let _ = std::io::stdin().lines().count();
         std::process::exit(0);
     });
+}
+
+/// In a child: this thread held for good, as a step the kill cuts short
+/// mid-act, until the test kills the child.
+pub(crate) fn held_until_killed() -> ! {
+    loop {
+        std::thread::park();
+    }
 }
 
 #[test]
@@ -161,7 +177,7 @@ fn a_child_is_ended_when_its_test_panics_and_when_its_test_program_ends() {
         child.heard("received ", STARTED);
         panic!("a test failing while its child runs");
     }));
-    assert!(caught.is_err(), "the test panicked");
+    assert_matches!(caught, Err(_), "the test panicked");
     let id = started.expect("the child started");
     assert!(
         !ChildProcess::is_live(id),
@@ -173,8 +189,9 @@ fn a_child_is_ended_when_its_test_panics_and_when_its_test_program_ends() {
     let mut child = ChildProcess::start("receive", &place);
     child.heard("received ", STARTED);
     let ended = child.closed();
-    assert!(
-        ended.is_some(),
+    assert_matches!(
+        ended,
+        Some(_),
         "the child ended within {ENDING:?} of its input closing"
     );
     assert!(!ChildProcess::is_live(child.id()));

@@ -42,6 +42,10 @@ const EACH: usize = 250;
 struct Recording(Mutex<Vec<String>>);
 
 impl WorkUnits for Recording {
+    #[expect(
+        clippy::unwrap_in_result,
+        reason = "a test's units: a Message they cannot read fails the test where it happens"
+    )]
     fn call(
         &self,
         _: &Call,
@@ -66,9 +70,9 @@ impl WorkUnits for Recording {
 fn a_backlog_over_a_few_sequences_drains_claiming_each_message_once_in_its_order() {
     let beneath = memory();
     let failing = Failing::over(Arc::clone(&beneath));
-    let storage: Arc<dyn XmipStorage> = Arc::clone(&failing) as _;
+    let storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
     let recording = Arc::new(Recording::default());
-    let units: Arc<dyn WorkUnits> = Arc::clone(&recording) as _;
+    let units: Arc<dyn WorkUnits> = Arc::<Recording>::clone(&recording);
     let calls = running_as("Calls", Box::new(compiled(CALLS)), units);
     let routes = routes_to(&["Calls"]);
     let runs = (counted_node(), vec![calls]);

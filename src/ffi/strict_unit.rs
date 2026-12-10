@@ -13,7 +13,11 @@
 //! a node drives of a contract as it starts. Linked into the test program and
 //! created through the boundary as a library's would be
 //! (`LoadedModule::linked`), as every module fixture of this folder is.
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "a module linked into the runtime's tests, the far side of the \
+              tables the host drives (header sections 8 and 13)"
+)]
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -49,13 +53,13 @@ pub(crate) struct Plan {
 
 impl Plan {
     /// A Work Process unit that keeps to its descriptor and refuses nothing.
-    pub const WORK_PROCESS: Self = Self {
+    pub(crate) const WORK_PROCESS: Self = Self {
         module: WORK_PROCESS,
         table: (1, 0),
         refuses: None,
     };
     /// A contract that keeps to its descriptor and refuses nothing.
-    pub const CONTRACT: Self = Self {
+    pub(crate) const CONTRACT: Self = Self {
         module: CONTRACT,
         ..Self::WORK_PROCESS
     };
@@ -68,7 +72,7 @@ pub(crate) struct Record(Arc<Mutex<Vec<String>>>);
 
 impl Record {
     /// Every call so far.
-    pub fn calls(&self) -> Vec<String> {
+    pub(crate) fn calls(&self) -> Vec<String> {
         self.0.locked().clone()
     }
 
@@ -82,7 +86,7 @@ impl Record {
 /// it is made to do.
 pub(crate) fn linked(plan: Plan, expected: &Expectation) -> (Result<LoadedModule, String>, Record) {
     let record = Record::default();
-    NEXT.with(|next| *next.borrow_mut() = Some((plan, record.clone())));
+    NEXT.set(Some((plan, record.clone())));
     (LoadedModule::linked(create, expected), record)
 }
 
@@ -92,7 +96,7 @@ thread_local! {
 }
 
 /// Where its lifecycle stands, by the calls made so far.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
     Created,
     Configured,
@@ -112,8 +116,9 @@ struct State {
     unit: WorkProcessVtable,
     /// Its table as a contract: its head alone.
     contract: ContractVtable,
-    /// The unit beneath it, made by `process::export`.
-    beneath: Module,
+    /// The unit beneath it, made by `process::export`; `'static` because what
+    /// it lends is lent on, never kept.
+    beneath: Module<'static>,
 }
 
 impl State {
@@ -139,25 +144,23 @@ impl State {
     }
 }
 
-/// The state `create` made.
+/// `with` handed the state `create` made, borrowed for that call alone: a
+/// borrow of it cannot outlive the call that was handed it (the Nomicon,
+/// *Unbounded lifetimes*).
 ///
 /// # Safety
 /// `state` is a pointer `create` handed the host, not yet destroyed.
-unsafe fn state<'a>(state: *mut c_void) -> &'a State {
-    // SAFETY: as the caller vouches; it lives until `destroy`.
-    unsafe { &*state.cast::<State>() }
+unsafe fn with_state<T>(state: *mut c_void, with: impl FnOnce(&State) -> T) -> T {
+    // SAFETY: as the caller vouches; it lives until `destroy`, and the
+    // borrow ends as `with` returns.
+    with(unsafe { &*state.cast::<State>() })
 }
 
 /// A lifecycle call taken in the header's order, or refused out of it, and
 /// recorded either way.
-///
-/// # Safety
-/// As [`state`].
-unsafe fn lifecycle(state: *mut c_void, call: &'static str) -> i32 {
-    // SAFETY: passed on whole.
-    let state = unsafe { self::state(state) };
-    let mut stage = state.stage.locked();
-    let next = match (call, *stage) {
+fn lifecycle(state: &State, call: &'static str) -> i32 {
+    let mut current = state.stage.locked();
+    let next = match (call, *current) {
         ("configure", Stage::Created) => Some(Stage::Configured),
         ("start", Stage::Configured | Stage::Stopped) => Some(Stage::Started),
         ("stop", Stage::Started) => Some(Stage::Stopped),
@@ -175,63 +178,66 @@ unsafe fn lifecycle(state: *mut c_void, call: &'static str) -> i32 {
         *state.said.locked() = "refuses as its plan says";
         return status::IO;
     }
-    *stage = next;
+    *current = next;
     status::OK
 }
 
-unsafe extern "C" fn configure(state: *mut c_void, _: Str) -> i32 {
+unsafe extern "C" fn configure(state: *mut c_void, _: Str<'_>) -> i32 {
     // SAFETY: the host hands back the state `create` made.
-    unsafe { lifecycle(state, "configure") }
+    unsafe { with_state(state, |state| lifecycle(state, "configure")) }
 }
 
 unsafe extern "C" fn start(state: *mut c_void) -> i32 {
     // SAFETY: as `configure`.
-    unsafe { lifecycle(state, "start") }
+    unsafe { with_state(state, |state| lifecycle(state, "start")) }
 }
 
 unsafe extern "C" fn stop(state: *mut c_void) -> i32 {
     // SAFETY: as `configure`.
-    unsafe { lifecycle(state, "stop") }
+    unsafe { with_state(state, |state| lifecycle(state, "stop")) }
 }
 
-unsafe extern "C" fn declared(state: *mut c_void, out: *mut Slice) -> i32 {
-    // SAFETY: the host hands back the state `create` made.
-    let state = unsafe { self::state(state) };
-    if !state.on_the_trait("declared") {
-        return status::STATE;
-    }
-    let Some(declared) = state.beneath().declared else {
-        return status::UNSUPPORTED;
+unsafe extern "C" fn declared(state: *mut c_void, out: *mut Slice<'_>) -> i32 {
+    let declared = |state: &State| {
+        if !state.on_the_trait("declared") {
+            return status::STATE;
+        }
+        let Some(declared) = state.beneath().declared else {
+            return status::UNSUPPORTED;
+        };
+        // SAFETY: the unit beneath's own call, on its own state, with the
+        // host's `out`, lent for this call.
+        unsafe { declared(state.beneath.state, out) }
     };
-    // SAFETY: the unit beneath's own call, on its own state, with the host's
-    // `out`, lent for this call.
-    unsafe { declared(state.beneath.state, out) }
+    // SAFETY: the host hands back the state `create` made.
+    unsafe { with_state(state, declared) }
 }
 
 unsafe extern "C" fn advance(
     state: *mut c_void,
-    turn: Slice,
+    turn: Slice<'_>,
     out: *mut u8,
     cap: usize,
     out_len: *mut usize,
 ) -> i32 {
-    // SAFETY: the host hands back the state `create` made.
-    let state = unsafe { self::state(state) };
-    if !state.on_the_trait("advance") {
-        return status::STATE;
-    }
-    let Some(advance) = state.beneath().advance else {
-        return status::UNSUPPORTED;
+    let advance = |state: &State| {
+        if !state.on_the_trait("advance") {
+            return status::STATE;
+        }
+        let Some(advance) = state.beneath().advance else {
+            return status::UNSUPPORTED;
+        };
+        // SAFETY: the unit beneath's own call, on its own state, with the
+        // host's turn and room, lent for this call.
+        unsafe { advance(state.beneath.state, turn, out, cap, out_len) }
     };
-    // SAFETY: the unit beneath's own call, on its own state, with the host's
-    // turn and room, lent for this call.
-    unsafe { advance(state.beneath.state, turn, out, cap, out_len) }
+    // SAFETY: the host hands back the state `create` made.
+    unsafe { with_state(state, advance) }
 }
 
-unsafe extern "C" fn last_error(state: *mut c_void) -> Str {
+unsafe extern "C" fn last_error(state: *mut c_void) -> Str<'static> {
     // SAFETY: the host hands back the state `create` made.
-    let state = unsafe { self::state(state) };
-    Str::from_static(*state.said.locked())
+    unsafe { with_state(state, |state| Str::new(*state.said.locked())) }
 }
 
 unsafe extern "C" fn destroy(state: *mut c_void) {
@@ -256,6 +262,11 @@ const fn head(table: (u32, u32)) -> VtableHeader {
 }
 
 /// The program its turns are taken over.
+#[expect(
+    clippy::expect_used,
+    reason = "test support: the runtime's own example design not compiling \
+              is the test failing"
+)]
 fn program() -> Vec<u8> {
     let compiled = process_bpmn::Bpmn.compile(DESIGN, &NoResources);
     process::form::program(&compiled.expect("the example design compiles"))
@@ -263,13 +274,13 @@ fn program() -> Vec<u8> {
 
 /// The entrypoint: the unit beneath made, then this one around it, by the
 /// plan [`linked`] left for it.
-unsafe extern "C" fn create(host: *const Host, out: *mut Module) -> i32 {
+unsafe extern "C" fn create(host: *const Host<'_>, out: *mut Module<'_>) -> i32 {
     abi::guarded(status::PANIC, || {
-        let Some((plan, record)) = NEXT.with(|next| next.borrow_mut().take()) else {
+        let Some((plan, record)) = NEXT.take() else {
             return status::INVALID;
         };
         // SAFETY: all-zero is a valid `Module`, null pointers and `None`.
-        let mut beneath: Module = unsafe { std::mem::zeroed() };
+        let mut beneath: Module<'static> = unsafe { std::mem::zeroed() };
         let identity = process::export::Identity {
             unit: UNIT,
             version: (0, 1, 0),
@@ -284,7 +295,7 @@ unsafe extern "C" fn create(host: *const Host, out: *mut Module) -> i32 {
             return made;
         }
         let mut descriptor = beneath.descriptor;
-        descriptor.module = Str::from_static(plan.module);
+        descriptor.module = Str::new(plan.module);
         let state = Box::into_raw(Box::new(State {
             plan,
             record,
@@ -304,14 +315,13 @@ unsafe extern "C" fn create(host: *const Host, out: *mut Module) -> i32 {
             },
             beneath,
         }));
-        // SAFETY: `state` was just made and lives until `destroy`; its tables
-        // live in it.
-        let vtable: *const c_void = unsafe {
-            if plan.module == CONTRACT {
-                (&raw const (*state).contract).cast()
-            } else {
-                (&raw const (*state).unit).cast()
-            }
+        let vtable: *const c_void = if plan.module == CONTRACT {
+            // SAFETY: `state` was just made and lives until `destroy`; its
+            // tables live in it.
+            unsafe { (&raw const (*state).contract).cast() }
+        } else {
+            // SAFETY: as the contract's.
+            unsafe { (&raw const (*state).unit).cast() }
         };
         // SAFETY: `out` is the host's live `*out`, written once, on OK.
         unsafe {
@@ -332,6 +342,7 @@ mod tests {
     use super::*;
     use crate::ffi::lifecycle::Lifecycle;
     use crate::ffi::loaded_work_process::expectation;
+    use std::assert_matches;
 
     #[test]
     fn a_call_out_of_the_headers_order_is_refused_and_recorded() {
@@ -342,7 +353,7 @@ mod tests {
         let early = lifecycle.start().expect_err("start before configure");
         assert!(early.contains("out of the order"), "{early}");
         lifecycle.configure("").expect("configures");
-        assert!(lifecycle.configure("").is_err(), "configure is once");
+        assert_matches!(lifecycle.configure(""), Err(_), "configure is once");
         lifecycle.start().expect("starts");
         lifecycle.stop().expect("stops");
         drop(module);

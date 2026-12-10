@@ -3,7 +3,11 @@
 //! the calling process on the volume holding a directory
 //! (`GetDiskFreeSpaceExW`). Here because the runtime keeps every unsafe
 //! call in this folder (ADR-0050).
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "GetDiskFreeSpaceExW, in the runtime's one C boundary folder \
+              (ADR-0050)"
+)]
 
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;

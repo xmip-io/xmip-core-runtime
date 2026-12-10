@@ -49,7 +49,7 @@ pub enum Refused {
     /// Distinct from carrying nothing, which is ordinary and reaches the
     /// circumstance instead.
     Identification(String),
-    /// The credential was not accepted, or not accepted here: why, and the
+    /// The secret was not accepted, or not accepted here: why, and the
     /// claim the gate was handed, with its layer and how it was established
     /// (ADR-0019 clauses 5 and 8), so the refused attempt is audited as the
     /// transport event ADR-0013 clause 1 makes it. Its proof never leaves
@@ -285,6 +285,7 @@ impl Tally {
             let [own, disk_sync] = kept.get_or_insert_with(|| [keeping(), keeping()]);
             own.push(measured.own);
             disk_sync.push(measured.disk_sync);
+            drop(kept);
         }
     }
 

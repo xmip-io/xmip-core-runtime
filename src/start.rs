@@ -265,8 +265,7 @@ pub fn validate(source: &str) -> Vec<String> {
                 .iter()
                 .flat_map(|(node, slice)| {
                     let cluster = configure::parse_toml(slice)
-                        .map(|document| document.service.cluster_name)
-                        .unwrap_or_default();
+                        .map_or_default(|document| document.service.cluster_name);
                     let located = location(&cluster, node);
                     validate_node(slice)
                         .into_iter()

@@ -115,10 +115,14 @@ fn a_backlog_behind_one_head_is_kept_its_head_read_once_and_each_next_handed_ove
         placed(storage.as_ref(), holder);
     }
     let mut heads = Heads::default();
-    let met = heads.met(storage.as_ref(), queued(101, 0, 1)).expect("met");
+    let met = heads
+        .met(storage.as_ref(), &queued(101, 0, 1))
+        .expect("met");
     assert_eq!(met, (Met::Goes, Vec::new()), "the first met, as before");
     let reads = storage.asked_times(Operation::ReadHeld);
-    let (second, ahead) = heads.met(storage.as_ref(), queued(102, 1, 2)).expect("met");
+    let (second, ahead) = heads
+        .met(storage.as_ref(), &queued(102, 1, 2))
+        .expect("met");
     assert_eq!(second, Met::Waits);
     assert!(
         matches!(
@@ -132,7 +136,7 @@ fn a_backlog_behind_one_head_is_kept_its_head_read_once_and_each_next_handed_ove
     );
     for (journey, holder) in (103..=105).zip(3..=5) {
         let place = u64::try_from(journey - 101).expect("small");
-        let met = heads.met(storage.as_ref(), queued(journey, place, holder));
+        let met = heads.met(storage.as_ref(), &queued(journey, place, holder));
         assert_eq!(met.expect("met"), (Met::Waits, Vec::new()), "kept, unread");
     }
     assert_eq!(
@@ -164,7 +168,7 @@ fn a_backlog_behind_one_head_is_kept_its_head_read_once_and_each_next_handed_ove
     assert_eq!(journeys(&goes), [103]);
     assert_eq!(
         heads
-            .met(storage.as_ref(), queued(104, 3, 4))
+            .met(storage.as_ref(), &queued(104, 3, 4))
             .expect("met")
             .0,
         Met::Known,
@@ -191,7 +195,7 @@ fn past_a_page_a_sequence_is_cut_and_read_on_from_where_it_was_cut() {
         .collect();
     let met: Vec<Met> = all
         .iter()
-        .map(|one| heads.met(storage.as_ref(), one.clone()).expect("met").0)
+        .map(|one| heads.met(storage.as_ref(), one).expect("met").0)
         .collect();
     assert_eq!(met[0], Met::Goes);
     assert!(
@@ -248,15 +252,9 @@ fn a_page_behind_one_passed(
     let all: Vec<Queued> = (1..=count)
         .map(|at| queued(own + 100 + at, u64::try_from(at).expect("small"), own + at))
         .collect();
-    assert_eq!(
-        heads.met(storage, all[0].clone()).expect("met").0,
-        Met::Goes
-    );
+    assert_eq!(heads.met(storage, &all[0]).expect("met").0, Met::Goes);
     for behind in &all[2..] {
-        assert_eq!(
-            heads.met(storage, behind.clone()).expect("met").0,
-            Met::Waits
-        );
+        assert_eq!(heads.met(storage, behind).expect("met").0, Met::Waits);
     }
     let_go(storage, all[0].places[0].1);
     heads.ended(&all[0], TakenUp::Gone);
@@ -271,7 +269,7 @@ fn the_one_heading_a_full_sequence_met_again_goes_and_is_never_cut() {
     let (goes, _) = heads.handed(storage.as_ref()).expect("handed");
     assert!(goes.is_empty(), "the one heading is kept nowhere: {goes:?}");
     assert_eq!(
-        heads.met(storage.as_ref(), all[1].clone()).expect("met").0,
+        heads.met(storage.as_ref(), &all[1]).expect("met").0,
         Met::Goes,
         "heading its sequence as read, past a full page"
     );
@@ -288,7 +286,7 @@ fn a_sequence_cut_before_the_one_heading_it_is_read_on_though_a_page_waits() {
     let all = a_page_behind_one_passed(storage.as_ref(), &mut heads, 3000);
     // Met again before its head is read: past a full page, cut.
     assert_eq!(
-        heads.met(storage.as_ref(), all[1].clone()).expect("met").0,
+        heads.met(storage.as_ref(), &all[1]).expect("met").0,
         Met::Unkept
     );
     assert_eq!(heads.refill(), None, "its head not read yet");
@@ -315,10 +313,13 @@ fn a_message_holding_no_place_goes_and_is_not_kept() {
         places: Vec::new(),
     };
     assert_eq!(
-        heads.met(storage.as_ref(), free.clone()).expect("met").0,
+        heads.met(storage.as_ref(), &free).expect("met").0,
         Met::Goes
     );
-    assert_eq!(heads.met(storage.as_ref(), free).expect("met").0, Met::Goes);
+    assert_eq!(
+        heads.met(storage.as_ref(), &free).expect("met").0,
+        Met::Goes
+    );
     assert_eq!(heads.kept(), 0);
     assert_eq!(storage.asked_times(Operation::ReadHeld), 0);
 }

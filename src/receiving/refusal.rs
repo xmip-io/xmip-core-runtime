@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 
 use identify::Presented;
 use transport::{Refusal, Turned, TurnedAway, Verdict, arrival_identity};
+use xcore::told::told;
 use xcore::{ExecutionPhase, Layer, Severity};
 
 use super::Receiving;
@@ -89,15 +90,18 @@ impl Receiving {
             _ => return,
         };
         properties.insert("location".to_string(), self.configured.name.clone());
-        let _ = audit.record(
-            "receive",
-            ExecutionPhase::Finished,
-            Severity::Warning,
-            Some(&format!(
-                "the Receive Location '{}' refused a Stream {at}: {reason}",
-                self.configured.name
-            )),
-            properties,
+        told(
+            audit.record(
+                "receive",
+                ExecutionPhase::Finished,
+                Severity::Warning,
+                Some(&format!(
+                    "the Receive Location '{}' refused a Stream {at}: {reason}",
+                    self.configured.name
+                )),
+                properties,
+            ),
+            "a refused Stream was not audited",
         );
     }
 
@@ -116,12 +120,15 @@ impl Receiving {
             properties
         };
         let refused = |said: &str, properties| {
-            let _ = audit.record(
-                "receive",
-                ExecutionPhase::Finished,
-                Severity::Warning,
-                Some(said),
-                properties,
+            told(
+                audit.record(
+                    "receive",
+                    ExecutionPhase::Finished,
+                    Severity::Warning,
+                    Some(said),
+                    properties,
+                ),
+                "a caller turned away was not audited",
             );
         };
         for TurnedAway { peer, why } in turned.callers {

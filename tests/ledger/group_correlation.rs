@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use action::Act;
 use configure::{OnFailure, SendPortGroup};
-use journey::JourneyState;
+use journey::{Journey, JourneyState};
 use xcore::JourneyId;
 use xmip_core_runtime::fixture::FarEnd;
 use xmip_core_runtime::ledger::CHUNK;
@@ -67,7 +67,7 @@ fn delivered(on_failure: OnFailure, late: bool) -> (Vec<String>, Vec<String>) {
             let deliveries: Vec<Vec<JourneyId>> = (1..=3)
                 .map(|n| {
                     let carried = carry(runtime, pickup, gate, order(n));
-                    carried.journeys.iter().map(|j| j.journey_id()).collect()
+                    carried.journeys.iter().map(Journey::journey_id).collect()
                 })
                 .collect();
             let member = |delivery: usize, port: &str| {

@@ -6,10 +6,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
 use xcore::Clock;
 use xcore::clock::between;
 use xcore::lock::Locked;
-
 use xcore::wake::Wake;
 
 use crate::plane::deadline::Deadline;
@@ -64,6 +64,7 @@ impl Shared {
         let mut state = self.state.locked();
         change(&mut state);
         state.told += 1;
+        drop(state);
         self.told.notify_all();
     }
 

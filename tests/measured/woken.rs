@@ -41,12 +41,13 @@ use xmip_core_runtime::receiving::ReceiveGate;
 use super::node::test_storage;
 use super::receive_cycle::{Sender, on_node, on_runtime};
 use super::sending::{dispatching, onward, order, out, sender, until};
+use super::{printed, say};
 
 /// How many Messages each way.
 const ROUNDS: usize = 201;
 
 /// An hour: no scan comes while the test runs.
-const HOUR: Duration = Duration::from_secs(3600);
+const HOUR: Duration = Duration::from_hours(1);
 
 /// The Storage calls the sending node makes only for what another node
 /// published: the claim, and its place, Journey and Message read under it
@@ -110,9 +111,9 @@ fn said(storage: &Failing, whose: &str, operations: &[Operation]) {
     for &operation in operations {
         let taken = storage.taken(operation);
         if taken.is_empty() {
-            println!("{whose} {operation:?}: never asked");
+            say(&format!("{whose} {operation:?}: never asked"));
         } else {
-            let _ = spread(&format!("{whose} {operation:?}"), taken);
+            printed(&format!("{whose} {operation:?}"), taken);
         }
     }
 }
@@ -142,8 +143,10 @@ fn a_message_another_node_published_is_sent_over_the_wire_within_a_millisecond_o
     let server = StorageServer::start(behind, listener, &presented, &nodes).expect("served");
     let at = server.address().to_string();
     let (sends, publishes) = (reaching(&at, &authority), reaching(&at, &authority));
-    let (sends_storage, publishes_storage): (Arc<dyn XmipStorage>, Arc<dyn XmipStorage>) =
-        (Arc::clone(&sends) as _, Arc::clone(&publishes) as _);
+    let (sends_storage, publishes_storage): (Arc<dyn XmipStorage>, Arc<dyn XmipStorage>) = (
+        Arc::<Failing>::clone(&sends),
+        Arc::<Failing>::clone(&publishes),
+    );
 
     let (sending, took) = sending();
     let due = Arc::new(Mutex::new(0));

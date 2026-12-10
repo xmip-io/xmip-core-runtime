@@ -23,6 +23,7 @@
 //! in the node's large lane ([`Sends::lane`]).
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::time::Duration;
 
 use configure::application::destination_words;
@@ -58,9 +59,20 @@ pub struct Sending {
     pub transport: Box<dyn Transport + Send + Sync>,
 }
 
+impl fmt::Debug for Sending {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Sending")
+            .field("configured", &self.configured)
+            .field("target", &self.target)
+            .field("presents", &self.presents)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A Send Port as this node sends through it: its name, its Send
 /// Locations in the order they are tried — none where this node has none —
 /// and its policy, where its design states one.
+#[derive(Debug)]
 pub struct Port<'a> {
     pub name: &'a str,
     pub locations: Vec<&'a Sending>,
@@ -82,6 +94,7 @@ impl Port<'_> {
 }
 
 /// Where a destination routing matched is sent.
+#[derive(Debug)]
 pub enum Destination<'a> {
     /// A Send Port, or every Port of a Send Port Group in the group's order.
     Ports(Vec<Port<'a>>),
@@ -106,6 +119,18 @@ pub struct Sends {
     /// Each Send Port's guards, which judge every try of it that did not
     /// send ([`guards`]).
     pub guards: SendGuards,
+}
+
+impl fmt::Debug for Sends {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Sends")
+            .field("locations", &self.locations)
+            .field("groups", &self.groups)
+            .field("ports", &self.ports)
+            .field("points", &self.points)
+            .field("guarded", &self.guards.keys().collect::<Vec<_>>())
+            .finish()
+    }
 }
 
 impl Sends {
@@ -195,7 +220,7 @@ impl Sends {
     pub fn served(&self) -> Vec<Subscriber> {
         // A Send Port by its design, or a bound one by the Location named as
         // it — never a Location a Port's `send_locations` names.
-        let named = |name: &str| {
+        let listed_by_a_port = |name: &str| {
             self.ports
                 .iter()
                 .any(|port| port.send_locations.iter().any(|location| location == name))
@@ -203,7 +228,7 @@ impl Sends {
         let mut names: Vec<&str> = self.ports.iter().map(|port| port.name.as_str()).collect();
         for location in &self.locations {
             let name = location.configured.name.as_str();
-            if !names.contains(&name) && !named(name) {
+            if !names.contains(&name) && !listed_by_a_port(name) {
                 names.push(name);
             }
         }

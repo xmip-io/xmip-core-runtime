@@ -27,7 +27,7 @@ fn query(ask: Ask) -> Query {
 fn a_published_message_is_found_by_its_send_port_and_by_when() {
     let storage = memory();
     let carried = on_runtime(&storage, 64, |runtime, pickup, gate| {
-        let order = Cursor::new(b"order 1".to_vec());
+        let order = Cursor::new(b"order 1");
         carry(
             runtime,
             pickup,

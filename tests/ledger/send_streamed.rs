@@ -26,6 +26,7 @@ use expression::Expression;
 use persist::storage::XmipStorage;
 use receive::ReceivedStream;
 use route::{Subscriber, Subscription};
+use xcore::lock::Locked;
 use xmip_core_runtime::budget::{CARRY_CHUNKS, Lane, STREAM_CHUNKS};
 use xmip_core_runtime::fixture::{Drain, Failing, FarEnd, Operation, Stall};
 use xmip_core_runtime::ledger::CHUNK;
@@ -75,7 +76,7 @@ fn fan_out(
     // process's memory would hold every chunk where the count looks.
     let place = directory(test);
     let failing = Failing::over(test_node(&place));
-    let storage: Arc<dyn XmipStorage> = failing.clone();
+    let storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
     let ports: Vec<_> = PORTS
         .iter()
         .map(|name| port(name, |port| port.allow_large_message = true))
@@ -166,8 +167,9 @@ fn sent_in_bounded_memory() {
     // What each send is counted as holding, what its carry into the Ledger
     // is, and a mebibyte for what the steps hold of their own: against four
     // Messages of a thousand chunks each, whole.
-    let sends = PORTS.len() * STREAM_CHUNKS as usize * CHUNK;
-    let room = sends + CARRY_CHUNKS as usize * CHUNK + 1024 * 1024;
+    let sends = PORTS.len() * usize::try_from(STREAM_CHUNKS).expect("a send's few chunks") * CHUNK;
+    let room =
+        sends + usize::try_from(CARRY_CHUNKS).expect("a carry's few chunks") * CHUNK + 1024 * 1024;
     assert!(most < room, "{most} bytes held at once, {room} allowed");
 }
 
@@ -270,5 +272,5 @@ fn sends_that_gather_more_than_the_byte_budget_holds_go_one_at_a_time() {
         },
     );
     assert_eq!(most_inside.load(Ordering::Acquire), 1, "one at a time");
-    assert_eq!(taken.lock().expect("lock").len(), 2, "both sent");
+    assert_eq!(taken.locked().len(), 2, "both sent");
 }

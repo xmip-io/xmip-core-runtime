@@ -5,6 +5,7 @@
 //! accepted, a place freed is taken again, and a handshake dribbled a byte
 //! at a time is cut at its deadline in all, not read by read.
 
+use std::assert_matches;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -59,10 +60,7 @@ fn a_connection_past_the_connections_or_handshakes_it_takes_is_closed() {
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    assert!(
-        answered.is_ok(),
-        "answered once a place is free: {answered:?}"
-    );
+    assert_matches!(answered, Ok(_), "answered once a place is free");
 
     let limits = Limits {
         handshakes: 1,

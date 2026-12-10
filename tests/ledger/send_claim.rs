@@ -78,7 +78,7 @@ fn taken_over(clock: &Pinned, storage: &dyn XmipStorage, id: JourneyId) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         clock.pass(Duration::from_secs(1));
-        let lease = Duration::from_secs(60);
+        let lease = Duration::from_mins(1);
         if storage
             .claim(id, &other, 0x07e5, lease)
             .expect("asked")
@@ -113,7 +113,7 @@ fn sent_through(storage: &dyn XmipStorage, id: JourneyId) -> Vec<(String, String
 fn a_claim_lost_while_the_message_is_read_starts_no_send() {
     let clock = Arc::new(Pinned::default());
     let failing = Failing::over(telling(&clock));
-    let storage: Arc<dyn XmipStorage> = failing.clone();
+    let storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
     let (reading, go) = (Arc::<AtomicBool>::default(), Arc::<AtomicBool>::default());
     let (far, taken) = FarEnd::answering(taking());
     on_node(

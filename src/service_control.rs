@@ -134,6 +134,8 @@ const fn settled(act: Act) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
 
     #[test]
@@ -184,7 +186,7 @@ mod tests {
             let arguments = arguments.replace("<service>", &service);
             assert_eq!((asked, with.join(" ")), (program, arguments));
         }
-        assert!(asking(ServiceManager::None, Act::Start, node).is_none());
+        assert_matches!(asking(ServiceManager::None, Act::Start, node), None);
     }
 
     #[test]

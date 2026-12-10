@@ -68,7 +68,8 @@ pub(super) fn stage_records(
         match records.iter_mut().find(|(at, _, _)| *at == scope) {
             Some((_, standing, evidence)) if *standing == fine => {
                 *standing = mood;
-                evidence.push_str(&format!("; {}", sent.evidence()));
+                evidence.push_str("; ");
+                evidence.push_str(&sent.evidence());
             }
             Some(_) => {}
             None => records.push((scope, mood, format!("Send Port; {}", sent.evidence()))),

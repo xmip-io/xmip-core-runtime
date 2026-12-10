@@ -12,6 +12,7 @@
 //! view, which each assembly pays once and no call does, is held under the
 //! millisecond of processor time too, each step printed beside it.
 
+use std::assert_matches;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -28,7 +29,7 @@ use xmip_core_runtime::plane::monitoring::written;
 use xmip_core_runtime::plane::remote::Clustered;
 use xmip_core_runtime::plane::{Board, Published, Role};
 
-use super::{certified, endpoint};
+use super::{certified, endpoint, printed};
 
 /// The bound: about a millisecond.
 const BOUND: std::time::Duration = std::time::Duration::from_millis(1);
@@ -94,7 +95,7 @@ fn every_member() -> Gathered {
 
 #[test]
 fn a_monitoring_node_answers_the_cluster_from_its_gathered_view_within_the_millisecond() {
-    let text = written(&every_member());
+    let text = written(&every_member()).expect("the view is written");
     println!(
         "the view of the test cluster's members: {} bytes",
         text.len()
@@ -120,17 +121,14 @@ fn a_monitoring_node_answers_the_cluster_from_its_gathered_view_within_the_milli
         let asked = Instant::now();
         let read = surface.publication();
         own_reads.push(asked.elapsed());
-        assert!(read.is_ok(), "{read:?}");
+        assert_matches!(read, Ok(_));
     }
-    let _ = spread("the node's own publication of the same text", own_reads);
+    printed("the node's own publication of the same text", own_reads);
 
     let mut rounds = Rounds::crossing(WAKES);
     for _ in 0..200 {
         let answered = rounds.round(|| surface.cluster());
-        assert!(
-            matches!(&answered, Ok(Clustered::Gathered(1, read)) if read.len() == text.len()),
-            "{answered:?}"
-        );
+        assert_matches!(&answered, Ok(Clustered::Gathered(1, read)) if read.len() == text.len());
     }
     rounds.hold("Cluster answered from the gathered view of the test cluster's members");
 }
@@ -154,14 +152,15 @@ fn a_view_of_the_test_clusters_members_is_written_within_the_millisecond() {
         let from = ProcessorTime::thread();
         let written_once = publication.to_toml();
         text.push(from.elapsed());
-        assert!(!written_once.is_empty());
+        assert_matches!(&written_once, Ok(once) if !once.is_empty(), "a view written");
         let from = ProcessorTime::thread();
-        let _ = written(&view);
+        let again = written(&view);
         all.push(from.elapsed());
+        assert_matches!(again, Ok(_), "a view written again");
     }
-    let _ = spread("the records gathered and ordered", whole);
-    let _ = spread("the drawing taken", drawn);
-    let _ = spread("the text written", text);
+    printed("the records gathered and ordered", whole);
+    printed("the drawing taken", drawn);
+    printed("the text written", text);
     let all = spread("a view of the test cluster's members written", all);
     assert!(
         all.fastest_of_five < BOUND,

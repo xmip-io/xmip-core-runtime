@@ -42,8 +42,8 @@ impl Standing {
     }
 
     /// The standing `bytes` hold, and nothing after it, or why not.
-    pub(super) fn from_record(bytes: &[u8]) -> Result<Self, String> {
-        from_numbered(bytes, FORM, "a standing").map_err(|error| error.to_string())
+    pub(super) fn from_record(bytes: &[u8]) -> codec::Result<Self> {
+        from_numbered(bytes, FORM, "a standing")
     }
 }
 
@@ -137,6 +137,8 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
 
     /// The bytes a paused standing is written as, taken from the encoder
@@ -165,7 +167,10 @@ mod tests {
         };
         let record = standing.record();
         assert_eq!(Standing::from_record(&record), Ok(standing));
-        assert!(Standing::from_record(&record[..record.len() - 1]).is_err());
-        assert!(Standing::from_record(&[record.as_slice(), &[0]].concat()).is_err());
+        assert_matches!(Standing::from_record(&record[..record.len() - 1]), Err(_));
+        assert_matches!(
+            Standing::from_record(&[record.as_slice(), &[0]].concat()),
+            Err(_)
+        );
     }
 }

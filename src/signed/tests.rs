@@ -5,11 +5,17 @@
 //! And the candidate read by admission alone (amendment 2026-11-19): one
 //! absent or unreadable is refused, and the active configuration runs.
 
+use std::assert_matches;
 use std::path::PathBuf;
 
 use file::temporary::Folder;
 
 use super::*;
+
+/// Whether nothing is at `path`, as the file system surely says.
+fn absent(path: &Path) -> bool {
+    matches!(std::fs::exists(path), Ok(false))
+}
 
 /// The path of a node's configuration in a test's own folder, which goes
 /// as the test ends, passing or failing.
@@ -64,9 +70,9 @@ fn swapped(path: &Path, issuer: &Issuer) {
 }
 
 /// The pin the node at `path` holds.
-fn pin(path: &Path) -> configure::signed::Pin {
+fn pin(path: &Path) -> signed::Pin {
     let text = std::fs::read_to_string(signed::pin_at(path)).expect("pinned");
-    configure::signed::Pin::read(&text).expect("reads")
+    signed::Pin::read(&text).expect("reads")
 }
 
 /// `file`'s serial.
@@ -98,10 +104,8 @@ fn a_candidate_above_the_pin_is_pinned_as_seen_and_admission_activates_nothing()
     assert_eq!(admitted.active.expect_err("none"), NONE_TO_RUN);
     assert_eq!(pin(&path).serial, serial_of(&file), "pinned before it runs");
     assert_eq!(pin(&path).slice, candidate.digest());
-    assert!(
-        !signed::active_at(&path).exists(),
-        "only activation writes it"
-    );
+    let active = signed::active_at(&path);
+    assert!(absent(&active), "only activation writes it");
 }
 
 #[test]
@@ -110,7 +114,7 @@ fn the_same_candidate_at_the_seen_serial_is_admitted_again_and_another_file_ther
     let file = sign(&issuer, "cluster", &slice("r1")).expect("signed");
     admitted(placed(&path, &file)).expect("admitted");
     let again = admitted(&path).expect("admitted again");
-    assert!(matches!(again.candidate, Ok(Some(_))), "tried again");
+    assert_matches!(again.candidate, Ok(Some(_)), "tried again");
 
     let at = (serial_of(&file), 0);
     let other = signed_as(
@@ -247,11 +251,8 @@ fn a_check_writes_neither_file() {
     let (path, issuer) = folder("checked");
     let file = sign(&issuer, "cluster", &slice("r1")).expect("signed");
     assert_eq!(checked(placed(&path, &file)).expect("runs"), slice("r1"));
-    assert!(
-        !signed::pin_at(&path).exists(),
-        "only the running node pins"
-    );
-    assert!(!signed::active_at(&path).exists());
+    assert!(absent(&signed::pin_at(&path)), "only the running node pins");
+    assert!(absent(&signed::active_at(&path)));
 }
 
 #[test]
@@ -353,21 +354,19 @@ fn a_slice_signed_by_a_kept_authority_is_named_for_the_environments_cluster() {
     let (path, _) = folder("sliced");
     let base = path.parent().and_then(Path::parent).expect("its own");
     let file = base.join("cluster.xmip");
-    let test = configure::fixture::test_cluster();
-    let node = &test.node(0).name;
+    let fixture = configure::fixture::test_cluster();
+    let node = &fixture.node(0).name;
     let cluster = format!("[service]\nname = \"n\"\n\n[nodes.{node}]\n");
     let kept = path.parent().expect("a folder").join(AUTHORITY);
     let (signed, place) =
-        sliced_signed(&cluster, node, Some(&test.name), Some(&kept)).expect("signed");
+        sliced_signed(&cluster, node, Some(&fixture.name), Some(&kept)).expect("signed");
     assert_eq!(place, kept, "signed by the authority in the folder named");
     std::fs::write(&*path, signed).expect("placed");
     let text = checked(&path).expect("admitted");
-    let named = format!("cluster_name = \"{}\"", test.name);
+    let named = format!("cluster_name = \"{}\"", fixture.name);
     assert!(text.contains(&named), "{text}");
-    assert!(
-        !base.join(AUTHORITY).exists() && !file.exists(),
-        "nothing made beside the cluster's file"
-    );
+    assert!(absent(&file), "nothing made beside the cluster's file");
+    assert!(absent(&base.join(AUTHORITY)), "nor an authority");
 }
 
 #[test]

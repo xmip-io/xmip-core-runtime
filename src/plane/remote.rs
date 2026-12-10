@@ -18,22 +18,23 @@
 //! note of 2026-10-05). While it is lost, a read says so rather than wait
 //! on a second try.
 
+use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
-use std::time::Duration;
-use xcore::Clock;
-use xcore::lock::Locked;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
-
+use xcore::Clock;
+use xcore::ending::Ends;
+use xcore::lock::Locked;
+use xcore::told::told;
 use xcore::wake::Wake;
 
 use crate::plane::call::PUBLICATION;
 use crate::plane::deadline::{self, Deadline};
 use crate::plane::follow;
 use crate::plane::line::{Reach, host_of};
-use crate::plane::local;
+use crate::plane::local::{self, CANCELLED_AGAIN};
 use crate::plane::shared::Shared;
 
 mod act;
@@ -51,7 +52,7 @@ pub(crate) use cluster::Waited;
 pub use cluster::{Clustered, Follows};
 
 /// How long a drop waits for the follow to end once its read is
-/// cancelled.
+/// cancelled, cancelling it again each [`CANCELLED_AGAIN`].
 const FOLLOW_ENDS: Duration = Duration::from_secs(1);
 
 /// How long a connect, a handshake or an answer waits on a node on another
@@ -88,7 +89,15 @@ pub struct State {
 /// A node reached at its operate listener.
 pub struct Remote {
     shared: Arc<Shared>,
-    follow: Mutex<Option<JoinHandle<()>>>,
+    follow: Mutex<Option<Ends<()>>>,
+}
+
+impl fmt::Debug for Remote {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Remote")
+            .field("address", &self.shared.address)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Remote {
@@ -239,10 +248,11 @@ impl Remote {
         let mut follow = self.follow.locked();
         if follow.is_none() {
             let shared = Arc::clone(&self.shared);
-            *follow = std::thread::Builder::new()
-                .name("xmip-operate-follow".to_string())
-                .spawn(move || follow::run(&shared))
-                .ok();
+            let named = std::thread::Builder::new().name("xmip-operate-follow".to_string());
+            *follow = told(
+                Ends::spawn(named, move || follow::run(&shared)),
+                "the operate follow did not start; a call starts it again",
+            );
         }
     }
 
@@ -316,16 +326,16 @@ impl Drop for Remote {
         let Some(follow) = follow else {
             return;
         };
-        let until = std::time::Instant::now() + FOLLOW_ENDS;
-        while !follow.is_finished() && std::time::Instant::now() < until {
-            if self.shared.connecting.load(Ordering::SeqCst) {
-                return;
+        let until = Instant::now() + FOLLOW_ENDS;
+        let ended = follow.ending().ended_by_asking(until, CANCELLED_AGAIN, || {
+            let connecting = self.shared.connecting.load(Ordering::SeqCst);
+            if !connecting {
+                self.shared.cancel();
             }
-            self.shared.cancel();
-            std::thread::sleep(Duration::from_micros(200));
-        }
-        if follow.is_finished() {
-            let _ = follow.join();
+            !connecting
+        });
+        if ended {
+            follow.joined_by(until, "the operate follow");
         }
     }
 }

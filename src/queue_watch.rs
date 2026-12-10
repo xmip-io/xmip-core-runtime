@@ -113,28 +113,25 @@ impl QueueWatch {
         let mut more = self.more.locked();
         let mut named = false;
         for position in positions {
-            match more
+            if let Some((kept, queues)) = more
                 .waits
                 .iter_mut()
                 .find(|(kept, _)| kept.watched == position.watched)
             {
-                Some((kept, queues)) => {
-                    match position.watched {
-                        Watched::Head(_) if position.at < kept.at => {
-                            kept.at = position.at;
-                            named = true;
-                        }
-                        Watched::Head(_) => {}
-                        _ => kept.at = position.at,
+                match position.watched {
+                    Watched::Head(_) if position.at < kept.at => {
+                        kept.at = position.at;
+                        named = true;
                     }
-                    if !queues.contains(&queue) {
-                        queues.push(queue);
-                    }
+                    Watched::Head(_) => {}
+                    _ => kept.at = position.at,
                 }
-                None => {
-                    more.waits.push((*position, vec![queue]));
-                    named = true;
+                if !queues.contains(&queue) {
+                    queues.push(queue);
                 }
+            } else {
+                more.waits.push((*position, vec![queue]));
+                named = true;
             }
         }
         drop(more);

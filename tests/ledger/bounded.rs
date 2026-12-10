@@ -19,6 +19,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use receive::ReceivedStream;
+use xcore::told::told;
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::ReceiveCycle;
 use xmip_core_runtime::outcome::Arrived;
@@ -70,7 +71,7 @@ const ALONE: &str = "XMIP_LEDGER_ALONE";
 /// hang fails here rather than holding the test that started it for good
 /// (found 2026-11-15: a test run alone waited on Locations it never
 /// stopped, and its parent waited on it, two and a half hours).
-const ALONE_BOUND: Duration = Duration::from_secs(60);
+const ALONE_BOUND: Duration = Duration::from_mins(1);
 
 /// Run `run`, the body of the test `test` (its path in this program, as
 /// `--exact` takes it), alone: in this process where this process was
@@ -99,7 +100,16 @@ pub(super) fn alone(test: &str, run: impl FnOnce()) {
         let ended = ended.clone();
         std::thread::spawn(move || {
             let mut said = Vec::new();
-            let _ = pipe.read_to_end(&mut said);
+            // What could not be read is missing from what the test reads,
+            // which then fails naming the test.
+            told(
+                pipe.read_to_end(&mut said),
+                "a test run alone, its output read",
+            );
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the word finds nobody only once the test stopped waiting for it"
+            )]
             let _ = ended.send(());
             said
         })
@@ -110,6 +120,10 @@ pub(super) fn alone(test: &str, run: impl FnOnce()) {
         came.recv_timeout(left).is_ok()
     });
     if !within {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "an error here is a process already ended, and the wait that follows says how"
+        )]
         let _ = child.kill();
     }
     let status = child.wait().expect("this program, ended");

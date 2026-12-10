@@ -46,7 +46,7 @@ impl SendStep {
             .filter(|next| full && *next < read.next);
         Ok(FailedPage {
             count: read.count,
-            messages: read.failed.iter().map(FailedMessage::of).collect(),
+            messages: read.failed.into_iter().map(FailedMessage::from).collect(),
             next,
         })
     }

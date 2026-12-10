@@ -109,6 +109,15 @@
 //! timing program's too
 //! (`tests/measured`), where what a hop's sequence check and a Work
 //! Process's turn cost is measured.
+#![expect(
+    clippy::expect_used,
+    reason = "a test's helper: a failed expect is the test failing"
+)]
+#![expect(clippy::panic, reason = "a test's helper: a panic is the test failing")]
+#![expect(
+    clippy::print_stderr,
+    reason = "a test's helper says what its test left or measured, as the test itself may"
+)]
 
 mod audited;
 mod bounded;
@@ -180,7 +189,7 @@ const CHILD: &str = "XMIP_LEDGER_CHILD";
 /// The environment variable naming the directory a child keeps its Ledger in.
 const PLACE: &str = "XMIP_LEDGER_PLACE";
 /// How long a child is given to show it is working.
-const STARTED: Duration = Duration::from_secs(60);
+const STARTED: Duration = Duration::from_mins(1);
 
 /// A directory of a test's own, empty.
 fn directory(test: &str) -> Folder {

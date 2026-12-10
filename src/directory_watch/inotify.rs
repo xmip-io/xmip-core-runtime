@@ -5,6 +5,7 @@
 //! closed after writing, renamed in — in the kernel's order, until it is
 //! asked ([`Changes::heard`]).
 
+use std::ffi::OsString;
 use std::io::Write;
 use std::os::fd::AsFd;
 use std::path::Path;
@@ -15,6 +16,7 @@ use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify, InotifyEvent};
 use transport::Heard;
 use xcore::lock::Locked;
+use xcore::told::told;
 
 /// The most changes kept by name between two asks: past it they are let go
 /// of for one [`Heard::Missed`], as the kernel's own queue says when full.
@@ -85,25 +87,28 @@ impl Changes {
     }
 
     pub(crate) fn end(&self) {
-        let _ = (&self.end).write_all(&[1]);
+        told(
+            (&self.end).write_all(&[1]),
+            "a directory watch was not told to end",
+        );
     }
 
     /// Every event waiting read, so the next poll waits for a new one, each
     /// kept by name where the watch hears: whether any is a change it tells.
     fn read(&self) -> bool {
         let mut kept = self.heard.as_ref().map(|heard| heard.locked());
-        let mut told = false;
+        let mut changed = false;
         while let Ok(events) = self.inotify.read_events()
             && !events.is_empty()
         {
-            for event in &events {
-                told |= tells(event.mask);
+            for event in events {
+                changed |= tells(event.mask);
                 if let Some(kept) = kept.as_deref_mut() {
                     keep(kept, event);
                 }
             }
         }
-        told
+        changed
     }
 }
 
@@ -118,26 +123,25 @@ fn tells(mask: AddWatchFlags) -> bool {
 /// `event`, as heard of a file by name, kept in `kept`: finished where it was
 /// closed after writing or renamed in, begun where it was made or written
 /// to, every change before it missed where the kernel's queue was full. A
-/// folder's, or a name that is no text, is no file's arrival.
-fn keep(kept: &mut Vec<Heard>, event: &InotifyEvent) {
+/// folder's, or a name that is no text, is no file's arrival. The name the
+/// event read is kept as it is, never copied.
+fn keep(kept: &mut Vec<Heard>, event: InotifyEvent) {
     let heard = if event.mask.contains(AddWatchFlags::IN_Q_OVERFLOW) {
         Heard::Missed
     } else {
-        let Some(name) = event
-            .name
-            .as_ref()
-            .and_then(|name| name.to_str())
-            .filter(|_| !event.mask.contains(AddWatchFlags::IN_ISDIR))
-        else {
+        if event.mask.contains(AddWatchFlags::IN_ISDIR) {
+            return;
+        }
+        let Some(Ok(name)) = event.name.map(OsString::into_string) else {
             return;
         };
         if event
             .mask
             .intersects(AddWatchFlags::IN_CLOSE_WRITE | AddWatchFlags::IN_MOVED_TO)
         {
-            Heard::Finished(name.to_string())
+            Heard::Finished(name)
         } else {
-            Heard::Begun(name.to_string())
+            Heard::Begun(name)
         }
     };
     if kept.len() >= KEPT {

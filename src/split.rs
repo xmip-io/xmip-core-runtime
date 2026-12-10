@@ -88,6 +88,16 @@ pub struct Splitting<'a> {
     artifact: Option<String>,
 }
 
+impl std::fmt::Debug for Splitting<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Splitting")
+            .field("chunk", &self.chunk)
+            .field("written", &self.written.len())
+            .field("artifact", &self.artifact)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'a> Splitting<'a> {
     /// A splitting by `split`, the unit `artifact` names where one does,
     /// each record's Stream written to `storage` in chunks of `chunk`

@@ -38,23 +38,25 @@
 //! The one [`Pickup`] of each node in this process is registered, so the
 //! operate library lists and acts on it (`xmip_operate.h` section 14).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use xcore::lock::Locked;
+use xcore::told::told;
 
-use action::{Act, SUBSCRIPTION};
-use observe::{PauseState, Subscription as Published, now_unix_nanos};
-use persist::storage::{AdministrationKind, AdministrationRecord, XmipStorage, named};
+use observe::{Subscription as Published, now_unix_nanos};
+use persist::storage::{AdministrationKind, XmipStorage, named};
 use route::Subscriber;
 use xaudit::program_audit::ProgramAudit;
 use xcore::wake::Wake;
-use xcore::{Clock, ExecutionPhase, Severity, SystemClock};
+use xcore::{Clock, SystemClock};
 
 use crate::budget::Ceiling;
 use crate::configured_subscription::ConfiguredSubscription;
 use crate::tuning::Tuning;
 
+mod acting;
 mod holding;
 mod released;
 mod replay;
@@ -67,11 +69,6 @@ use state::{Entry, Standing, State};
 
 /// How long a queue that could not be read waits before it is read again.
 const AGAIN: Duration = Duration::from_millis(50);
-
-/// The refusal of a remove: a Subscription is configuration.
-const REMOVED_IN_CONFIGURATION: &str = "REFUSED: a Subscription is not removed by an act; it is \
-                                        added and removed in the TOML configuration of the Xmip \
-                                        Application that draws it";
 
 /// A node's Subscriptions, their standing, and where it is in what they
 /// hold.
@@ -90,6 +87,15 @@ pub struct Pickup {
     /// destination that takes large Messages, as its arrival did (open
     /// problem 256).
     ceiling: Ceiling,
+}
+
+impl fmt::Debug for Pickup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Pickup")
+            .field("node", &self.node)
+            .field("routes", &self.routes)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Every node's pickup in this process.
@@ -179,10 +185,9 @@ impl Pickup {
         let now = now_unix_nanos();
         let mut entries = Vec::new();
         for configured in configured {
-            let name = configured.name().to_string();
-            let unread =
-                |error: &dyn std::fmt::Display| format!("the Subscription '{name}': {error}");
-            let queue = named(&uri(node, &name));
+            let name = configured.name();
+            let unread = |error: &dyn fmt::Display| format!("the Subscription '{name}': {error}");
+            let queue = named(&uri(node, name));
             let standing = match storage
                 .read_administration(AdministrationKind::Operator, queue)
                 .map_err(|error| unread(&error))?
@@ -242,105 +247,6 @@ impl Pickup {
         &self.storage
     }
 
-    /// Pause or resume the Subscription called `name`, by `who`, and say
-    /// what came of it once its standing is written. Audited.
-    ///
-    /// # Errors
-    /// REFUSED, in words, for an act a Subscription does not take — remove
-    /// among them: a Subscription is removed in the TOML configuration — for
-    /// a Subscription this node is not configured with, and for any on a
-    /// node that routes by none ([`Pickup::routing_none`]); FAILED where
-    /// Xmip Storage did not take its standing, and nothing changed.
-    pub fn act(&self, name: &str, act: Act, who: &str) -> Result<String, String> {
-        if act == Act::Remove {
-            return Err(REMOVED_IN_CONFIGURATION.to_string());
-        }
-        let act = SUBSCRIPTION.takes(act)?;
-        if !self.routes {
-            return Err(format!(
-                "REFUSED: {} routes by no Subscription: it starts no Receive Location and runs \
-                 no Work Process, so '{name}' is paused and resumed on a node that routes",
-                self.node
-            ));
-        }
-        let mut state = self.lock();
-        let Some(index) = state.index(name) else {
-            return Err(format!(
-                "REFUSED: no Subscription '{name}' is configured on {}; a Subscription is \
-                 added and removed in the TOML configuration of the Xmip Application that \
-                 draws it",
-                self.node
-            ));
-        };
-        let entry = &state.entries[index];
-        let held = entry.held;
-        let pause = match act {
-            Act::Pause if entry.standing.paused => {
-                return Ok(format!("Subscription '{name}' was already paused"));
-            }
-            Act::Resume if !entry.standing.paused => {
-                return Ok(format!("Subscription '{name}' was not paused"));
-            }
-            Act::Pause => true,
-            _ => false,
-        };
-        let standing = Standing {
-            paused: pause,
-            by: if pause {
-                who.to_string()
-            } else {
-                String::new()
-            },
-            since_unix_nanos: now_unix_nanos(),
-        };
-        let record = AdministrationRecord {
-            kind: AdministrationKind::Operator,
-            id: entry.queue,
-            body: standing.record(),
-            updated_unix_nanos: 0,
-        };
-        if let Err(error) = self.storage.write_administration(&record) {
-            self.failed("subscription.standing", &error.to_string());
-            return Err(format!(
-                "FAILED: Subscription '{name}' is not {}: Xmip Storage did not take its \
-                 standing: {error}",
-                if pause { "paused" } else { "resumed" }
-            ));
-        }
-        let entry = &mut state.entries[index];
-        entry.standing = standing;
-        let said = if pause {
-            format!(
-                "Subscription '{name}' paused by {who}; what it matches is held, not picked \
-                 up, until it is resumed"
-            )
-        } else {
-            (entry.cursor, entry.pending) = (0, true);
-            self.wake.notify_all();
-            format!(
-                "Subscription '{name}' resumed by {who}; the {held} it held are picked up, \
-                 oldest first"
-            )
-        };
-        drop(state);
-        self.audited(&SUBSCRIPTION.audit(act), name, who, held, &said);
-        Ok(said)
-    }
-
-    /// Whether the Subscription called `name` is paused or active now, as
-    /// an act checks what its asker saw (`crate::applied`); none where this
-    /// node is not configured with it.
-    #[must_use]
-    pub fn standing_of(&self, name: &str) -> Option<PauseState> {
-        let state = self.lock();
-        let index = state.index(name)?;
-        Some(if state.entries[index].standing.paused {
-            PauseState::Paused
-        } else {
-            PauseState::Active
-        })
-    }
-
     /// Where the Messages the Subscription `name` matches lead, one Journey
     /// each: every Send Port it reaches, or, where it reaches none this
     /// node knows — a Work Process, a Send Port Group no Application here
@@ -350,8 +256,8 @@ impl Pickup {
         let state = self.lock();
         let ports = state
             .index(name)
-            .map(|index| state.entries[index].configured.ports.clone())
-            .unwrap_or_default();
+            .map_or_default(|index| state.entries[index].configured.ports.clone());
+        drop(state);
         if ports.is_empty() {
             return vec![destination.clone()];
         }
@@ -369,23 +275,12 @@ impl Pickup {
         self.state.locked()
     }
 
-    fn audited(&self, action: &str, name: &str, who: &str, held: u64, said: &str) {
-        let Some(audit) = &self.audit else {
-            return;
-        };
-        let properties = BTreeMap::from([
-            ("node".to_string(), self.node.clone()),
-            ("subscription".to_string(), name.to_string()),
-            ("by".to_string(), who.to_string()),
-            ("held".to_string(), held.to_string()),
-        ]);
-        let phase = ExecutionPhase::Execute;
-        let _ = audit.record(action, phase, Severity::Information, Some(said), properties);
-    }
-
     fn failed(&self, action: &str, problem: &str) {
         if let Some(audit) = &self.audit {
-            let _ = audit.failed(action, &format!("{}: {problem}", self.node));
+            told(
+                audit.failed(action, &format!("{}: {problem}", self.node)),
+                "an act on a Subscription that failed was not audited",
+            );
         }
     }
 }
@@ -394,7 +289,9 @@ impl Pickup {
 mod tests {
     use std::time::Duration;
 
+    use action::Act;
     use journey::Journey;
+    use observe::PauseState;
 
     use super::*;
     use crate::fixture::{Failing, Operation, published, subscription};
@@ -441,7 +338,7 @@ mod tests {
         }
         let standing = &pickup.standing()[0];
         assert_eq!((standing.held, standing.picked_up), (3, 1));
-        assert_eq!(standing.state, observe::PauseState::Paused);
+        assert_eq!(standing.state, PauseState::Paused);
         assert!(
             pickup.released(Duration::ZERO, 8).is_empty(),
             "nothing let go"
@@ -483,7 +380,7 @@ mod tests {
 
         let after = opened(storage);
         let standing = &after.standing()[0];
-        assert_eq!(standing.state, observe::PauseState::Paused, "still paused");
+        assert_eq!(standing.state, PauseState::Paused, "still paused");
         assert_eq!((standing.held, standing.by.as_str()), (2, "alice"));
         after.act("orders", Act::Resume, "alice").expect("resumed");
         let released = after.released(Duration::ZERO, 8);
@@ -503,7 +400,7 @@ mod tests {
     #[test]
     fn a_queue_that_could_not_be_read_is_read_again_once_again_passed_on_the_clock() {
         let failing = Failing::over(Arc::clone(crate::ledger::in_memory()));
-        let storage: Arc<dyn XmipStorage> = failing.clone();
+        let storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
         let clock = Arc::new(xcore::clock::Stepped::default());
         let configured = vec![ConfiguredSubscription::unfiled(subscription("orders"))];
         let handed: Arc<dyn Clock> = Arc::clone(&clock) as Arc<dyn Clock>;
@@ -534,14 +431,14 @@ mod tests {
     #[test]
     fn a_standing_xmip_storage_did_not_take_is_no_pause() {
         let failing = Failing::over(Arc::clone(crate::ledger::in_memory()));
-        let storage: Arc<dyn XmipStorage> = failing.clone();
+        let storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
         let pickup = opened(&storage);
         failing.fail(Operation::WriteAdministration, 1);
         let refused = pickup
             .act("orders", Act::Pause, "alice")
             .expect_err("not taken");
         assert!(refused.starts_with("FAILED"), "{refused}");
-        assert_eq!(pickup.standing()[0].state, observe::PauseState::Active);
+        assert_eq!(pickup.standing()[0].state, PauseState::Active);
         assert_eq!(route(&pickup, &storage, "one"), 0, "not held: not paused");
     }
 

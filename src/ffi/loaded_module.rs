@@ -41,56 +41,42 @@
 //! every callback this host hands a module (`host_table.rs`) runs its body
 //! through `abi::guarded`, the boundary's one guard, and answers a panic in
 //! words its type has.
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "the loader opens a module's library and calls through its table \
+              (ADR-0057), in the runtime's one C boundary folder (ADR-0050)"
+)]
 
 #[cfg(feature = "dynamic-loading")]
 use std::ffi::c_void;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
-use abi::ffi::{CreateModuleFn, Host, Module, Str, status};
+use abi::ffi::{CreateModuleFn, Host, Module, status};
 #[cfg(feature = "dynamic-loading")]
 use abi::{Expectation, accepts};
 use abi::{ModuleDescriptor, XMIP_ENTRYPOINT};
 use libloading::Library;
 
 use crate::ffi::host_table::{Heard, host_table};
+use crate::ffi::lent::read_str;
 
 // ----------------------------------------------------------------------
-// Reading what the module lent us.
+// Reading what the module said of itself.
 // ----------------------------------------------------------------------
 
-/// Copy a borrowed `XmipStr` into the host's own memory.
-///
-/// Specification section 4: anything passed across is borrowed for the
-/// duration of one call, so a host that needs it longer copies it. Every
-/// string this crate reads out of a module is copied here, at the call it
-/// arrived in, which is what lets a [`LoadedModule`] outlive any single call
-/// and what makes unloading sound at the end — no borrowed pointer into the
-/// library is still held when it closes.
-pub(crate) fn read_str(text: Str) -> String {
-    if text.ptr.is_null() || text.len == 0 {
-        return String::new();
-    }
-
-    // SAFETY: `text` is a field of a struct the module filled during a call
-    // that has just returned, and the header guarantees ptr..ptr+len for that
-    // call. The bytes are copied before this returns, so nothing outlives it.
-    // Lossy rather than check-and-refuse: a name that is not UTF-8 is refused
-    // by the compatibility rule anyway, and mangling it into the refusal
-    // beats refusing to print the name at all.
-    let bytes = unsafe { std::slice::from_raw_parts(text.ptr, text.len) };
-
-    String::from_utf8_lossy(bytes).into_owned()
-}
-
-fn read_descriptor(module: &Module) -> ModuleDescriptor {
+fn read_descriptor(module: &Module<'_>) -> ModuleDescriptor {
     let wire = &module.descriptor;
+    // SAFETY: the names are fields of the struct the module filled during
+    // the entrypoint's call, which has just returned; the header lends them
+    // for the instance's life, and each is copied here.
+    let name = |text| unsafe { read_str(text) };
 
     ModuleDescriptor {
         abi_version: wire.abi_version,
-        provider: read_str(wire.provider),
-        module: read_str(wire.module),
-        standard: read_str(wire.standard),
+        provider: name(wire.provider),
+        module: name(wire.module),
+        standard: name(wire.standard),
         trait_major: wire.trait_major,
         trait_minor: wire.trait_minor,
         module_major: wire.module_major,
@@ -143,12 +129,14 @@ cfg_select! {
 pub struct LoadedModule {
     path: PathBuf,
     descriptor: ModuleDescriptor,
-    module: Module,
+    /// `'static` because nothing it lends is kept: its names are copied as
+    /// it is created and its last error as it is asked (`read_str`).
+    module: Module<'static>,
     /// The table the module was created with, and what its `ctx` lends:
     /// never read again, kept so both outlive the instance (header section
     /// 7) and dropped after `destroy`.
     #[expect(dead_code, reason = "held so the host table outlives the instance")]
-    host: Box<Host>,
+    host: Box<Host<'static>>,
     #[expect(
         dead_code,
         reason = "held so the log the table lends outlives the instance"
@@ -170,11 +158,52 @@ pub(crate) struct Refused {
     pub sentence: String,
 }
 
-impl std::fmt::Debug for LoadedModule {
+/// Why a library is not asked for a module, naming its path: it would not
+/// open, or it exports no entrypoint.
+#[derive(Debug)]
+pub(crate) enum Unopened<'a> {
+    /// The library would not open, and why.
+    WouldNotOpen(&'a Path, libloading::Error),
+    /// It opened and exports no `xmip_create_module_v1`, and why.
+    NoEntrypoint(&'a Path, libloading::Error),
+}
+
+impl fmt::Display for Unopened<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::WouldNotOpen(path, why) => {
+                write!(f, "{} would not open: {why}", path.display())
+            }
+            Self::NoEntrypoint(path, why) => write!(
+                f,
+                "{} exports no {XMIP_ENTRYPOINT}: {why}. Every conforming module \
+                 exports exactly that symbol",
+                path.display()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Unopened<'_> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::WouldNotOpen(_, why) | Self::NoEntrypoint(_, why) => Some(why),
+        }
+    }
+}
+
+/// The refusal in words, for a caller that answers in words.
+impl From<Unopened<'_>> for String {
+    fn from(unopened: Unopened<'_>) -> Self {
+        unopened.to_string()
+    }
+}
+
+impl fmt::Debug for LoadedModule {
     /// `Module` and `Library` are the boundary's own types and neither is
     /// `Debug`. What a reader wants is the descriptor and the file it came
     /// from, which is what a refusal names too.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} loaded from {}", self.descriptor, self.path.display())
     }
 }
@@ -216,7 +245,7 @@ impl LoadedModule {
     #[cfg(feature = "dynamic-loading")]
     fn accepted(instance: Result<Self, Refused>, expected: &Expectation) -> Result<Self, String> {
         let loaded = instance.map_err(|refused| refused.sentence)?;
-        accepts(&loaded.descriptor, expected)?;
+        accepts(&loaded.descriptor, expected).map_err(|refusal| refusal.to_string())?;
         crate::ffi::lifecycle::head(&loaded)?;
         Ok(loaded)
     }
@@ -226,9 +255,8 @@ impl LoadedModule {
     /// # Errors
     /// The library would not open, or exports no entrypoint: why, naming
     /// the path.
-    pub(crate) fn resolved(path: &Path) -> Result<(CreateModuleFn, Library), String> {
-        let library = open_library(path)
-            .map_err(|why| format!("{} would not open: {why}", path.display()))?;
+    pub(crate) fn resolved(path: &Path) -> Result<(CreateModuleFn, Library), Unopened<'_>> {
+        let library = open_library(path).map_err(|why| Unopened::WouldNotOpen(path, why))?;
         let create = resolve(&library, path)?;
         Ok((create, library))
     }
@@ -244,13 +272,13 @@ impl LoadedModule {
         library: Option<Library>,
         heard: Option<Heard>,
     ) -> Result<Self, Refused> {
-        let host = host_table(heard.as_ref());
+        let host = Box::new(host_table(heard.as_ref()));
 
         // SAFETY: all-zero is a valid `Module` — null pointers, and `None`
         // for every `Option<extern "C" fn>` — which is how the host can tell
         // an untouched `*out` from a filled one. Header section 7 leaves
         // `*out` untouched on a refusal.
-        let mut module: Module = unsafe { std::mem::zeroed() };
+        let mut module: Module<'static> = unsafe { std::mem::zeroed() };
 
         // SAFETY: `host` is boxed and kept beside the instance, so it
         // outlives the module, and its three callbacks are `'static` items
@@ -309,18 +337,19 @@ impl LoadedModule {
     /// instance, borrowed until the next call and therefore copied here.
     #[must_use]
     pub fn last_error(&self) -> String {
-        match self.module.last_error {
-            // SAFETY: `state` is the module's own, handed back untouched, and
-            // what comes back is valid until the next call on this instance —
-            // `read_str` copies it before this returns.
-            Some(ask) => read_str(unsafe { ask(self.module.state) }),
-            None => String::new(),
-        }
+        let Some(ask) = self.module.last_error else {
+            return String::new();
+        };
+        // SAFETY: `state` is the module's own, handed back untouched.
+        let said = unsafe { ask(self.module.state) };
+        // SAFETY: what comes back is valid until the next call on this
+        // instance, and `read_str` copies it before this returns.
+        unsafe { read_str(said) }
     }
 }
 
 /// Find the one exported symbol, by the header's own name.
-fn resolve(library: &Library, path: &Path) -> Result<CreateModuleFn, String> {
+fn resolve<'a>(library: &Library, path: &'a Path) -> Result<CreateModuleFn, Unopened<'a>> {
     // libloading looks the name up as bytes and POSIX wants it terminated.
     let symbol = format!("{XMIP_ENTRYPOINT}\0");
 
@@ -331,13 +360,9 @@ fn resolve(library: &Library, path: &Path) -> Result<CreateModuleFn, String> {
     // so the borrow of `library` ends with this function.
     let found = unsafe { library.get::<CreateModuleFn>(symbol.as_bytes()) };
 
-    found.map(|symbol| *symbol).map_err(|why| {
-        format!(
-            "{} exports no {XMIP_ENTRYPOINT}: {why}. Every conforming module \
-             exports exactly that symbol",
-            path.display()
-        )
-    })
+    found
+        .map(|symbol| *symbol)
+        .map_err(|why| Unopened::NoEntrypoint(path, why))
 }
 
 impl Drop for LoadedModule {
