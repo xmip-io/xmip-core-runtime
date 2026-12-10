@@ -143,7 +143,9 @@ fn publication(names: &Names) -> String {
     let mut snapshot = Snapshot::new();
     snapshot.record_crossing(crossing("inbound", "orders-from-party-a", (2, 0)));
     snapshot.record_crossing(crossing("outbound", "invoices-to-party-x", (3, 1)));
-    Publication::whole("tests", &node, &snapshot).to_toml()
+    Publication::whole("tests", &node, &snapshot)
+        .to_toml()
+        .expect("the publication should be written")
 }
 
 /// The cluster's file, and its firewall where one is given, written to a

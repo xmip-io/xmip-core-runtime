@@ -80,7 +80,7 @@ const WHOLE: Whole = Whole {
     titled: |cluster| format!("Cluster {cluster}, read whole"),
     lines: |cluster, _| {
         let read = Finding::evidence("Read whole.", Vec::new());
-        Ok(vec![Line::found("file", cluster.len().to_string(), &read)])
+        Ok(vec![Line::found("file", cluster.len().to_string(), read)])
     },
 };
 
