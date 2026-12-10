@@ -49,6 +49,7 @@ fn each_data_domain_is_kept_as_the_one_storage_decision_says() {
     let composed = Composed::of(
         configure::parse_toml(&server).expect("parses"),
         Path::new("."),
+        None,
     )
     .expect("kept");
     assert_eq!(composed.at_rest("runtime"), AtRest::Server("postgresql"));
@@ -59,6 +60,7 @@ fn each_data_domain_is_kept_as_the_one_storage_decision_says() {
     let composed = Composed::of(
         configure::parse_toml(&listing).expect("parses"),
         Path::new("."),
+        None,
     )
     .expect("kept");
     assert_eq!(composed.at_rest("administration"), AtRest::StorageNodes);
@@ -67,6 +69,7 @@ fn each_data_domain_is_kept_as_the_one_storage_decision_says() {
     let refused = Composed::of(
         configure::parse_toml(&neither).expect("parses"),
         Path::new("."),
+        None,
     )
     .err()
     .expect("kept nowhere");

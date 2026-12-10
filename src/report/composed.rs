@@ -5,13 +5,16 @@
 //! apart by what each holds and never by the file's name — its paths read
 //! relative to the node's folder, each certificate it presents read now,
 //! each data domain kept where [`storage::keeping`] decides, the one
-//! decision a node starts by, and what the node running on this computer
-//! publishes now, asked at its local endpoint. Of a cluster's file, every
-//! crossing each of its nodes makes behind the firewall the file names
-//! beside it (`xmip-core-firewall`; ADR-0072, amendments 2026-12-08 and
-//! 2026-12-09), and what the nodes attempted across it, as the publication
-//! handed in says; the proxy settings the file names beside it and each
-//! node's own `[proxy]` (`xmip-core-proxy`; ADR-0079), and the one
+//! decision a node starts by, what the node running on this computer
+//! publishes now, asked at its local endpoint, the cluster's file the
+//! configuration was sliced from where it was, and the mechanisms the
+//! authenticate capability declares, the ones this program names a
+//! mechanism by (ADR-0022, amendment 2026-12-09). Of a cluster's file,
+//! every crossing each of its nodes makes behind the firewall the file
+//! names beside it (`xmip-core-firewall`; ADR-0072, amendments 2026-12-08
+//! and 2026-12-09), and what the nodes attempted across it, as the
+//! publication handed in says; the proxy settings the file names beside it
+//! and each node's own `[proxy]` (`xmip-core-proxy`; ADR-0079), and the one
 //! crossing opened in full probed through its proxy from here.
 
 use std::path::{Path, PathBuf};
@@ -24,6 +27,7 @@ use provision::renewal::Standing;
 use report::{AtRest, HeldCertificate, Installation, ReadCertificate, Wire};
 use tls::certificate::Certificate;
 use xcore::settings::Applies;
+use xcore::{Mechanism, Mechanisms};
 use xfirewall::{Crossing, Firewall};
 use xproxy::{Judged, Probed, Proxies};
 
@@ -87,6 +91,8 @@ pub(super) struct Composed {
     configuration: XmipConfigurationDocument,
     kept: [(&'static str, Keeping); 3],
     certificates: Vec<HeldCertificate>,
+    cluster: Option<String>,
+    mechanisms: Vec<Mechanism>,
     crossings: Result<Vec<Crossing>, String>,
     attempted: Option<Vec<observe::Crossing>>,
     firewall: Option<Firewall>,
@@ -96,13 +102,15 @@ pub(super) struct Composed {
 
 impl Composed {
     /// The installation `configuration` describes, its paths relative to
-    /// `base`, each certificate it names read now; refused where it does
-    /// not say where its data domains are kept, or a domain's table names
-    /// none its database may be kept on, in the words a node starting by it
-    /// is refused in.
+    /// `base`, each certificate it names read now, sliced from the
+    /// cluster's file `cluster` where one is; refused where it does not say
+    /// where its data domains are kept, or a domain's table names none its
+    /// database may be kept on, in the words a node starting by it is
+    /// refused in.
     pub(super) fn of(
         configuration: XmipConfigurationDocument,
         base: &Path,
+        cluster: Option<String>,
     ) -> Result<Self, String> {
         let mut problems = Vec::new();
         let kept = storage::keeping(&configuration)?.map(|(word, kept)| {
@@ -124,6 +132,8 @@ impl Composed {
             configuration,
             kept,
             certificates,
+            cluster,
+            mechanisms: authenticate::mechanism::declared(),
             crossings: Ok(Vec::new()),
             attempted: None,
             firewall: None,
@@ -137,20 +147,20 @@ impl Composed {
         &self.configuration.service.node_name
     }
 
-    /// The same, with every crossing each node makes where `text`, read
-    /// from `path`, is a cluster's file: behind the firewall the file names
-    /// in `[environment]`, read from beside it, where it names one. A node's
-    /// own file names no far end, and makes none. Where the firewall's file
-    /// cannot be read or does not read, or the cluster's work is not placed,
-    /// the crossings say why, which the Firewall & Proxy Quest alone refuses
-    /// over: a copy of a cluster's file without its firewall beside it is
-    /// probed by every other Quest all the same. The proxy settings beside it
-    /// and each node's own `[proxy]` the same way, the same Quest's alone to
-    /// refuse over.
-    pub(super) fn crossed(mut self, text: &str, path: &Path) -> Self {
-        if !matches!(configure::document_kind(text), DocumentKind::Cluster) {
+    /// The same, with every crossing each node makes where it was sliced
+    /// from a cluster's file, read from `path`: behind the firewall the file
+    /// names in `[environment]`, read from beside it, where it names one. A
+    /// node's own file names no far end, and makes none. Where the
+    /// firewall's file cannot be read or does not read, or the cluster's work
+    /// is not placed, the crossings say why, which the Firewall & Proxy Quest
+    /// alone refuses over: a copy of a cluster's file without its firewall
+    /// beside it is probed by every other Quest all the same. The proxy
+    /// settings beside it and each node's own `[proxy]` the same way, the
+    /// same Quest's alone to refuse over.
+    pub(super) fn crossed(mut self, path: &Path) -> Self {
+        let Some(text) = self.cluster.as_deref() else {
             return self;
-        }
+        };
         self.proxies = xproxy::beside(text, path);
         match xproxy::configured(text) {
             Ok(proxied) => self.proxied = proxied,
@@ -257,6 +267,14 @@ impl Installation for Composed {
             Keeping::Server(server) => AtRest::Server(server.word()),
             Keeping::Listed => AtRest::StorageNodes,
         })
+    }
+
+    fn cluster(&self) -> Option<&str> {
+        self.cluster.as_deref()
+    }
+
+    fn mechanisms(&self) -> &dyn Mechanisms {
+        &self.mechanisms
     }
 
     fn crossings(&self) -> Result<&[Crossing], &str> {

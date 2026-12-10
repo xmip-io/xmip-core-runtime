@@ -19,12 +19,13 @@
 //! a cluster's `cluster.xmip` sliced for one node — each Location's wire
 //! as its technology declares it, which no transport does yet (ADR-0072
 //! Open 1), each data domain kept where `storage::keeping` decides, the
-//! certificates it presents and what it publishes now; and, of a cluster's
-//! file, every crossing the node makes behind the firewall the file names,
-//! what the publication handed in says the nodes attempted, and the proxy
-//! settings beside it. A module adds a Report or a Quest with [`carry`],
-//! and a regulation with [`regulate`].
-//! The export is
+//! certificates it presents, what it publishes now, and the cluster's file
+//! it was sliced from with the mechanisms this program links, which a
+//! Report reading the file whole is handed (amendment 2026-12-09); and, of
+//! a cluster's file, every crossing the node makes behind the firewall the
+//! file names, what the publication handed in says the nodes attempted,
+//! and the proxy settings beside it. A module adds a Report or a Quest with
+//! [`carry`], and a regulation with [`regulate`]. The export is
 //! xmip-core-operate's `ffi/report.rs`, which hands in the audit a probe is
 //! recorded in ([`Audited`]): the sink is the program's, never the
 //! runtime's (ADR-0062, amendment 2026-11-16).
@@ -36,6 +37,7 @@ use std::path::Path;
 use std::sync::RwLock;
 use std::time::Duration;
 
+use configure::DocumentKind;
 use report::{Kind, LastProbes, Regulation, Report, Reports, answer};
 use serde::Deserialize;
 use xaudit::audit_query::AuditQuery;
@@ -275,9 +277,10 @@ fn open(asked: &Opening, room: usize, audited: Audited<'_>) -> Result<String, Un
     let configuration = configuration(&text, asked.node.as_deref())
         .map_err(|said| refused(format!("{}: {said}", path.display())))?;
     let base = base_of(path, &text, &configuration.service.node_name);
-    let installation = Composed::of(configuration, &base)
+    let cluster = (configure::document_kind(&text) == DocumentKind::Cluster).then_some(text);
+    let installation = Composed::of(configuration, &base, cluster)
         .map_err(refused)?
-        .crossed(&text, path)
+        .crossed(path)
         .published(asked.publication.as_deref())
         .map_err(|said| refused(format!("the publication given does not read: {said}")))?;
     let (answer, took) = listed(|reports| {

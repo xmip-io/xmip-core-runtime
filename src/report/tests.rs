@@ -5,7 +5,8 @@ use audit_file::FileSink;
 use file::temporary::Folder;
 
 use abi::operate::audit::AUDIT_READ_ENTRYPOINT;
-use report::{Data, FirewallReport, Listed, RegulationReport, Report, answer};
+use report::whole::Whole;
+use report::{Data, Finding, FirewallReport, Line, Listed, RegulationReport, Report, answer};
 use report_expiring::ExpiringReport;
 use report_gdpr::Gdpr;
 use report_parties::PartiesReport;
@@ -54,9 +55,10 @@ fn audited(program: &str, directory: Option<&Path>) -> ProgramAudit {
 /// What these tests carry before they list or open, once and in this
 /// order, as whatever composes Xmip's own carries it
 /// (`operate::reports::carried`): one a reader of its own presents, three
-/// section 25 reads itself, the Regulation and the Firewall & Proxy Reports a Quest
-/// probes, and one not built yet.
-const CARRIED: [&str; 7] = [
+/// section 25 reads itself, the Regulation and the Firewall & Proxy Reports
+/// a Quest probes, one not built yet, and one a Quest probes reading a
+/// cluster's file whole.
+const CARRIED: [&str; 8] = [
     "Audit",
     report_throughput::NAME,
     report_expiring::NAME,
@@ -64,13 +66,28 @@ const CARRIED: [&str; 7] = [
     "Regulation",
     report::firewall::NAME,
     "Security",
+    WHOLE.name,
 ];
+
+/// A Report reading a cluster's file whole, as a module carries one: its
+/// one row the length of the file it was handed, so a test sees it whole.
+const WHOLE: Whole = Whole {
+    name: "Whole by a module",
+    row: "file",
+    detail: "bytes",
+    levels: &["the cluster", "its file"],
+    titled: |cluster| format!("Cluster {cluster}, read whole"),
+    lines: |cluster, _| {
+        let read = Finding::evidence("Read whole.", Vec::new());
+        Ok(vec![Line::found("file", cluster.len().to_string(), &read)])
+    },
+};
 
 /// Carry [`CARRIED`], the first time a test asks.
 fn carried() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        let each: [Box<dyn Report>; 7] = [
+        let each: [Box<dyn Report>; 8] = [
             Box::new(Listed {
                 name: CARRIED[0],
                 covers: "What every Xmip program recorded.",
@@ -97,6 +114,11 @@ fn carried() {
                 name: CARRIED[6],
                 covers: "Every identity context and every isolation rule evaluated on it.",
                 data: Data::Quest(None),
+            }),
+            Box::new(Listed {
+                name: WHOLE.name,
+                covers: "What a module reads of a cluster's file whole.",
+                data: Data::Quest(Some(&WHOLE)),
             }),
         ];
         for report in each {
