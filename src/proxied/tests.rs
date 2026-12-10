@@ -39,6 +39,10 @@ fn environment(name: &str) -> Option<String> {
     (name == "https_proxy").then(|| "http://environment.example:8080".to_string())
 }
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the platform's reading as the node asks it, which may fail elsewhere"
+)]
 fn platform() -> Result<Option<Settings>, NetError> {
     Ok(Some(Settings::through(
         Proxy::new(Kind::Socks5, "platform.example", 1080),
