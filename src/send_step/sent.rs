@@ -36,7 +36,7 @@ pub(super) fn take<'env>(
     pool.run(Box::new(move || {
         let mut taking = Taking {
             runtime,
-            spot: Some(unclaimed.spot().clone()),
+            spot: Some(unclaimed.spot()),
             untaken: Untaken::Unanswered,
         };
         match claimed::take(runtime, &unclaimed) {
@@ -133,19 +133,19 @@ fn beside_or_behind(runtime: &Runtime<'_>, sending: &mut Sending<'_>) -> Option<
     }
 }
 
-/// A Message a scan found, being claimed on a send thread: its place given
-/// back unless it was claimed and owned, however the claim ended — as
-/// unanswered where it panicked.
-struct Taking<'env> {
+/// A Message a scan found, being claimed on a send thread: its place,
+/// borrowed from what the scan found, given back unless it was claimed and
+/// owned, however the claim ended — as unanswered where it panicked.
+struct Taking<'env, 'found> {
     runtime: &'env Runtime<'env>,
-    spot: Option<Spot>,
+    spot: Option<&'found Spot>,
     untaken: Untaken,
 }
 
-impl Drop for Taking<'_> {
+impl Drop for Taking<'_, '_> {
     fn drop(&mut self) {
         if let Some(spot) = self.spot.take() {
-            self.runtime.send.untake(&spot, self.untaken);
+            self.runtime.send.untake(spot, self.untaken);
         }
     }
 }

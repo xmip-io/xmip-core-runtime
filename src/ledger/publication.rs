@@ -92,36 +92,39 @@ pub(crate) fn opened(
     held: JourneyMessageRef,
     ids: &dyn IdGenerator,
 ) -> Vec<Opened> {
-    let matched = routing.evaluations.iter().filter(|e| e.matched());
-    matched
-        .flat_map(|evaluation| {
-            let name = &evaluation.subscription_id;
-            let cause = match &evaluation.destination {
-                Subscriber::WorkProcess(process) => ChainCause::process(name, process),
-                Subscriber::SendPort(_) | Subscriber::SendGroup(_) => {
-                    ChainCause::subscription(name)
-                }
-            };
-            let group = through(&evaluation.destination);
-            pickup
-                .reaches(name, &evaluation.destination)
-                .into_iter()
-                .map(move |to| {
-                    let mut journey =
-                        Journey::matched(JourneyId::new(ids.next_u128()), cause.clone())
-                            .holding(held);
-                    if let Subscriber::SendPort(port) = &to {
-                        journey.send_port = Some(port.clone());
-                    }
-                    Opened {
-                        journey,
-                        subscription: name.clone(),
-                        to,
-                        group: group.clone(),
-                    }
-                })
-        })
-        .collect()
+    let mut opened = Vec::new();
+    for evaluation in routing.evaluations.iter().filter(|e| e.matched()) {
+        let name = &evaluation.subscription_id;
+        let cause = match &evaluation.destination {
+            Subscriber::WorkProcess(process) => ChainCause::process(name, process),
+            Subscriber::SendPort(_) | Subscriber::SendGroup(_) => ChainCause::subscription(name),
+        };
+        let group = through(&evaluation.destination);
+        let open = |cause: ChainCause, group: Option<String>, to: Subscriber| {
+            let mut journey =
+                Journey::matched(JourneyId::new(ids.next_u128()), cause).holding(held);
+            if let Subscriber::SendPort(port) = &to {
+                journey.send_port = Some(port.clone());
+            }
+            Opened {
+                journey,
+                subscription: name.clone(),
+                to,
+                group,
+            }
+        };
+        // Every Send Port it reaches but the last given a copy of its cause
+        // and its Group, in their order; the last takes them.
+        let mut reaches = pickup.reaches(name, &evaluation.destination);
+        let last = reaches.pop();
+        for to in reaches {
+            opened.push(open(cause.clone(), group.clone(), to));
+        }
+        if let Some(to) = last {
+            opened.push(open(cause, group, to));
+        }
+    }
+    opened
 }
 
 /// Publication's write, through `publisher`: `message`'s record, a Journey

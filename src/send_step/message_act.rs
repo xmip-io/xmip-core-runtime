@@ -79,7 +79,9 @@ impl SendStep {
             );
             return Err(refused);
         }
-        let queue = self.queue(&Subscriber::SendPort(port.clone()));
+        let to = Subscriber::SendPort(port);
+        let queue = self.queue(&to);
+        let port = to.name();
         let said = match act {
             Act::Resume => format!(
                 "The Message of the Journey {id} resumed by {who}; sent again from {port}'s queue"
@@ -125,9 +127,9 @@ impl SendStep {
                 return Err(acting.not_done(act, id, &error.to_string()));
             }
         }
-        self.acted_on(id, (&port, queue));
+        self.acted_on(id, (port, queue));
         self.ask(queue);
-        acting.audited((act, id), (who, ("send_port", &port)), &said);
+        acting.audited((act, id), (who, ("send_port", port)), &said);
         Ok(said)
     }
 
