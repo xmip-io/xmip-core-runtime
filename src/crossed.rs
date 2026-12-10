@@ -14,7 +14,7 @@
 //! the firewall's to log, never the node's (open problem, Part 2b). Each
 //! crossing is told by its direction, its address's scheme and host — the
 //! protocol and the peer — and the path its Location's name folds to, the
-//! one the firewall's opening names (`configure::placed::folded`).
+//! one the firewall's opening names (`configure::placed::far_ends::folded`).
 //!
 //! **Carried, never synced for itself.** The counts are kept here and
 //! written to Xmip Storage's `crossing` table with a commit the node makes
@@ -113,7 +113,7 @@ impl Crossed {
         let key = (
             attempt.direction.word(),
             protocol,
-            configure::placed::folded(attempt.location),
+            configure::placed::far_ends::folded(attempt.location),
             peer,
         );
         let at = u64::try_from(at_unix_nanos).unwrap_or_default();
