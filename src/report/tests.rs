@@ -42,7 +42,6 @@ pub(super) fn written(folder: &Path, text: &str) -> String {
     path.display().to_string()
 }
 
-
 /// The audit a probe is recorded in, as a program makes it: the file sink.
 fn audited(program: &str, directory: Option<&Path>) -> ProgramAudit {
     ProgramAudit::new(program, FileSink::stated(directory))
