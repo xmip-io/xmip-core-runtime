@@ -340,7 +340,7 @@ mod tests {
             ending: Arc::new(AtomicBool::new(false)),
             connecting: AtomicBool::new(false),
             following: Mutex::new(None),
-            follows: std::sync::OnceLock::new(),
+            follows: OnceLock::new(),
             asking: Mutex::new(None),
             line: Mutex::new(None),
             clock: Arc::new(xcore::SystemClock),
