@@ -25,19 +25,16 @@ impl Report for Carried {
 }
 
 #[test]
-fn a_carried_report_is_listed_after_those_carried_before_and_a_second_of_its_name_refused() {
+fn a_carried_report_is_listed_by_name_and_a_second_of_its_name_refused() {
     carried();
     carry(Box::new(Carried)).expect("carried");
     let folder = folder("carried");
     let list = listing(&json!({ "directory": folder.display().to_string() })).expect("listed");
     drop(folder);
     let names = names(&list);
-    assert_eq!(names.last(), Some(&"Carried by a module"), "{names:?}");
-    assert_eq!(
-        names[..names.len() - 1],
-        CARRIED[..],
-        "those carried before it first, in order"
-    );
+    assert!(names.contains(&"Carried by a module"), "{names:?}");
+    assert!(names.windows(2).all(|pair| pair[0] <= pair[1]));
+    assert!(CARRIED.iter().all(|name| names.contains(name)));
     let refused = carry(Box::new(Carried)).expect_err("held already");
     assert!(refused.contains("'Carried by a module'"), "{refused}");
 }

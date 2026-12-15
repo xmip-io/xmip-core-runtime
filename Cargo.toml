@@ -216,6 +216,7 @@ retry = { workspace = true }
 # composes hands each in (ADR-0072, amendment 2026-12-09): the runtime
 # names no regulation, so its tests hand in the one they open.
 report-gdpr = { workspace = true }
+report-firewall = { workspace = true }
 # The sink a test hands its audit, as a program hands it, read back from
 # the file: the file technology of the audit capability.
 audit-file = { workspace = true }

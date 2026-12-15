@@ -7,8 +7,9 @@ use file::temporary::Folder;
 
 use abi::operate::audit::AUDIT_READ_ENTRYPOINT;
 use report::whole::Whole;
-use report::{Data, Finding, FirewallReport, Line, Listed, RegulationReport, Report, answer};
+use report::{Data, Finding, Line, Listed, RegulationReport, Report, answer};
 use report_expiring::ExpiringReport;
+use report_firewall::FirewallReport;
 use report_gdpr::Gdpr;
 use report_parties::PartiesReport;
 use report_throughput::ThroughputReport;
@@ -65,7 +66,7 @@ const CARRIED: [&str; 8] = [
     report_expiring::NAME,
     report_parties::NAME,
     "Regulation",
-    report::firewall::NAME,
+    report_firewall::NAME,
     "Security",
     WHOLE.name,
 ];
@@ -324,12 +325,14 @@ fn an_audit_that_cannot_be_read_leaves_every_report_listed_and_says_why() {
     std::fs::create_dir_all(&file).expect("a folder in its place");
     let list = listing(&json!({ "directory": folder.display().to_string() })).expect("listed");
     drop(folder);
-    // Those carried first, in order; a test carrying one of its own may add
-    // it after.
-    assert_eq!(names(&list)[..CARRIED.len()], CARRIED[..]);
+    // Every carried Report remains present, alphabetically; another test
+    // may carry a module's own concurrently.
+    let listed = names(&list);
+    assert!(listed.windows(2).all(|pair| pair[0] <= pair[1]));
+    assert!(CARRIED.iter().all(|name| listed.contains(name)));
     let unread = list["unread"].as_str().expect("said why");
     assert!(unread.starts_with("FAILED: "), "{unread}");
-    let at = CARRIED.iter().position(|name| *name == "Regulation");
+    let at = listed.iter().position(|name| *name == "Regulation");
     let regulation = &list["reports"][at.expect("listed")];
     assert_eq!(regulation["expect"], answer::UNREAD);
     assert_matches!(regulation.get("took_ms"), None);

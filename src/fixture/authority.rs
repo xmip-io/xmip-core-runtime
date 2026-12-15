@@ -65,6 +65,18 @@ impl Authority {
         self.issued(name, None)
     }
 
+    /// A P-256 identity for a platform keeper whose signing contract names
+    /// that curve, independent of rcgen's default key algorithm.
+    ///
+    /// # Panics
+    /// The key cannot be generated or the certificate issued: the test fails.
+    #[must_use]
+    pub fn pem_p256(&self, name: &str) -> (String, String, String) {
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+            .expect("a P-256 key for the keeper");
+        self.issued_with(name, None, &key)
+    }
+
     /// The same, its serial number `serial`, which a list revokes it by
     /// ([`Authority::revoking`]).
     #[must_use]
@@ -107,6 +119,17 @@ impl Authority {
     /// A certificate for `name`, numbered `serial` where given.
     fn issued(&self, name: &str, serial: Option<u64>) -> (String, String, String) {
         let key = rcgen::KeyPair::generate().expect("a key");
+        self.issued_with(name, serial, &key)
+    }
+
+    /// A certificate over the chosen key; issuance and names are shared
+    /// whether the test asks for a particular curve or rcgen's default.
+    fn issued_with(
+        &self,
+        name: &str,
+        serial: Option<u64>,
+        key: &rcgen::KeyPair,
+    ) -> (String, String, String) {
         let mut params =
             rcgen::CertificateParams::new(vec!["localhost".to_string(), "127.0.0.1".to_string()])
                 .expect("params");
@@ -120,7 +143,7 @@ impl Authority {
             .distinguished_name
             .push(rcgen::DnType::CommonName, name);
         params.serial_number = serial.map(rcgen::SerialNumber::from);
-        let leaf = params.signed_by(&key, &self.issuer).expect("issued");
+        let leaf = params.signed_by(key, &self.issuer).expect("issued");
         (leaf.pem(), key.serialize_pem(), self.issuer.pem())
     }
 }

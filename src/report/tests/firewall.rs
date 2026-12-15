@@ -5,7 +5,7 @@
 
 use file::temporary::Folder;
 use observe::{Publication, Snapshot};
-use report::firewall::{NAME, crossing};
+use report_firewall::{NAME, crossing};
 use serde_json::json;
 
 use super::{folder, opened};

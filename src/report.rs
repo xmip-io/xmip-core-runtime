@@ -5,7 +5,7 @@
 //!
 //! The list's seam, each entry's kind and every answer are
 //! `xmip-core-report`'s (`report::catalog`, `report::answer`). The runtime
-//! lists exactly the Reports carried into it, in the order carried
+//! lists exactly the Reports carried into it, alphabetically by name
 //! ([`carry`], through the seam `report::Report`), and names none itself:
 //! each Report built is a module of its own beneath the capability, a
 //! technology a platform service does not depend on, so Xmip's own are
@@ -74,8 +74,8 @@ pub enum Unanswered {
     Failed(String),
 }
 
-/// Carry `report`: from now on it is listed after every one carried before
-/// it, and opened as they are. Xmip's own are carried first, by whatever
+/// Carry `report`: from now on it is listed alphabetically by name
+/// and opened as the others are. Xmip's own are carried first, by whatever
 /// composes them above the Reports (`operate::reports::carried`).
 ///
 /// # Errors
