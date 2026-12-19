@@ -56,11 +56,19 @@ impl Followed {
             );
         }
         let members = self.rows();
-        if let Some(later) = members
-            .iter()
-            .find(|member| member.node == row.node && member.process != row.process)
-        {
+        if let Some(later) = members.iter().find(|member| {
+            member.node == row.node && member.process != row.process && member.start >= row.start
+        }) {
             return (Health::Done, superseded(&row, later));
+        }
+        if members
+            .iter()
+            .any(|member| member.node == row.node && member.start < row.start)
+        {
+            return (
+                Health::Working,
+                "membership view predates this start; re-registering".into(),
+            );
         }
         let own = members
             .iter()

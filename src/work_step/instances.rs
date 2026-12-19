@@ -24,15 +24,15 @@
 use std::collections::BTreeMap;
 
 use observe::work_process_instance::InstanceKind;
-use observe::{InstanceHandled, WorkProcessInstance, WorkProcessInstances};
-use persist::storage::{Ask, InstanceRecord, InstanceWrite, Query};
-use process::{Instance, State, form};
+use observe::{WorkProcessInstance, WorkProcessInstances};
+use persist::storage::{Ask, InstanceWrite, Query};
 use xcore::clock::nanos;
 use xcore::lock::Locked;
-use xcore::{JourneyId, MessageId};
+
+mod described;
+pub use described::of as described;
 
 use super::WorkStep;
-use super::keys::shown;
 use super::path::settling;
 use super::running::Running;
 use crate::send_step::{FAILED_WINDOW, FailedMessage};
@@ -51,6 +51,8 @@ pub(super) const DISMISSED: &str = "dismissed";
 /// publications.
 #[derive(Default)]
 pub(super) struct Window {
+    pub(super) migration: Option<super::lifecycle_backfill::Migration>,
+    lifecycle: Option<observe::process_lifecycle::ProcessLifecycle>,
     /// Whether its Instances were read from the Ledger yet.
     read: bool,
     /// Its newest Instances, by identifier.
@@ -78,9 +80,15 @@ impl WorkStep {
             .find(|running| running.name == name)
             .ok_or_else(|| format!("REFUSED: {} runs no Work Process {name}", self.node))?;
         let most = if most == 0 { INSTANCE_PAGE } else { most };
-        let instances = self.read_instances(running, most)?;
+        let mut instances = self.read_instances(running, most)?;
+        if self.place_of(running).is_some_and(|at| self.paused_at(at)) {
+            for instance in &mut instances {
+                instance.expected_completion_unix_nanos = None;
+            }
+        }
         let (count, failed) = self.read_failed(running, most)?;
         Ok(WorkProcessInstances {
+            lifecycle: super::lifecycle::population(self, running),
             node: self.node.clone(),
             kind: InstanceKind::WorkProcess,
             work_process: running.name.clone(),
@@ -122,8 +130,18 @@ impl WorkStep {
             let failed = stale
                 .then(|| self.read_failed(running, most).ok())
                 .flatten();
+            let lifecycle = stale
+                .then(|| super::lifecycle::population(self, running))
+                .flatten();
+            if stale && lifecycle.as_ref().is_none_or(|life| !life.complete) {
+                self.backfill_lifecycle(at, running);
+            }
             let mut windows = self.windows.locked();
             let kept = &mut windows[at];
+            if stale {
+                kept.lifecycle = lifecycle;
+            }
+            let lifecycle = kept.lifecycle.clone();
             if let Some(instances) = instances {
                 kept.read = true;
                 for instance in instances {
@@ -145,7 +163,13 @@ impl WorkStep {
                 self.paths_settled(at, &mut instances, now);
             }
             instances.sort_by_key(|one| std::cmp::Reverse(one.updated_unix_nanos));
+            if self.paused_at(at) {
+                for instance in &mut instances {
+                    instance.expected_completion_unix_nanos = None;
+                }
+            }
             published.push(WorkProcessInstances {
+                lifecycle,
                 node: self.node.clone(),
                 kind: InstanceKind::WorkProcess,
                 work_process: running.name.clone(),
@@ -296,84 +320,4 @@ impl WorkStep {
             .collect();
         Ok((read.count, failed))
     }
-}
-
-/// `record`, an Instance of `running`, as a surface says it; none where its
-/// state does not read as an Instance.
-#[must_use]
-pub fn described(running: &Running, record: &InstanceRecord) -> Option<WorkProcessInstance> {
-    let instance: Instance = form::read(&record.body).ok()?;
-    let state = instance.state();
-    let (waits_for, until) = match &state {
-        State::Waiting { message, until } => {
-            let waits = match (*message, until.is_some()) {
-                (true, true) => "message or time",
-                (true, false) => "message",
-                (false, true) => "time",
-                (false, false) => "",
-            };
-            (waits, until.map(saturated))
-        }
-        _ => ("", None),
-    };
-    let (code, reason) = match &state {
-        State::Failed { code, reason } => (code.clone(), reason.clone()),
-        _ => (String::new(), String::new()),
-    };
-    let failed_by = instance
-        .failed_by()
-        .map_or_default(|journey| JourneyId::new(journey).to_string());
-    // Failed and ended: an operator dismissed the Message that failed it.
-    let word = match &state {
-        State::Failed { .. } if record.ended => DISMISSED,
-        _ => state.word(),
-    };
-    // Completed, failed or dismissed, it runs no more: it stopped at the last
-    // Message it handled.
-    let stopped = match &state {
-        State::Failed { .. } | State::Completed => instance
-            .history
-            .last()
-            .map(|entry| saturated(entry.at_unix_nanos)),
-        State::Running | State::Waiting { .. } => None,
-    };
-    Some(WorkProcessInstance {
-        instance: JourneyId::new(record.instance).to_string(),
-        state: word.to_string(),
-        waits_for: waits_for.to_string(),
-        until_unix_nanos: until,
-        correlations: instance
-            .keys
-            .iter()
-            .map(|(set, key)| [running.set_name(*set).to_string(), shown(key)])
-            .collect(),
-        code,
-        reason,
-        failed_by,
-        values: instance
-            .values
-            .iter()
-            .map(|(name, value)| [name.clone(), value.clone()])
-            .collect(),
-        history: instance
-            .history
-            .iter()
-            .map(|entry| InstanceHandled {
-                at_unix_nanos: saturated(entry.at_unix_nanos),
-                what: entry.what.word().to_string(),
-                message: MessageId::new(entry.message).to_string(),
-                journey: JourneyId::new(entry.journey).to_string(),
-            })
-            .collect(),
-        earlier: instance.earlier,
-        path: Vec::new(),
-        updated_unix_nanos: i64::try_from(record.updated_unix_nanos).unwrap_or(i64::MAX),
-        started_unix_nanos: saturated(instance.started_unix_nanos),
-        stopped_unix_nanos: stopped,
-    })
-}
-
-/// A time in nanoseconds as a published record carries it.
-fn saturated(nanos: i128) -> i64 {
-    i64::try_from(nanos).unwrap_or(if nanos < 0 { i64::MIN } else { i64::MAX })
 }

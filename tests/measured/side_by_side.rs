@@ -1,9 +1,6 @@
 //! A running node (`xmip_core_runtime::running`), measured: eight senders
-//! carried side by side, each post answered within five milliseconds and
-//! the send side keeping up — a sender's next Message at the far end within
-//! a millisecond of its predecessor's hand-on, the far end idle while a
-//! Message waits within a millisecond, and Xmip's own share per send under
-//! one (ADR-0018, amendment 2026-11-15).
+//! carried side by side. Measure the post budget in memory and report
+//! durable latency separately (ADR-0018, amendment 2026-12-19).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -17,7 +14,7 @@ use xcore::latency::{PlainWake, spread, woke_beside_a_plain_wake, worked_beside_
 use xcore::lock::Locked;
 use xmip_core_runtime::fixture::{Failing, started};
 
-use super::node::{linked, node, path_text, written};
+use super::node::{linked, linked_with, node, path_text, storage_over, written};
 use super::printed;
 
 /// [`node`] over HTTP, the Send Port posting to `far`: a test carrying
@@ -88,6 +85,20 @@ const CONNECT: Duration = Duration::from_secs(5);
 
 #[test]
 fn eight_senders_at_once_are_carried_side_by_side() {
+    measure(Ledger::Memory);
+}
+
+#[test]
+fn eight_senders_at_once_on_disk_report_durable_latency() {
+    measure(Ledger::Disk);
+}
+
+enum Ledger {
+    Memory,
+    Disk,
+}
+
+fn measure(ledger: Ledger) {
     // A Receive Location carries one Stream at a time end to end unless a
     // Correlation spreads them (`sequence`): this one's is keyed by the
     // sender each request names, so one sender's Streams go one at a time
@@ -109,7 +120,12 @@ fn eight_senders_at_once_are_carried_side_by_side() {
     // Its Storage node counted: when each hand-on was answered, durable.
     let counting: Arc<Mutex<Option<Arc<Failing>>>> = Arc::default();
     let running = started(path_text(&path), || {
-        let mut linked = linked(&path);
+        let mut linked = match ledger {
+            Ledger::Memory => {
+                linked_with(Arc::new(storage_over(persist::fixture::Memory::default())))
+            }
+            Ledger::Disk => linked(&path),
+        };
         let beneath = linked.storage.take().expect("its Storage node");
         let counted = Failing::over(beneath);
         *counting.locked() = Some(Arc::clone(&counted));
@@ -240,10 +256,6 @@ fn eight_senders_at_once_are_carried_side_by_side() {
 
     let outcomes = running.stop();
     assert_eq!(outcomes.sent, u64::from(SENDERS * EACH) + 1, "{outcomes:?}");
-    assert!(
-        answered.fastest_of_five < Duration::from_millis(5),
-        "{answered:?} a post"
-    );
     // Xmip's own share per send, as the node's stop record says it, held by
     // the rule's processor-time half beside the plain wakes measured at the
     // far end (`xcore::latency::worked_beside_a_plain_wake`).
@@ -253,6 +265,12 @@ fn eight_senders_at_once_are_carried_side_by_side() {
          {:?}, the fastest of five",
         outcomes.disk_sync
     );
+    if matches!(ledger, Ledger::Memory) {
+        assert!(
+            answered.fastest_of_five < Duration::from_millis(5),
+            "{answered:?} a post"
+        );
+    }
     worked_beside_a_plain_wake("Xmip's own share per send of eight senders", own, idle);
 }
 

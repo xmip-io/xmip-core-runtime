@@ -20,6 +20,7 @@ pub(super) struct Placed {
     subscriptions: Vec<String>,
     /// One per (Location, Subscription), Location by Location.
     routes: Vec<AtomicU64>,
+    traffic: Vec<AtomicU64>,
 }
 
 impl Placed {
@@ -30,6 +31,9 @@ impl Placed {
             .map(|_| AtomicU64::default())
             .collect();
         Self {
+            traffic: (0..locations.len())
+                .map(|_| AtomicU64::default())
+                .collect(),
             locations: locations
                 .into_iter()
                 .map(|name| (name, AtomicU64::default()))
@@ -43,6 +47,27 @@ impl Placed {
     /// serving thread starts.
     pub(super) fn place(&self, name: &str) -> Option<usize> {
         self.locations.iter().position(|(placed, _)| placed == name)
+    }
+
+    /// Payload bytes at the same Receive Location that counts each Stream.
+    pub(super) fn record_traffic(&self, place: usize, bytes: u64) {
+        if let Some(byte_count) = self.traffic.get(place) {
+            byte_count.fetch_add(bytes, Ordering::Relaxed);
+        }
+    }
+
+    pub(super) fn traffic(&self) -> Vec<(String, u64, u64)> {
+        self.locations
+            .iter()
+            .zip(&self.traffic)
+            .map(|((name, streams), bytes)| {
+                (
+                    name.clone(),
+                    streams.load(Ordering::Relaxed),
+                    bytes.load(Ordering::Relaxed),
+                )
+            })
+            .collect()
     }
 
     /// One Stream taken off the Receive Location at `place`, and `routed`
@@ -103,6 +128,19 @@ mod tests {
     use route::{Promoted, Subscriber, Subscription, publish};
 
     use super::*;
+
+    #[test]
+    fn each_incoming_stream_counts_once_even_without_a_route() {
+        let placed = Placed::of(vec!["first".into(), "second".into()], Vec::new());
+        placed.record(1, None);
+        placed.record_traffic(1, 100);
+        placed.record(1, None);
+        placed.record_traffic(1, 50);
+        assert_eq!(
+            placed.traffic(),
+            vec![("first".into(), 0, 0), ("second".into(), 2, 150)]
+        );
+    }
 
     fn subscription(id: &str, filter: &str) -> Subscription {
         Subscription::new(

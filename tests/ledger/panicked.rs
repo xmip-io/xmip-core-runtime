@@ -94,6 +94,7 @@ fn a_carry_that_panics_settles_as_failed_and_the_location_stops() {
         let served = on_runtime(&storage, CHUNK, |runtime, pickup, gate| {
             let location = Receiving {
                 configured: configure::ConfiguredLocation {
+                    external_peer: None,
                     name: "In".to_string(),
                     start: true,
                     address: "once://in".to_string(),

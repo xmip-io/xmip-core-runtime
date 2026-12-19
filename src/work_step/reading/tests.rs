@@ -16,8 +16,40 @@ fn queued(journey: u128) -> Queued {
     Queued {
         journey: JourneyId::new(journey),
         at: (0, 3),
+        since: 0,
         places: Vec::new(),
     }
+}
+
+#[test]
+fn head_updates_arriving_during_a_round_survive_until_the_next_read() {
+    let mut reading = Reading::default();
+    reading.ended(queued(1), TakenUp::Gone);
+    reading.moved(7);
+    let first = reading.reads();
+    reading.ended(queued(2), TakenUp::Back);
+    reading.moved(8);
+    reading.moved(8);
+    reading.went(None, (None, false));
+    assert!(
+        reading.goes_on(),
+        "completion during the read wakes the next round"
+    );
+    assert_eq!(first.ended[0].0.journey, JourneyId::new(1));
+    assert_eq!(first.moved, [7]);
+    reading.starve();
+    assert_eq!(
+        reading.reads().ended.len(),
+        0,
+        "kept while no place is free"
+    );
+    reading.freed();
+    let next = reading.reads();
+    assert_eq!(next.ended.len(), 1);
+    assert_eq!(next.ended[0].0.journey, JourneyId::new(2));
+    assert_eq!(next.ended[0].1, TakenUp::Back);
+    assert_eq!(next.moved, [8]);
+    assert!(!reading.goes_on(), "updates consumed once");
 }
 
 #[test]

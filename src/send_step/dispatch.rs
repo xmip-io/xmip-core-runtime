@@ -298,7 +298,12 @@ impl SendStep {
             }
             Ended::Completed(_) => {
                 let port = departure.to.name();
-                at(&mut state.figures, port, |figures| figures.sent += 1);
+                at(&mut state.figures, port, |figures| {
+                    figures.sent += 1;
+                    figures.sent_bytes = figures
+                        .sent_bytes
+                        .saturating_add(departure.work.payload_bytes());
+                });
                 let arrived = departure.arrived_after(self.clock.unix_timestamp_nanos());
                 at(&mut state.timed, port, |timed| {
                     timed.sent(departure.steps.clone(), departure.handed);

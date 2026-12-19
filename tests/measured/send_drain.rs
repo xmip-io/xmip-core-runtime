@@ -6,7 +6,7 @@
 //! Correlation gives every Stream a key of its own sends them. A
 //! sequence's next is at the far end within a millisecond of the one ahead
 //! of it, the fastest of five drains; and the processor time the whole
-//! program runs a Message kept in its sequence is under twice what it runs
+//! program runs a Message kept in its sequence is under one and a half times what it runs
 //! one side by side. Until 2026-12-05 each next read its queue whole, and
 //! each Message waiting its turn was claimed and given back at every pass:
 //! through a node on a laptop's Linux, 5.6 to 6.6 ms of processor time a
@@ -115,7 +115,7 @@ fn two_thousand_behind_one_sequence_are_sent_each_next_under_a_millisecond() {
 }
 
 #[test]
-fn a_message_kept_in_its_sequence_costs_under_twice_one_side_by_side() {
+fn a_message_kept_in_its_sequence_costs_under_one_and_a_half_times_one_side_by_side() {
     ProcessorTime::calibrate();
     let (mut kept, mut beside) = (Vec::new(), Vec::new());
     for _ in 0..DRAINS {
@@ -125,7 +125,7 @@ fn a_message_kept_in_its_sequence_costs_under_twice_one_side_by_side() {
     let kept = spread("processor time a Message of 2,000 in order", kept).fastest_of_five;
     let beside = spread("processor time a Message of 2,000 side by side", beside).fastest_of_five;
     assert!(
-        kept < beside * 2,
+        kept * 2 < beside * 3,
         "{kept:?} a Message in order against {beside:?} side by side"
     );
 }

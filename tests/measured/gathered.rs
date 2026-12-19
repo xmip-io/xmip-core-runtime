@@ -91,6 +91,7 @@ fn writes(from: String, to: String, volume: u64) -> TopologyLink {
         attempts: 0,
         evidence: String::new(),
         over: Vec::new(),
+        traffic: observe::topology::traffic::Traffic::default(),
     }
 }
 
@@ -126,8 +127,7 @@ fn related(place: usize) -> Drawn {
 /// stage it declares a record and a count beneath each Location; its own
 /// drawing of its node, its stages and Locations, and what it wrote into
 /// the Storage node `primary`, where one is listed.
-fn heard(member: &Drawn, primary: Option<&str>, round: u64) -> Arc<Heard> {
-    let root = test_cluster().scope();
+fn heard(root: &str, member: &Drawn, primary: Option<&str>, round: u64) -> Arc<Heard> {
     let (scope, id) = (
         format!("{root}/node/{}", member.node),
         format!("node/{}", member.node),
@@ -218,7 +218,7 @@ fn timed(what: &str, members: &[Drawn], moved: impl Fn(&Gathered) -> bool) {
     for round in 0..200_u64 {
         let latest: Vec<Arc<Heard>> = members
             .iter()
-            .map(|member| heard(member, primary, round))
+            .map(|member| heard(&root, member, primary, round))
             .collect();
         let at = i64::try_from(round).expect("small") * QUARTER;
         let (began, started) = (ProcessorTime::thread(), Instant::now());

@@ -157,7 +157,7 @@ impl Followed {
                 .wait_queues(&waited, (self.bound, 0), &self.waiter)
             {
                 Ok(moved) => match moved.first() {
-                    Some(moved) => match self.storage.read_members() {
+                    Some(moved) => match self.current_members() {
                         Ok(members) => {
                             seen = moved.position.at;
                             self.took(members);
@@ -170,6 +170,20 @@ impl Followed {
                 },
                 Err(problem) => self.failed(&problem.to_string()),
             }
+        }
+    }
+
+    // Failover can expose an older membership table. Reassert this start only
+    // when the table predates it; Storage still fences a genuinely newer start.
+    pub(super) fn current_members(&self) -> Result<Vec<MemberRecord>, PersistError> {
+        let members = self.storage.read_members()?;
+        let own = self.row();
+        let latest = members.iter().find(|member| member.node == own.node);
+        if latest.is_none_or(|member| member.start < own.start) {
+            self.storage.write_member(&self.placed())?;
+            self.storage.read_members()
+        } else {
+            Ok(members)
         }
     }
 

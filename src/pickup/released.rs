@@ -91,10 +91,14 @@ impl Pickup {
 
     /// `released` moved on, in one hand-on, out of its Subscription's queue
     /// and to the end of the queue of where it leads (`crate::held_work`).
-    pub fn moved(&self, released: &Released) {
+    pub fn moved(&self, released: &Released, payload_bytes: Option<u64>) {
         self.settle(released, |entry| {
             entry.held = entry.held.saturating_sub(1);
             entry.picked_up += 1;
+            entry.payload_bytes = entry
+                .payload_bytes
+                .zip(payload_bytes)
+                .map(|(before, bytes)| before.saturating_add(bytes));
         });
     }
 
@@ -131,7 +135,7 @@ impl Pickup {
         };
         match self.storage.hand_on(let_go) {
             Ok((true, _)) => {
-                self.moved(released);
+                self.moved(released, None);
                 Ok(())
             }
             Ok((false, _)) => Err(format!(

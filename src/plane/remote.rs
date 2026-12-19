@@ -39,6 +39,7 @@ use crate::plane::shared::Shared;
 
 mod act;
 mod asking;
+mod audit;
 mod cluster;
 #[cfg(feature = "node")]
 pub(crate) mod fresh;

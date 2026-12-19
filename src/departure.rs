@@ -250,7 +250,7 @@ fn depart_one(
     // words above the node's ceiling, never held — a chunk or two where it
     // streams. A send with no room waits here for one.
     let stream = &work.message.sections()[0].stream;
-    let (id, length) = (stream.id(), stream.length());
+    let (id, length) = (stream.id(), work.payload_bytes());
     let gathered = sending.transport.sending().gathered();
     let lane = runtime.sends.lane(to);
     let held = match runtime.budget.hold_send(lane, length, gathered) {
@@ -338,10 +338,15 @@ fn depart_one(
         // ADR-0006: what is presented was resolved as the node started,
         // independently of whatever identity the Message arrived under,
         // because the target only cares which identity Xmip presents.
-        Ok(()) => Departed::Sent {
-            to: to.clone(),
-            presented: sending.presents.clone(),
-        },
+        Ok(()) => {
+            if let Subscriber::SendPort(port) = &to {
+                runtime.send.sent_stream(port);
+            }
+            Departed::Sent {
+                to: to.clone(),
+                presented: sending.presents.clone(),
+            }
+        }
         Err(failure) => Departed::Failed {
             to: to.clone(),
             retryable: failure.retryable,

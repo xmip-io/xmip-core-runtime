@@ -87,6 +87,7 @@ fn a_telling_that_may_mend_is_audited_once_for_each_reason_and_the_location_goes
     let ended = on_runtime(&storage, CHUNK, |runtime, pickup, gate| {
         let location = Receiving {
             configured: configure::ConfiguredLocation {
+                external_peer: None,
                 name: "In".to_string(),
                 start: true,
                 address: "untold://in".to_string(),

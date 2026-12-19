@@ -27,7 +27,7 @@ use persist::PersistError;
 use persist::storage::{DuePart, DueQueue, Held};
 
 use super::WorkStep;
-use crate::sequence::Queued;
+use crate::sequence::{Queued, TakenUp};
 
 /// The most entries of a queue read at once: as many as a wake brings.
 pub(super) const PAGE: u32 = crate::queue_watch::DUE;
@@ -40,6 +40,8 @@ pub(super) const PAGE: u32 = crate::queue_watch::DUE;
               states of one machine"
 )]
 pub(super) struct Reading {
+    ended: Vec<(Queued, TakenUp)>,
+    moved: Vec<u128>,
     /// Where its read goes on, oldest first: `None` where none is under way.
     from: Option<(u64, u64)>,
     /// The place after the last Message due since it was held that its
@@ -77,6 +79,8 @@ pub(super) struct Reading {
 /// What one round does of a queue.
 #[derive(Debug, Default)]
 pub(super) struct Reads {
+    pub(super) ended: Vec<(Queued, TakenUp)>,
+    pub(super) moved: Vec<u128>,
     /// Every head read again first; any that moved is handed over in every
     /// round (`crate::sequence::Heads::handed`).
     pub(super) every: bool,
@@ -114,6 +118,19 @@ pub(super) enum Went {
 }
 
 impl Reading {
+    /// Cache updates stay identifiers only, without waiting for a head's network read.
+    pub(super) fn ended(&mut self, queued: Queued, how: TakenUp) {
+        self.ended.push((queued, how));
+        self.hand();
+    }
+
+    pub(super) fn moved(&mut self, head: u128) {
+        if !self.moved.contains(&head) {
+            self.moved.push(head);
+        }
+        self.hand();
+    }
+
     /// Asked to read its queue — a Publication, a wake bringing `first`, a
     /// timer due, a turn ended, a scan: where no read is under way one
     /// begins where its reads have gone, else it reads on once that ends.
@@ -186,6 +203,8 @@ impl Reading {
         });
         self.hand = false;
         Reads {
+            ended: std::mem::take(&mut self.ended),
+            moved: std::mem::take(&mut self.moved),
             every: std::mem::take(&mut self.every),
             refill: std::mem::take(&mut self.refill),
             again,

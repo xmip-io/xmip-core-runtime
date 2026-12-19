@@ -77,6 +77,7 @@ pub(super) struct Entry {
     /// How many its queue holds, kept in step with each write.
     pub(super) held: u64,
     pub(super) picked_up: u64,
+    pub(super) payload_bytes: Option<u64>,
     /// The place the next read of its queue starts from.
     pub(super) cursor: u64,
     /// Let go of to the node and not yet done with.
@@ -119,6 +120,7 @@ impl State {
                 filter: entry.configured.subscription.filter.text().to_string(),
                 destination: entry.configured.destination(),
                 send_ports: entry.configured.ports.clone(),
+                destination_nodes: entry.configured.destination_nodes.clone(),
                 file: entry.configured.file.clone(),
                 configuration: entry.configured.entry.clone(),
                 state: if entry.standing.paused {
@@ -128,6 +130,7 @@ impl State {
                 },
                 by: entry.standing.by.clone(),
                 picked_up: entry.picked_up,
+                payload_bytes: entry.payload_bytes,
                 held: entry.held,
                 since_unix_nanos: entry.standing.since_unix_nanos,
             })

@@ -25,7 +25,7 @@
 use std::panic::{self, AssertUnwindSafe};
 
 use journey::JourneyState;
-use persist::storage::{Claim, Held, InstanceRecord, Position, Turn, Watched};
+use persist::storage::{Claim, InstanceRecord, Position, Turn, Watched};
 use process::{Act, Event, Handling, Instance, Outcome, Refused, form};
 use xcore::told::told;
 
@@ -33,10 +33,11 @@ use super::acts::{self, Made};
 use super::running::Running;
 use crate::generation::ReceivedWork;
 use crate::message_path::Runtime;
-use crate::pickup::Pickup;
-use crate::send_step::{Found, read};
-use crate::sequence::{Placing, behind, waits_on};
+use crate::pickup::{Holding, Pickup};
+use crate::send_step::under_claim::Under;
+use crate::sequence::{Placing, Queued, behind, waits_on};
 
+mod claim;
 pub(super) mod written;
 
 /// The most acts one turn carries out: a flow that keeps asking for work
@@ -48,6 +49,8 @@ const MOST_ACTS: usize = 10_000;
 pub enum Turned {
     /// Written: the Instance moved on.
     Done,
+    /// No longer at its queued place, or failed there: nothing was tried.
+    Gone,
     /// Not now, its claim given back, `why`: another holds it, its Stream does not head its
     /// sequence, no step of its Instance waits for it, its Instance moved on since it was read,
     /// or another Instance took a key it starts by — taken again, it joins that one. And `on`,
@@ -68,28 +71,23 @@ pub(super) fn turn(
     runtime: &Runtime<'_>,
     pickup: &Pickup,
     running: &Running,
-    held: &Held,
+    queued: &Queued,
 ) -> Turned {
     let step = runtime.work;
     let statement = persist::storage::statement(&step.storage);
     let runtime = &runtime.over(&statement);
-    let (id, token) = (held.hold.journey, runtime.ids.next_u128());
-    let claim = match runtime.storage.claim(id, &step.node, token, step.lease) {
-        Ok(Some(claim)) => claim,
-        Ok(None) => {
-            return Turned::Waits {
-                why: "another holds it".to_string(),
-                on: Vec::new(),
-            };
-        }
-        Err(why) => return Turned::Unwritten(why.to_string()),
+    let id = queued.journey;
+    let (taken, asked) = match claim::take(runtime, running, queued) {
+        Ok(taken) => taken,
+        Err(ended) => return ended,
     };
-    let turned = || claimed((runtime, pickup), running, held, &claim);
+    let claim = taken.claim.clone();
+    let turned = || claimed((runtime, pickup), running, queued, &claim, taken, asked);
     match panic::catch_unwind(AssertUnwindSafe(turned)) {
         Ok(turned) => turned,
         Err(thrown) => {
             let said = xcore::told::said(thrown.as_ref());
-            written::panicked(runtime, running, (held, &claim), &said)
+            written::panicked(runtime, running, (id, &claim), &said)
         }
     }
 }
@@ -100,11 +98,13 @@ pub(super) fn turn(
 fn claimed(
     (runtime, pickup): (&Runtime<'_>, &Pickup),
     running: &Running,
-    held: &Held,
+    queued: &Queued,
     claim: &Claim,
+    taken: Box<persist::storage::Taken>,
+    asked: i128,
 ) -> Turned {
     let step = runtime.work;
-    let id = held.hold.journey;
+    let id = queued.journey;
     let waits = |why: &str| Turned::Waits {
         why: why.to_string(),
         on: Vec::new(),
@@ -116,11 +116,23 @@ fn claimed(
         );
         Turned::Waits { why, on }
     };
-    let mut work = match read(runtime, id, &held.hold.body) {
-        Ok(Found::Waiting(found)) => found.0,
-        Ok(_) => return release("it is not one to take a turn of".to_string(), Vec::new()),
-        Err(why) => return release(why, Vec::new()),
+    let (read, record) = match claim::read(runtime, running, queued, claim, *taken, asked) {
+        Ok(read) => read,
+        Err(ended) => return ended,
     };
+    let (mut work, held) = match read {
+        Under::Waiting(found, held) => (found.0, held),
+        Under::Moved | Under::Failed => {
+            told(
+                runtime.storage.release(claim),
+                "the claim of an unavailable queue entry given back",
+            );
+            return Turned::Gone;
+        }
+        Under::Unanswered(why) => return release(why, Vec::new()),
+        _ => return release("it is not one to take a turn of".to_string(), Vec::new()),
+    };
+    let held = &held;
     // Its place at the Work Process, taken once its Stream heads its own.
     let to = route::Subscriber::WorkProcess(running.name.clone());
     let configured = (step.cluster(), runtime.sends, runtime.gathering);
@@ -152,8 +164,10 @@ fn claimed(
         pickup,
         running,
         claim: claim.clone(),
+        record,
         body: &held.hold.body,
         made: Made::default(),
+        published: Vec::new(),
         on: Vec::new(),
         why: "no step of its Instance waits for it",
         history: Vec::new(),
@@ -161,6 +175,9 @@ fn claimed(
     match taking.take(work) {
         Ok(Some(turn)) => match runtime.storage.turn(&turn) {
             Ok(true) => {
+                for holding in &taking.published {
+                    pickup.published(holding);
+                }
                 step.seen(running, &turn.instances);
                 Turned::Done
             }
@@ -181,8 +198,11 @@ struct Taking<'a> {
     pickup: &'a Pickup,
     running: &'a Running,
     claim: Claim,
+    record: Option<InstanceRecord>,
     body: &'a [u8],
     made: Made,
+    /// Pickup bookkeeping counted only after the turn's durable write.
+    published: Vec<Holding>,
     /// What it waits on where its Instance does not take it, or its write
     /// finds the Instance moved: the Instance as it read it, and — where no
     /// key named one — each key it correlates by, held by no Instance.
@@ -303,11 +323,14 @@ impl Taking<'_> {
     /// The Instance `work` belongs to: the one a key of its correlates to,
     /// else the one it started, by its Journey.
     fn instance(
-        &self,
+        &mut self,
         work: &ReceivedWork,
         keys: &[(u32, String)],
     ) -> Result<(u128, Option<InstanceRecord>), String> {
         let journey = work.journey.journey_id().value();
+        if self.running.sets.is_empty() {
+            return Ok((journey, self.record.take()));
+        }
         self.running
             .instance(self.runtime.storage.as_ref(), journey, keys)
     }

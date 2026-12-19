@@ -52,6 +52,7 @@ use crate::storage::Reached;
 pub mod activation;
 pub(crate) mod certificate_standing;
 mod gathering;
+mod lifecycle;
 mod operate;
 pub mod publication;
 pub mod revocation_list;
@@ -127,6 +128,7 @@ pub struct Running {
     /// Its Work Process step: what its publication says of the Instances of
     /// each Work Process it runs (open problem 192).
     work: Arc<crate::work_step::WorkStep>,
+    populations: lifecycle::Populations,
     data: PathBuf,
     /// When the node first measured what its own Xmip Storage keeps, in
     /// nanoseconds since the epoch, and the bytes then: what how fast it

@@ -1,10 +1,8 @@
 //! The send step, reading its Messages from the Ledger (`runtime-model.md`
 //! section 10, *How a send runs*):
 //!
-//! - a send that fails is written Failed on its Message with why, its
-//!   Message with it, kept in its queue for an operator, and the sender of
-//!   the receive was acknowledged all the same: the receive cycle completed
-//!   before anything was sent;
+//! - a failed send keeps its Message and reason for an operator; the
+//!   receive cycle acknowledged its sender before the send began;
 //! - a send that succeeds is written Completed; one whose hand-on Xmip
 //!   Storage did not take settles Unwritten, and is read again and sent;
 //! - a retry waiting for its backoff holds no thread, no claim and no
@@ -65,6 +63,10 @@ fn a_send_that_fails_is_written_failed_with_why_and_its_sender_was_acknowledged(
                 assert_eq!(took(&taken), [] as [String; 0]);
                 let figures = &runtime.send.figures()["Out"];
                 assert_eq!((figures.sent, figures.failed), (0, 1));
+                assert_eq!(
+                    figures.sent_bytes, 0,
+                    "a failed attempt is not a completed payload"
+                );
                 let (journey, why) = figures.last_failure.clone().expect("visible");
                 assert_eq!(journey, id.to_string());
                 assert!(why.contains("the far end refused it"), "{why}");
@@ -91,6 +93,7 @@ fn a_send_that_succeeds_is_written_completed_and_leaves_its_queue() {
                 assert_eq!(took(&taken), ["order 1"]);
                 assert_eq!(waiting(runtime), [] as [JourneyId; 0]);
                 assert_eq!(runtime.send.figures()["Out"].sent, 1);
+                assert_eq!(runtime.send.figures()["Out"].sent_bytes, 7, "order 1");
             });
         },
     );

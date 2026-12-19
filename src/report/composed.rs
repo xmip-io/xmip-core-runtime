@@ -18,7 +18,7 @@
 //! crossing opened in full probed through its proxy from here.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use configure::{ConfiguredLocation, DocumentKind, ProxyConfiguration, XmipConfigurationDocument};
@@ -33,6 +33,10 @@ use xproxy::{Judged, Probed, Proxies};
 
 use crate::plane::remote::Remote;
 use crate::storage::{self, Keeping};
+
+mod crossed;
+
+use crossed::Crossed;
 
 /// How long a probe waits on each step through a proxy, the proxy's
 /// answer and the tunnel's, before it says the proxy did not answer: a
@@ -93,11 +97,9 @@ pub(super) struct Composed {
     certificates: Vec<HeldCertificate>,
     cluster: Option<String>,
     mechanisms: Vec<Mechanism>,
-    crossings: Result<Vec<Crossing>, String>,
-    attempted: Option<Vec<observe::Crossing>>,
-    firewall: Option<Firewall>,
-    proxies: Result<Option<Proxies>, String>,
-    proxied: Vec<(String, ProxyConfiguration)>,
+    crossed_path: Option<PathBuf>,
+    crossings: OnceLock<Crossed>,
+    published: Option<Publication>,
 }
 
 impl Composed {
@@ -124,21 +126,15 @@ impl Composed {
             return Err(problems.join("; "));
         }
         let certificates = certificates(&configuration, base);
-        // A node's own file holds its own [proxy]; a cluster's gives each
-        // node's (crossed).
-        let own = configuration.service.node_name.clone();
-        let proxied = configuration.proxy.clone().map(|proxy| (own, proxy));
         Ok(Self {
             configuration,
             kept,
             certificates,
             cluster,
             mechanisms: authenticate::mechanism::declared(),
-            crossings: Ok(Vec::new()),
-            attempted: None,
-            firewall: None,
-            proxies: Ok(None),
-            proxied: proxied.into_iter().collect(),
+            crossed_path: None,
+            crossings: OnceLock::new(),
+            published: None,
         })
     }
 
@@ -152,27 +148,26 @@ impl Composed {
     /// names in `[environment]`, read from beside it, where it names one. A
     /// node's own file names no far end, and makes none. Where the
     /// firewall's file cannot be read or does not read, or the cluster's work
-    /// is not placed, the crossings say why, which the Firewall & Proxy Quest
+    /// is not placed, the crossings say why, which the Permission, Firewall & Proxy Quest
     /// alone refuses over: a copy of a cluster's file without its firewall
     /// beside it is probed by every other Quest all the same. The proxy
     /// settings beside it and each node's own `[proxy]` the same way, the
     /// same Quest's alone to refuse over.
     pub(super) fn crossed(mut self, path: &Path) -> Self {
-        let Some(text) = self.cluster.as_deref() else {
-            return self;
-        };
-        self.proxies = xproxy::beside(text, path);
-        match xproxy::configured(text) {
-            Ok(proxied) => self.proxied = proxied,
-            Err(unread) => self.proxies = Err(unread),
-        }
-        let read = xfirewall::beside(text, path);
-        self.crossings = read.and_then(|firewall| {
-            let crossings = xfirewall::every_crossing(text, firewall.as_ref())?;
-            self.firewall = firewall;
-            Ok(crossings)
-        });
+        self.crossed_path = Some(path.to_path_buf());
         self
+    }
+
+    // Computing every crossing belongs to reports that ask about crossings.
+    // A configuration-only report such as Parties must not pay for that graph.
+    fn crossings_data(&self) -> &Crossed {
+        self.crossings.get_or_init(|| {
+            Crossed::read(
+                self.cluster.as_deref(),
+                self.crossed_path.as_deref(),
+                &self.configuration,
+            )
+        })
     }
 
     /// The same, with what the nodes attempted as `publication`, a
@@ -182,7 +177,7 @@ impl Composed {
     /// Where the publication does not read.
     pub(super) fn published(mut self, publication: Option<&str>) -> Result<Self, String> {
         if let Some(text) = publication {
-            self.attempted = Some(Publication::read(text)?.crossings);
+            self.published = Some(Publication::read(text)?);
         }
         Ok(self)
     }
@@ -236,6 +231,23 @@ impl Installation for Composed {
     /// again: a node not running here is said at once.
     fn publication(&self) -> Result<Publication, String> {
         let node = &self.configuration.service.node_name;
+        if let Some(published) = &self.published {
+            let scope = crate::running::publication::location(
+                &self.configuration.service.cluster_name,
+                node,
+            );
+            let selected = published.beneath(&scope);
+            if selected.records.is_empty()
+                && selected.counts.is_empty()
+                && selected.failed_messages.is_empty()
+                && selected.work_process_instances.is_empty()
+            {
+                return Err(format!(
+                    "the selected cluster has published no data for node {node}"
+                ));
+            }
+            return Ok(selected);
+        }
         let configured = self
             .configuration
             .operate
@@ -278,26 +290,32 @@ impl Installation for Composed {
     }
 
     fn crossings(&self) -> Result<&[Crossing], &str> {
-        self.crossings.as_deref().map_err(String::as_str)
+        self.crossings_data()
+            .crossings
+            .as_deref()
+            .map_err(String::as_str)
     }
 
     fn firewall(&self) -> Option<&Firewall> {
-        self.firewall.as_ref()
+        self.crossings_data().firewall.as_ref()
     }
 
     fn attempted(&self) -> Option<&[observe::Crossing]> {
-        self.attempted.as_deref()
+        self.published
+            .as_ref()
+            .map(|publication| publication.crossings.as_slice())
     }
 
     fn proxies(&self) -> Result<Option<&Proxies>, &str> {
-        self.proxies
+        self.crossings_data()
+            .proxies
             .as_ref()
             .map(Option::as_ref)
             .map_err(String::as_str)
     }
 
     fn proxied(&self) -> &[(String, ProxyConfiguration)] {
-        &self.proxied
+        &self.crossings_data().proxied
     }
 
     /// Through the proxy, from here, the far end's certificate held to the

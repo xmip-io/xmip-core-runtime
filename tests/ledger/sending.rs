@@ -12,7 +12,7 @@ use configure::{DesignedSendPort, OnFailure, SendPortGroup};
 use journey::{Journey, JourneyEntry, JourneyState};
 use persist::EncryptedStore;
 use persist::fixture::Memory;
-use persist::storage::{Embedded, HandOn, JourneyFacts, JourneyRecord, XmipStorage};
+use persist::storage::{Embedded, HandOn, XmipStorage};
 use receive::ReceivedStream;
 use route::Subscriber;
 use secret::{Held, KekName};
@@ -113,11 +113,7 @@ pub(crate) fn sent_elsewhere(storage: &dyn XmipStorage, queue: u128, id: Journey
     );
     let hand_on = HandOn {
         claim,
-        result: JourneyRecord {
-            journey: id,
-            body: sent.record(),
-            facts: JourneyFacts::default(),
-        },
+        result: xmip_core_runtime::fixture::journey_record(&sent),
         messages: Vec::new(),
         next: Vec::new(),
         leaves: vec![queue],

@@ -227,6 +227,7 @@ impl WorkStep {
         let turn = Turn {
             hand_on,
             instances: vec![InstanceWrite {
+                life: Some(super::lifecycle::of(running, &state, true)),
                 record: InstanceRecord {
                     turns: record.turns + 1,
                     ended: true,

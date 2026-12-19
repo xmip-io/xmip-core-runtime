@@ -8,6 +8,7 @@
 //! ADR-0009, amendments 2026-10-06 and 2026-11-07; ADR-0062).
 
 mod acts;
+mod audit;
 mod read;
 
 pub use read::GATHERS_NO_CLUSTER;
@@ -30,7 +31,7 @@ use acts::{acted, outcome, record, secret_set};
 
 use crate::act_watch::Asker;
 use crate::plane::call::{self, ACT, NONCES, PUBLICATION, SECRET, SECRETS, UNVOUCH, VOUCH, WAIT};
-use crate::plane::call::{CLUSTER, CLUSTER_WAIT, WATCH};
+use crate::plane::call::{AUDIT, CLUSTER, CLUSTER_WAIT, WATCH};
 use crate::plane::caller;
 use crate::plane::grant::Presented;
 use crate::plane::listener::Serve;
@@ -221,6 +222,7 @@ fn called(serve: &Serve, (caller, role, presented): Caller<'_>, request: &Reques
     match method {
         PUBLICATION | WAIT | CLUSTER | CLUSTER_WAIT => read::read(serve, method, &message),
         ACT => acted(serve, asker, &message),
+        AUDIT => audit::read(serve, &message),
         SECRET => secret_set(serve, asker, &message),
         _ => match crate::secret::listed(message["node"].as_str().unwrap_or_default()) {
             Ok(listed) => call::answer(&listed),
@@ -279,6 +281,7 @@ fn asked(method: &str) -> &'static str {
         WAIT => "follow the publication",
         CLUSTER => "read the cluster's publication",
         CLUSTER_WAIT => "follow the cluster's publication",
+        AUDIT => "read the cluster's audit",
         SECRET => "set a secret",
         SECRETS => "list the secrets",
         _ => "act",
@@ -286,7 +289,8 @@ fn asked(method: &str) -> &'static str {
 }
 
 /// Every method the listener answers.
-const METHODS: [&str; 10] = [
+const METHODS: [&str; 11] = [
+    AUDIT,
     PUBLICATION,
     WAIT,
     CLUSTER,

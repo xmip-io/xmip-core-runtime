@@ -30,6 +30,12 @@ pub use lines::{Lines, LinesUnits};
 pub use published::{published, subscription};
 pub use signed::{configuration_folder, started, unsigned, write_signed};
 
+/// A test's Journey written with the Ledger's production metadata rules.
+#[must_use]
+pub fn journey_record(journey: &journey::Journey) -> persist::storage::JourneyRecord {
+    crate::ledger::journey_record(journey)
+}
+
 /// The unit the runtime's example design, `examples/approval_unit.bpmn`,
 /// declares: its process's name as a developer may write one, with quotes,
 /// a backslash, backticks, a character beyond ASCII and a line break (open
@@ -160,6 +166,7 @@ impl FarEnd {
                 name: name.to_string(),
                 start: true,
                 address: "far-end://".to_string(),
+                external_peer: None,
                 secret: None,
                 party: None,
                 contract: None,

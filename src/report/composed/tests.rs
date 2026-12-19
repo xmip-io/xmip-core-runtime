@@ -44,6 +44,40 @@ fn a_clusters_file_is_sliced_for_the_node_named_and_refused_without_one() {
 }
 
 #[test]
+fn a_supplied_cluster_publication_reads_only_the_requested_nodes_figures() {
+    let at = folder("selected-publication");
+    let cluster = configure::fixture::test_cluster();
+    let counts = [0, 1]
+        .into_iter()
+        .map(|place| Count {
+            scope: format!("{}/ReceiveLocation/in", cluster.node_scope(place)),
+            counted: Counted::Streams,
+            value: if place == 0 { 4 } else { 99 },
+            window_start_unix_nanos: 1,
+            window_end_unix_nanos: 1,
+            observed_unix_nanos: 1,
+        })
+        .collect();
+    let publication = Publication {
+        node: cluster.scope(),
+        counts,
+        ..Publication::default()
+    }
+    .to_toml()
+    .expect("publication");
+    let request = json!({
+        "report": "Throughput and latency", "configuration": written(&at, &node_text("")),
+        "publication": publication, "program": "xmip", "directory": at.display().to_string(),
+    });
+    let answer = opened(&request).expect("reads the selected publication without a local node");
+    let rows = answer["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["name"], "ReceiveLocation/in");
+    assert!(rows[0]["detail"].as_str().expect("detail").contains('4'));
+    assert!(!rows[0]["detail"].as_str().expect("detail").contains("99"));
+}
+
+#[test]
 fn each_data_domain_is_kept_as_the_one_storage_decision_says() {
     let server = node_text("[runtime]\nstorage = \"postgresql\"\nconnection = \"host=db-1\"\n");
     let composed = Composed::of(

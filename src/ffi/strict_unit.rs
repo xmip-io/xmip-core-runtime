@@ -55,12 +55,13 @@ impl Plan {
     /// A Work Process unit that keeps to its descriptor and refuses nothing.
     pub(crate) const WORK_PROCESS: Self = Self {
         module: WORK_PROCESS,
-        table: (1, 0),
+        table: (1, 1),
         refuses: None,
     };
     /// A contract that keeps to its descriptor and refuses nothing.
     pub(crate) const CONTRACT: Self = Self {
         module: CONTRACT,
+        table: (1, 0),
         ..Self::WORK_PROCESS
     };
 }
@@ -296,6 +297,9 @@ unsafe extern "C" fn create(host: *const Host<'_>, out: *mut Module<'_>) -> i32 
         }
         let mut descriptor = beneath.descriptor;
         descriptor.module = Str::new(plan.module);
+        if plan.module == CONTRACT {
+            descriptor.trait_minor = 0;
+        }
         let state = Box::into_raw(Box::new(State {
             plan,
             record,
@@ -305,6 +309,7 @@ unsafe extern "C" fn create(host: *const Host<'_>, out: *mut Module<'_>) -> i32 
                 header: head(plan.table),
                 declared: Some(declared),
                 advance: Some(advance),
+                expected_completion: None,
             },
             contract: ContractVtable {
                 header: head(plan.table),

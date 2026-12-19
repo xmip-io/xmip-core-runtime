@@ -53,6 +53,11 @@ pub(crate) fn linked(file: &Path) -> Linked {
         "ledger-{}",
         PLACES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
+    linked_with(Arc::new(test_storage(&place)))
+}
+
+/// The same transports and policies with the supplied Ledger.
+pub(crate) fn linked_with(storage: Arc<dyn persist::storage::XmipStorage>) -> Linked {
     Linked {
         transports: vec![
             LinkedTransport::opened_by::<TcpTransport>(counted::<TcpTransport>),
@@ -60,7 +65,7 @@ pub(crate) fn linked(file: &Path) -> Linked {
         ],
         authenticators: vec![Box::new(Always::circumstance())],
         policies: vec![Box::new(Open)],
-        storage: Some(Arc::new(test_storage(&place))),
+        storage: Some(storage),
         ..Linked::default()
     }
 }
@@ -145,9 +150,16 @@ pub(crate) fn node_sending(receive: &str, far: &str, policy: &str) -> String {
 pub(crate) fn test_storage(
     place: &Path,
 ) -> persist::storage::Embedded<rocksdb::RocksDb, sqlite::Sqlite> {
+    storage_over(rocksdb::RocksDb::open(place).expect("the runtime database"))
+}
+
+/// Only the runtime database varies between the two measurements.
+pub(crate) fn storage_over<R: persist::Engine + 'static>(
+    engine: R,
+) -> persist::storage::Embedded<R, sqlite::Sqlite> {
     let keys = secret::Held::new(secret::fixture::Memory::default());
     persist::storage::Embedded::open(
-        rocksdb::RocksDb::open(place).expect("the runtime database"),
+        engine,
         sqlite::Sqlite::in_memory().expect("the administration database"),
         sqlite::Sqlite::in_memory().expect("the audit database"),
         &keys,

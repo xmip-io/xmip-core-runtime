@@ -109,6 +109,10 @@ impl SendStep {
             else {
                 return Beside::Behind(departure);
             };
+            if let Some(first) = crate::sequence::seen_next_to(queue, member) {
+                second_to.push((queue, first));
+                continue;
+            }
             let Ok(page) = self.storage.read_held(queue, 0, 2) else {
                 return Beside::Behind(departure);
             };

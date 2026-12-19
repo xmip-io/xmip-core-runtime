@@ -148,6 +148,10 @@ fn a_node_stops_cleanly_and_lets_its_listener_go() {
     let took = stopping.elapsed();
 
     assert_eq!(outcomes.sent, 1);
+    assert_eq!(
+        outcomes.received_bytes, 15,
+        "the received payload, without TCP framing"
+    );
     // Bounded by the Location's own wait, 100 ms, not by a timeout of
     // the runtime's.
     assert!(took < Duration::from_secs(2), "stopping took {took:?}");

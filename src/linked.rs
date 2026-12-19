@@ -416,6 +416,7 @@ mod tests {
 
     fn at(address: &str) -> ConfiguredLocation {
         ConfiguredLocation {
+            external_peer: None,
             name: "Out".to_string(),
             start: true,
             address: address.to_string(),

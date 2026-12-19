@@ -20,8 +20,16 @@ mod storage;
 /// An operation of Xmip Storage a [`Failing`] can be told to fail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Operation {
+    ReadProcessPopulation,
     Publish,
     ReadHeld,
+    ReadHeads,
+    ReadInstanceFor,
+    Turn,
+    /// A single queue place read apart from its claim or sequence head.
+    ReadPlace,
+    /// A separate read of a sequence's first two entries, outside its head read.
+    ReadSecond,
     ReadFailed,
     ReadDue,
     HandOn,

@@ -49,6 +49,9 @@ pub const SECRET: &str = "SetSecret";
 /// The secrets the node keeps, by name, never a value.
 pub const SECRETS: &str = "Secrets";
 
+/// A bounded query of audit records in the connected node's declared cluster.
+pub const AUDIT: &str = "Audit";
+
 /// A relay asks the node for fresh nonces to bind its browsers' handshakes
 /// to (`plane::fresh`).
 pub const NONCES: &str = "Nonces";

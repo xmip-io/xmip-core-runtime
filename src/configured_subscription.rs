@@ -30,6 +30,8 @@ pub struct ConfiguredSubscription {
     /// for a Work Process, or a Group no Application it is drawn in
     /// declares.
     pub ports: Vec<String>,
+    /// Nodes bound to the destination; None where bindings were not supplied.
+    pub destination_nodes: Option<Vec<String>>,
     /// Whether its destination takes large Messages, as the Application
     /// drawing it says (`configure::takes_large`): a Message over the
     /// node's ceiling it matches goes there only where this holds (open
@@ -48,24 +50,36 @@ impl ConfiguredSubscription {
             .iter()
             .zip(files)
             .flat_map(|(application, file)| {
-                application
-                    .subscriptions
-                    .iter()
-                    .map(move |subscription| Self {
-                        ports: reached(&subscription.destination, application),
-                        large: application.takes_large(&subscription.destination),
-                        subscription: subscription.clone(),
-                        application: file.name.clone(),
-                        file: file.file.clone(),
-                        entry: configure::subscription_entry(
-                            &file.text,
-                            &file.name,
-                            &subscription.id,
-                        )
-                        .unwrap_or_default(),
-                    })
+                Self::routes(application).map(move |mut configured| {
+                    configured.application.clone_from(&file.name);
+                    configured.file.clone_from(&file.file);
+                    configured.entry = configure::subscription_entry(
+                        &file.text,
+                        &file.name,
+                        &configured.subscription.id,
+                    )
+                    .unwrap_or_default();
+                    configured
+                })
             })
             .collect()
+    }
+
+    /// The topology needs routing and placement only. Keep file extraction
+    /// on the startup path where the original entry is actually presented.
+    pub(crate) fn routes(application: &XmipApplication) -> impl Iterator<Item = Self> {
+        application
+            .subscriptions
+            .iter()
+            .map(move |subscription| Self {
+                ports: reached(&subscription.destination, application),
+                destination_nodes: None,
+                large: application.takes_large(&subscription.destination),
+                subscription: subscription.clone(),
+                application: application.name.clone(),
+                file: String::new(),
+                entry: String::new(),
+            })
     }
 
     /// A Subscription no file configures: one a program or a test hands a
@@ -82,7 +96,41 @@ impl ConfiguredSubscription {
             file: String::new(),
             entry: String::new(),
             large: false,
+            destination_nodes: None,
         }
+    }
+
+    /// Attach the configured destination placement, including Send Port Groups.
+    #[must_use]
+    pub fn with_bindings(mut self, bindings: &[configure::binding::ApplicationBinding]) -> Self {
+        let mut nodes = std::collections::BTreeSet::new();
+        for binding in bindings
+            .iter()
+            .filter(|binding| binding.name == self.application)
+        {
+            match &self.subscription.destination {
+                Subscriber::WorkProcess(name) => {
+                    nodes.extend(
+                        binding
+                            .work_processes
+                            .iter()
+                            .filter(|work| work.name == *name)
+                            .map(|work| work.node.clone()),
+                    );
+                }
+                Subscriber::SendPort(_) | Subscriber::SendGroup(_) => {
+                    nodes.extend(
+                        binding
+                            .send_ports
+                            .iter()
+                            .filter(|port| self.ports.contains(&port.location.name))
+                            .map(|port| port.node.clone()),
+                    );
+                }
+            }
+        }
+        self.destination_nodes = Some(nodes.into_iter().collect());
+        self
     }
 
     /// Its configured name.
@@ -109,5 +157,56 @@ fn reached(destination: &Subscriber, application: &XmipApplication) -> Vec<Strin
             .find(|declared| &declared.name == group)
             .map_or_default(|declared| declared.send_ports.clone()),
         Subscriber::WorkProcess(_) => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn destination_placement_uses_artifact_bindings_in_its_own_application() {
+        let document = configure::parse_toml(
+            r#"
+[service]
+name = "binding-test"
+cluster_name = "arbitrary"
+node_name = "publisher"
+[[applications]]
+name = "chosen"
+[[applications.send_ports]]
+name = "Out"
+node = "sender"
+address = "/out"
+[[applications.work_processes]]
+name = "Flow"
+node = "worker"
+[[applications]]
+name = "other"
+[[applications.send_ports]]
+name = "Out"
+node = "unrelated"
+address = "/other"
+"#,
+        )
+        .expect("binding document");
+        for (destination, expected) in [
+            (Subscriber::SendPort("Out".to_string()), "sender"),
+            (Subscriber::WorkProcess("Flow".to_string()), "worker"),
+        ] {
+            let subscription = Subscription::new(
+                "route",
+                destination,
+                expression::Expression::parse("true").expect("filter"),
+            );
+            let mut configured = ConfiguredSubscription::unfiled(subscription);
+            configured.application = "chosen".to_string();
+            assert_eq!(
+                configured
+                    .with_bindings(&document.applications)
+                    .destination_nodes,
+                Some(vec![expected.to_string()])
+            );
+        }
     }
 }

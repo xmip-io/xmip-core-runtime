@@ -56,6 +56,11 @@ impl Reached {
         self.chunk
     }
 
+    /// The listener pressure of a node serving Storage.
+    pub(crate) fn peak_share(&self) -> f64 {
+        self.serving.locked().as_ref().map_or(0.0, StorageServer::peak_share)
+    }
+
     /// Where it serves Xmip Storage to the others, where it does.
     #[must_use]
     pub fn serving(&self) -> Option<std::net::SocketAddr> {

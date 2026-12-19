@@ -24,6 +24,7 @@ pub(super) struct State {
     /// Places in the Send pool admitted for Messages not yet owned, in
     /// each lane.
     pub(super) admitted: Places,
+    pub(super) peak: Places,
     /// Found unclaimed by a scan, each under a place admitted in its lane,
     /// being claimed on a send thread.
     pub(super) taking: HashMap<JourneyId, Lane>,

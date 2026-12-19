@@ -206,6 +206,10 @@ fn a_named_party_is_received_over_tls_and_any_other_refused_at_authentication() 
 
     let outcomes = running.stop();
     assert_eq!(outcomes.received, 3, "{outcomes:?}");
+    assert_eq!(
+        outcomes.received_messages, 1,
+        "refused Streams create no Message"
+    );
     assert_eq!(outcomes.unroutable, 1, "the Party's, kept: {outcomes:?}");
     assert_eq!(outcomes.refused, 2, "another Party and none: {outcomes:?}");
 }

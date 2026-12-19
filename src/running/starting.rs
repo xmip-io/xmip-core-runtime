@@ -77,6 +77,8 @@ impl Running {
         let proxy = document.proxy.clone();
         let own = crate::presenting::OwnCertificate::configured(operate.as_ref(), base);
         let bound = configure::binding::bound_nodes(&document.applications);
+        let bindings = document.applications.clone();
+        let observed_work_processes = document.observed_work_processes.clone();
         // Read once more as the storage plan below refuses words that are no
         // role: by then this is the node's declaration.
         let roles =
@@ -130,7 +132,12 @@ impl Running {
         let (receiving, sends) = opened(&tree, &linked, handed, (&storage, own), &clock)?;
         let scope = publication::location(&tree.service.cluster_name, &tree.service.node_name);
         let routes = routes(&receiving, &tree);
-        let configured = routes.then(|| ConfiguredSubscription::of(&applications, &files));
+        let configured = routes.then(|| {
+            ConfiguredSubscription::of(&applications, &files)
+                .into_iter()
+                .map(|one| one.with_bindings(&bindings))
+                .collect()
+        });
         let ceiling = Ceiling::node(&tree.tuning);
         let pickup = picked_up(&scope, configured, (&storage, &linked), (&clock, ceiling))?;
         accepted_only(&mut linked, &receiving);
@@ -150,6 +157,13 @@ impl Running {
             _ => Vec::new(),
         };
         let (send, work) = steps(&tree, &scope, (&storage, &linked), (running, &clock));
+        let populations = super::lifecycle::Populations::new(
+            observed_work_processes,
+            &scope,
+            Arc::clone(storage.storage()),
+            Arc::clone(&clock),
+            tree.tuning.work_scan,
+        );
         let pause = paused(
             &scope,
             (&receiving, &sends, &tree),
@@ -197,6 +211,7 @@ impl Running {
             pause,
             send,
             work,
+            populations,
             data,
             stored_since: std::sync::OnceLock::new(),
             process,

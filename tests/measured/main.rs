@@ -39,7 +39,7 @@
 //! - `send_drain.rs`: a backlog of 2,000 behind one Receive Location's
 //!   sequence sent over Xmip Storage on loopback, each next under a
 //!   millisecond, and the processor time of a Message kept in order under
-//!   twice one's side by side;
+//!   one and a half times one's side by side;
 //! - `woken.rs`: a Message another node published is sent over the wire,
 //!   through one Storage node on `RocksDB`, within a millisecond of one the
 //!   sending node published itself, each Storage call of the sending node

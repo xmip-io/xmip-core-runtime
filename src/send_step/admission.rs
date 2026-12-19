@@ -112,15 +112,31 @@ impl Places {
 }
 
 impl SendStep {
+    pub(crate) fn peak_share(&self, lane: Lane) -> f64 {
+        let mut state = self.lock();
+        let places = self.places(lane).max(1);
+        let held = places - self.room_in(&state, lane);
+        let peak = std::mem::replace(state.peak.at(lane), held);
+        peak.max(held) as f64 / places as f64
+    }
+
+    fn reserve(&self, state: &mut State, lane: Lane, wanted: usize) -> usize {
+        let room = self.room_in(state, lane);
+        let admitted = wanted.min(room);
+        state.admitted.add(lane, admitted);
+        let held = self.places(lane).max(1) - (room - admitted);
+        let peak = state.peak.at(lane);
+        *peak = (*peak).max(held);
+        admitted
+    }
+
     /// Places in the Send pool for up to `wanted` Messages in `lane`: as
     /// many as it has room for there now, each held until the Message it
     /// was taken for is owned ([`SendStep::own`]) or the place is given
     /// back ([`SendStep::withdraw`]).
     pub(crate) fn admit(&self, lane: Lane, wanted: usize) -> usize {
         let mut state = self.lock();
-        let admitted = wanted.min(self.room_in(&state, lane));
-        state.admitted.add(lane, admitted);
-        admitted
+        self.reserve(&mut state, lane, wanted)
     }
 
     /// Places for up to `wanted` Messages, in each lane: as
@@ -129,9 +145,7 @@ impl SendStep {
         let mut state = self.lock();
         let mut admitted = Places::default();
         for lane in [Lane::Small, Lane::Large] {
-            let room = wanted.of(lane).min(self.room_in(&state, lane));
-            admitted.add(lane, room);
-            state.admitted.add(lane, room);
+            admitted.add(lane, self.reserve(&mut state, lane, wanted.of(lane)));
         }
         admitted
     }

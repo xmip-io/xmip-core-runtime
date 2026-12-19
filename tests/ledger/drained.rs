@@ -119,6 +119,7 @@ pub(super) fn location(
 ) -> Receiving {
     Receiving {
         configured: configure::ConfiguredLocation {
+            external_peer: None,
             name: "In".to_string(),
             start: true,
             address: address.to_string(),

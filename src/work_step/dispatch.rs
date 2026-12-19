@@ -200,7 +200,12 @@ pub fn turn_due(runtime: &Runtime<'_>, pickup: &Pickup) -> Vec<Turned> {
             .into_iter()
             .filter(|held| !held.failed)
         {
-            turned.push(turn(runtime, pickup, running, &held));
+            turned.push(turn(
+                runtime,
+                pickup,
+                running,
+                &super::quantum::queued(&held),
+            ));
         }
     }
     turned

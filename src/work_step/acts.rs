@@ -19,7 +19,7 @@ use super::keys::promoted;
 use super::running::{Running, Thrown};
 use crate::ledger::Opened;
 use crate::message_path::Runtime;
-use crate::pickup::Pickup;
+use crate::pickup::{Holding, Pickup};
 use persist::storage::Hold;
 
 /// What a turn has made so far: the Messages, by identifier, and which of
@@ -30,6 +30,7 @@ pub(super) struct Made {
     pub(super) new: Vec<u128>,
     pub(super) opened: Vec<Journey>,
     pub(super) holds: Vec<Hold>,
+    pub(super) pickups: Vec<Holding>,
 }
 
 impl Made {
@@ -245,9 +246,12 @@ pub(super) fn publish(
     let cluster = runtime.work.cluster();
     let places = crate::sequence::places(cluster, runtime.sends, &mut opened, &promoted)?;
     made.holds.extend(places);
-    let holding = pickup.holding(&opened, || body.to_vec());
+    let mut holding = pickup
+        .holding(&opened, || body.to_vec())
+        .measured(published.sections()[0].stream.length());
     let departing = holding.departing(&opened);
-    made.holds.extend(holding.into_holds());
+    made.holds.extend(holding.take_holds());
+    made.pickups.push(holding);
     for (journey, to) in departing {
         made.holds.push(Hold {
             queue: runtime.send.queue(to),

@@ -148,6 +148,11 @@ impl Arrived {
 pub struct Outcomes {
     /// Streams taken off a Receive Location.
     pub received: u64,
+    /// Messages created by successful Receive publications, independently of Streams.
+    pub received_messages: u64,
+    /// Payload bytes in successfully received Streams, counted once even
+    /// when several Subscriptions match. Transport framing is excluded.
+    pub received_bytes: u64,
     /// Published, and at least one Subscription wanted it.
     pub routed: u64,
     /// Published, and nobody wanted it.
@@ -202,6 +207,8 @@ pub struct Measured {
 #[derive(Default)]
 pub(crate) struct Tally {
     received: AtomicU64,
+    received_messages: AtomicU64,
+    received_bytes: AtomicU64,
     routed: AtomicU64,
     unroutable: AtomicU64,
     held: AtomicU64,
@@ -253,6 +260,12 @@ impl Tally {
             counter.fetch_add(1, Ordering::Relaxed);
         };
         count(&self.received);
+        if let Arrived::Routed { work, .. } | Arrived::Unroutable { work, .. } = &carried.arrived {
+            // This arrival publishes one Message. Refused and failed Streams create none.
+            self.received_messages.fetch_add(1, Ordering::Relaxed);
+            let bytes = work.payload_bytes();
+            self.received_bytes.fetch_add(bytes, Ordering::Relaxed);
+        }
         count(match carried.arrived {
             Arrived::Routed { .. } => &self.routed,
             Arrived::Unroutable { .. } => &self.unroutable,
@@ -261,6 +274,13 @@ impl Tally {
         });
         self.held.fetch_add(carried.held as u64, Ordering::Relaxed);
         if let Some(place) = place {
+            let bytes = match &carried.arrived {
+                Arrived::Routed { work, .. } | Arrived::Unroutable { work, .. } => {
+                    work.payload_bytes()
+                }
+                _ => 0,
+            };
+            self.placed.record_traffic(place, bytes);
             let routed = match &carried.arrived {
                 Arrived::Routed { routing, .. } => Some(routing),
                 _ => None,
@@ -273,6 +293,11 @@ impl Tally {
     /// along each (Location, Subscription) that routed any, by name.
     pub(crate) fn placed_counts(&self) -> PlacedCounts {
         self.placed.counts()
+    }
+
+    /// Per-Location Streams and payloads, independent of routing fan-out.
+    pub(crate) fn placed_traffic(&self) -> Vec<(String, u64, u64)> {
+        self.placed.traffic()
     }
 
     /// Count a Message the send step wrote Completed, with Xmip's own share
@@ -315,6 +340,8 @@ impl Tally {
             });
         Outcomes {
             received: read(&self.received),
+            received_messages: read(&self.received_messages),
+            received_bytes: read(&self.received_bytes),
             routed: read(&self.routed),
             unroutable: read(&self.unroutable),
             held: read(&self.held),

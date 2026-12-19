@@ -24,7 +24,7 @@ use super::reading::{self, PageFrom, Reads, Went};
 use crate::message_path::Runtime;
 use crate::pickup::Pickup;
 use crate::pool::Pool;
-use crate::sequence::{Heads, Met, Positions, Queued, TakenUp};
+use crate::sequence::{Heads, Met, Positions, Queued};
 
 mod settled;
 
@@ -58,7 +58,7 @@ struct Left {
 /// brought it.
 struct Found {
     queued: Queued,
-    held: Option<Held>,
+    read: bool,
 }
 
 /// The Work Process `running`, at `at`, taken a quantum of within `share` of
@@ -102,11 +102,17 @@ impl Offering<'_, '_, '_> {
     /// The round `reads` asks: how it went.
     fn round(&mut self, reads: Reads) -> Quantum {
         let step = self.on.0.work;
-        let (running, at) = self.running;
+        let at = self.running.1;
         let mut found: Vec<Found> = Vec::new();
         let mut waits = Positions::new();
         let refill = {
             let mut heads = step.heads[at].locked();
+            for (queued, how) in reads.ended {
+                heads.ended(&queued, how);
+            }
+            for head in reads.moved {
+                heads.moved(head);
+            }
             if reads.every {
                 heads.moved_every();
             }
@@ -118,25 +124,24 @@ impl Offering<'_, '_, '_> {
             if heads.to_hand()
                 && let Ok((goes, ahead)) = heads.handed(step.storage.as_ref())
             {
-                found.extend(goes.into_iter().map(|queued| Found { queued, held: None }));
+                found.extend(goes.into_iter().map(|queued| Found {
+                    queued,
+                    read: false,
+                }));
                 waits.extend(ahead);
             }
             heads.refill().is_some()
         };
-        found.extend(
-            reads
-                .again
-                .into_iter()
-                .map(|queued| Found { queued, held: None }),
-        );
+        found.extend(reads.again.into_iter().map(|queued| Found {
+            queued,
+            read: false,
+        }));
         let (went, fresh) = match reads.read {
             Some(from) => self.read(from, &mut found, &mut waits),
             None => (None, None),
         };
-        if !waits.is_empty() {
-            step.watch.wait_on(&waits, running.queue);
-        }
         let Left { ready, loose, stop } = self.offer(found);
+        step.wait_on(&waits, at, None);
         Quantum {
             went: stop.map(Went::Starved).or(went),
             fresh: fresh.map(|fresh| match stop {
@@ -172,10 +177,7 @@ impl Offering<'_, '_, '_> {
             if !held.failed {
                 let queued = queued(&held);
                 match heads.met(step.storage.as_ref(), &queued) {
-                    Ok((Met::Goes, _)) => found.push(Found {
-                        queued,
-                        held: Some(held),
-                    }),
+                    Ok((Met::Goes, _)) => found.push(Found { queued, read: true }),
                     Ok((Met::Waits, ahead)) => waits.extend(ahead),
                     Ok((Met::Known | Met::Unkept, _)) => {}
                     Ok((Met::Full, _)) => return (Some(Went::Starved(at)), fresh),
@@ -225,41 +227,17 @@ impl Offering<'_, '_, '_> {
         found.sort_by_key(|one| one.queued.place());
         let mut left = Left::default();
         let mut full = false;
-        for Found { queued, held } in found {
+        for Found { queued, read } in found {
             if full {
-                left.place((queued, held.is_some()));
+                left.place((queued, read));
                 continue;
             }
-            let from_read = held.is_some();
-            let held = match held {
-                Some(held) => held,
-                None => match self.fetch(&queued) {
-                    Fetched::Due(held) => held,
-                    Fetched::Gone => {
-                        runtime.work.heads[at]
-                            .locked()
-                            .ended(&queued, TakenUp::Gone);
-                        continue;
-                    }
-                    Fetched::Unanswered => {
-                        left.loose.push(queued);
-                        continue;
-                    }
-                },
-            };
-            if held.failed {
-                // Failed since it was kept: it waits for an operator, its
-                // sequence as its Correlation says.
-                runtime.work.heads[at]
-                    .locked()
-                    .ended(&queued, TakenUp::Gone);
+            let from_read = read;
+            if !self.seen.insert(queued.journey) {
                 continue;
             }
-            if !self.seen.insert(held.hold.journey) {
-                continue;
-            }
-            let owning = match runtime.work.admit(&held, at, self.share) {
-                Admitted::Turn(owning) => owning.of(queued),
+            let owning = match runtime.work.admit(&queued, at, self.share) {
+                Admitted::Turn(owning) => owning,
                 // In a turn here: one its read brought is that turn's; one
                 // handed over was kept again by that turn, whose place is
                 // given back the moment it ends.
@@ -279,45 +257,19 @@ impl Offering<'_, '_, '_> {
                 // Its turn on this thread, which outlives a panic in it as
                 // the pool's threads do: the guard gives its place back, and
                 // what the panic said is told and counted.
-                let turned = || settled((runtime, pickup), (running, at), (&held, owning));
+                let turned = || settled((runtime, pickup), (running, at), (&queued, owning));
                 xcore::told::caught(AssertUnwindSafe(turned), "a sequenced Message's turn");
             } else {
-                take(self.pool, (runtime, pickup), (running, at), (held, owning));
+                take(
+                    self.pool,
+                    (runtime, pickup),
+                    (running, at),
+                    (queued, owning),
+                );
             }
         }
         left
     }
-
-    /// The entry `queued` names, read again from its queue.
-    fn fetch(&self, queued: &Queued) -> Fetched {
-        let step = self.on.0.work;
-        let (running, _) = self.running;
-        let Ok(read) = step.storage.read_held(running.queue, queued.place(), 1) else {
-            return Fetched::Unanswered;
-        };
-        read.held
-            .into_iter()
-            .next()
-            .filter(|held| {
-                held.hold.journey == queued.journey && read_due(held, read.read_unix_nanos)
-            })
-            .map_or(Fetched::Gone, Fetched::Due)
-    }
-}
-
-/// What a read again of an entry taken up found.
-enum Fetched {
-    /// Xmip Storage did not answer.
-    Unanswered,
-    /// Gone from its place, or not due.
-    Gone,
-    /// There, and due.
-    Due(Held),
-}
-
-/// Whether `held`, read at `read` on Xmip Storage's clock, is due.
-fn read_due(held: &Held, read: i128) -> bool {
-    held.due_in(read).is_none()
 }
 
 impl Left {
@@ -336,10 +288,11 @@ impl Left {
 
 /// `held` as a step keeps it; one whose queue keeps no [`crate::sequence::Kept`]
 /// beside it holds no place, and its turn says what it is.
-fn queued(held: &Held) -> Queued {
+pub(super) fn queued(held: &Held) -> Queued {
     Queued::of(held).unwrap_or_else(|_| Queued {
         journey: held.hold.journey,
         at: (held.due_at(), held.sequence),
+        since: crate::pressure::since(held),
         places: Vec::new(),
     })
 }

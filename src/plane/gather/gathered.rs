@@ -93,6 +93,10 @@ impl Gathered {
             || "gathered".to_string(),
             |by| format!("gathered by {}", draw::label(by)),
         );
+        let beneath = observe::snapshot::Beneath::of(&snapshot);
+        let nodes = window.members(&beneath, root, members);
+        let links = relate::relations_from(root, members, &beneath);
+        drop(beneath);
         let mut topology = Topology {
             source: format!(
                 "{}, {gathered}: {answered} of {} nodes reached",
@@ -100,8 +104,8 @@ impl Gathered {
                 heard.len()
             ),
             observed_unix_nanos: now,
-            nodes: draw::members(&snapshot, root, members),
-            links: relate::relations(root, members, &snapshot),
+            nodes,
+            links,
         };
         topology.merge_each(drawings);
         relate::carried(&mut topology);

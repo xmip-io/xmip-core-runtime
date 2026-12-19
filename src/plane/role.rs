@@ -106,6 +106,7 @@ pub const RULES: &[Rule] = &[
     Rule::new("read", call::CLUSTER, Role::Observer as u8),
     Rule::new("read", call::CLUSTER_WAIT, Role::Observer as u8),
     Rule::new("read", call::SECRETS, Role::Operator as u8),
+    Rule::new("read", call::AUDIT, Role::Operator as u8),
     Rule::new("act", call::ACT, Role::Operator as u8),
     Rule::new("act", call::SECRET, Role::Operator as u8),
 ];
@@ -113,9 +114,12 @@ pub const RULES: &[Rule] = &[
 /// What a method of the listener does, as [`RULES`] names it.
 fn action(method: &str) -> &'static str {
     match method {
-        call::PUBLICATION | call::WAIT | call::CLUSTER | call::CLUSTER_WAIT | call::SECRETS => {
-            "read"
-        }
+        call::PUBLICATION
+        | call::WAIT
+        | call::CLUSTER
+        | call::CLUSTER_WAIT
+        | call::SECRETS
+        | call::AUDIT => "read",
         _ => "act",
     }
 }
@@ -239,6 +243,9 @@ mod tests {
         let names = ("list", "the secrets");
         assert_matches!(admitted(a, observer, call::SECRETS, names), Err(_));
         assert_matches!(admitted(a, operator, call::SECRETS, names), Ok(()));
+        assert_matches!(admitted(a, observer, call::AUDIT, names), Err(_));
+        assert_matches!(admitted(a, operator, call::AUDIT, names), Ok(()));
+        assert_matches!(admitted(a, developer, call::AUDIT, names), Ok(()));
         assert_matches!(admitted(a, developer, "Nothing", names), Err(_));
     }
 

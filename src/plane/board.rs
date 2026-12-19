@@ -13,13 +13,23 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use xcore::lock::Locked;
 
+use net::http::Response;
+use serde_json::json;
 use xcore::wake::Revision;
+
+use super::call;
 
 /// What an operate listener answers from.
 pub trait Published: Send + Sync {
     /// The revision and the publication's text now; revision 0 is nothing
     /// published yet.
     fn read(&self) -> (u64, String);
+
+    /// The publication's wire answer. An unchanged revision may reuse its encoding.
+    fn answer(&self) -> Response {
+        let (revision, text) = self.read();
+        publication_answer(revision, &text)
+    }
 
     /// The revision once it is past `after`, or after `within` where it is
     /// not, or as soon as `stopped` says the listener stops — woken by
@@ -41,6 +51,7 @@ pub struct Board {
     /// The text, held while its revision is raised, so a read sees the two
     /// together.
     text: Mutex<String>,
+    answer: Mutex<Option<Response>>,
     revision: Revision,
 }
 
@@ -61,7 +72,8 @@ impl Board {
             return;
         }
         *held = text;
-        self.revision.raise();
+        let revision = self.revision.raise();
+        *self.answer.locked() = Some(publication_answer(revision, &held));
     }
 }
 
@@ -69,6 +81,15 @@ impl Published for Board {
     fn read(&self) -> (u64, String) {
         let text = self.text();
         (self.revision.now(), text.clone())
+    }
+
+    fn answer(&self) -> Response {
+        let text = self.text();
+        self.answer
+            .locked()
+            .as_ref()
+            .cloned()
+            .unwrap_or_else(|| publication_answer(self.revision.now(), &text))
     }
 
     fn wait(&self, after: u64, within: Duration, stopped: &dyn Fn() -> bool) -> u64 {
@@ -80,12 +101,34 @@ impl Published for Board {
     }
 }
 
+fn publication_answer(revision: u64, text: &str) -> Response {
+    call::answer(&json!({ "revision": revision, "publication": text }))
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
     use std::time::Instant;
 
     use super::*;
+
+    #[test]
+    fn an_encoded_answer_changes_with_its_publication_and_keeps_escaping() {
+        let board = Board::default();
+        assert_eq!(
+            call::answered(&board.answer()).expect("answer")["revision"],
+            0
+        );
+        for (revision, text) in [(1, "quote: \""), (2, "line\nnext"), (3, "Ångström")] {
+            board.post(text.to_string());
+            let answer = call::answered(&board.answer()).expect("answer");
+            assert_eq!(answer["revision"], revision);
+            assert_eq!(answer["publication"], text);
+            assert_eq!(board.read(), (revision, text.to_string()));
+            board.post(text.to_string());
+            assert_eq!(call::answered(&board.answer()).expect("answer"), answer);
+        }
+    }
 
     #[test]
     fn a_post_that_says_nothing_new_is_no_new_revision() {

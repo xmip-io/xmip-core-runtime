@@ -51,6 +51,8 @@ mod admission;
 mod dispatch;
 mod instances;
 mod keys;
+pub(crate) mod lifecycle;
+mod lifecycle_backfill;
 mod located;
 mod message_act;
 #[cfg(feature = "dynamic-loading")]
@@ -62,6 +64,7 @@ mod reading;
 mod registered;
 mod running;
 mod turning;
+mod waiting;
 
 use std::collections::HashSet;
 use std::fmt;
@@ -153,6 +156,8 @@ struct State {
     /// The Messages, by Journey, admitted for a turn on this node: queued in
     /// the Work pool or running (`admission`).
     owned: HashSet<JourneyId>,
+    peak: usize,
+    local: waiting::Local,
     /// How the read of each Work Process's queue stands, by its place in
     /// `WorkStep::running`.
     readings: Vec<Reading>,

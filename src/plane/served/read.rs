@@ -47,6 +47,5 @@ pub(super) fn read(serve: &Serve, method: &str, message: &Value) -> Response {
         let revision = published.wait(after, within, &|| serve.stopped());
         return call::answer(&json!({ "revision": revision }));
     }
-    let (revision, text) = published.read();
-    call::answer(&json!({ "revision": revision, "publication": text }))
+    published.answer()
 }

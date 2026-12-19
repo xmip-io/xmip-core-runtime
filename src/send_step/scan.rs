@@ -18,7 +18,7 @@
 //! at `[tuning] send_scan`, reads one from its start. What waits behind the
 //! head of a sequence its Stream holds end to end is kept by the head
 //! (`crate::sequence::Heads`), never claimed or read again, and handed over
-//! the moment the head moves, read by its place (`super::handing`). Until
+//! the moment the head moves, read once under its claim (`super::handing`). Until
 //! 2026-12-05 every Stream that ended read every queue from its start, and
 //! 2,000 files of a Receive Location going one at a time cost 5.6 to 6.6 ms
 //! of processor time each with Xmip Storage in memory, against 0.8 ms side
@@ -27,7 +27,6 @@
 
 use std::collections::HashSet;
 
-use persist::storage::Held;
 use route::Subscriber;
 use schedule::due::Due;
 use xcore::clock::{between, nanos};
@@ -182,11 +181,7 @@ fn scanning(
                 // Its retry is not due: nothing claims it.
                 waits.wakes_at(asked.saturating_add(nanos(left)));
             } else {
-                let entry = Entry {
-                    held,
-                    steps: steps.clone(),
-                    due: reading.took(),
-                };
+                let entry = Entry::read(&held, steps.clone(), reading.took());
                 let met = (Some((read, began)), false);
                 match offer(runtime, (to, queue), entry, met, found) {
                     Some(mut ahead) => heads.append(&mut ahead),
@@ -201,21 +196,50 @@ fn scanning(
         }
     };
     if !heads.is_empty() {
-        step.watch.wait_on(&heads, queue);
+        step.wait_on_remote(&heads, queue);
     }
     went
 }
 
-/// One entry of a queue to offer: as read, what finding it took, and the
-/// read of its page where one was asked for it. Its body is moved on to its
-/// send, never copied.
+/// A queue entry offered for admission. A hand-over needs only the bounded
+/// identifiers already kept by its head; the entry itself is read under
+/// its claim, including its current identity and due time.
 pub(super) struct Entry {
-    pub(super) held: Held,
+    pub(super) id: xcore::JourneyId,
+    pub(super) at: (u64, u64),
+    pub(super) queued: Option<Queued>,
+    pub(super) since: i64,
     pub(super) steps: Steps,
     pub(super) due: Option<std::time::Duration>,
 }
 
-/// `entry`, due and not failed, offered to be sent from `queue`, bound for
+impl Entry {
+    fn read(held: &persist::storage::Held, steps: Steps, due: Option<std::time::Duration>) -> Self {
+        Self {
+            id: held.hold.journey,
+            at: (held.due_at(), held.sequence),
+            queued: Queued::of(held)
+                .ok()
+                .filter(|queued| !queued.places.is_empty()),
+            since: crate::pressure::since(held),
+            steps,
+            due,
+        }
+    }
+
+    pub(super) fn handed(queued: Queued) -> Self {
+        Self {
+            id: queued.journey,
+            at: queued.at,
+            since: queued.since,
+            queued: Some(queued),
+            steps: Steps::default(),
+            due: None,
+        }
+    }
+}
+
+/// `entry`, offered to be sent from `queue`, bound for
 /// `to`: passed where this node sends it already or claimed it in a
 /// Publication not yet handed to its send step, is claiming it, passed it
 /// over, or — where `read` says, the scan's read under way — settled it
@@ -234,14 +258,15 @@ pub(super) fn offer(
     found: &mut Vec<Ready>,
 ) -> Option<Positions> {
     let step = runtime.send;
-    let Entry { held, steps, due } = entry;
-    let id = held.hold.journey;
-    let at = (held.due_at(), held.sequence);
-    let place = (id, held.sequence);
-    // Its Stream's places in sequences, where it holds any.
-    let queued = Queued::of(&held)
-        .ok()
-        .filter(|queued| !queued.places.is_empty());
+    let Entry {
+        id,
+        at,
+        queued,
+        since,
+        steps,
+        due,
+    } = entry;
+    let place = (id, at.1);
     // In a send here, or to be handed to one — where it is kept as met, so
     // a pass that lets it go knows its place, and one handed over by the
     // step's heads is ended with that send — taken, passed over, or settled
@@ -318,7 +343,7 @@ pub(super) fn offer(
         if let Some(queued) = &queued {
             step.ended(queue, queued, TakenUp::Back);
         }
-        step.starve(queue, Some((lane, crate::pressure::since(&held))));
+        step.starve(queue, Some((lane, since)));
         return None;
     }
     step.lock().taking.insert(id, lane);
@@ -331,7 +356,6 @@ pub(super) fn offer(
             at,
             kept: queued,
         },
-        body: held.hold.body,
         steps,
     };
     if let Some(due) = due {

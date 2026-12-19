@@ -21,7 +21,6 @@
 //! it stayed owned here and every read passed it over until the node
 //! restarted.
 
-use persist::storage::Held;
 use xcore::JourneyId;
 
 use super::quantum::Quantum;
@@ -56,12 +55,6 @@ pub(super) struct Owning<'a> {
 }
 
 impl Owning<'_> {
-    /// The guard of a turn of `queued`.
-    pub(super) fn of(mut self, queued: Queued) -> Self {
-        self.queued = Some(queued);
-        self
-    }
-
     /// The turn ended by its own word, `done` where it was written.
     pub(super) fn ended(mut self, done: bool) {
         self.ended = Some(done);
@@ -78,6 +71,7 @@ impl Drop for Owning<'_> {
             self.journey,
             self.at,
             (self.ended == Some(true), self.since),
+            self.queued.as_ref(),
         );
         if self.ended.is_none() {
             self.step
@@ -87,21 +81,30 @@ impl Drop for Owning<'_> {
 }
 
 impl WorkStep {
+    pub(crate) fn peak_share(&self) -> f64 {
+        let mut state = self.lock();
+        let current = state.owned.len();
+        let held = std::mem::replace(&mut state.peak, current).max(current);
+        held as f64 / self.limits.most.max(1) as f64
+    }
+
     /// The Journey of `held`, of the Work Process at `at`, admitted for a
     /// turn where the pool, and that Work Process's `share` of it, has a
     /// place; where none has, since when it waits is kept for its pressure.
-    pub(super) fn admit(&self, held: &Held, at: usize, share: usize) -> Admitted<'_> {
-        let journey = held.hold.journey;
+    pub(super) fn admit(&self, queued: &Queued, at: usize, share: usize) -> Admitted<'_> {
+        let journey = queued.journey;
         let mut state = self.lock();
         if state.owned.contains(&journey) {
             return Admitted::Held;
         }
         let full = state.owned.len() >= self.limits.most.max(1);
         if full || state.readings[at].held >= share {
-            state.readings[at].waiting = Some(crate::pressure::since(held));
+            state.readings[at].waiting = Some(queued.since);
             return Admitted::Full;
         }
         state.owned.insert(journey);
+        state.peak = state.peak.max(state.owned.len());
+        state.local.hold(&queued.places);
         state.readings[at].held += 1;
         Admitted::Turn(Owning {
             step: self,
@@ -109,7 +112,7 @@ impl WorkStep {
             at,
             since: state.written,
             ended: None,
-            queued: None,
+            queued: Some(queued.clone()),
         })
     }
 
@@ -117,9 +120,16 @@ impl WorkStep {
     /// `done` where it was written, admitted since this node had written
     /// `since` turns; its place freed, so every reading that waited for one
     /// reads on.
-    fn disown(&self, journey: JourneyId, at: usize, (done, since): (bool, u64)) {
+    fn disown(
+        &self,
+        journey: JourneyId,
+        at: usize,
+        (done, since): (bool, u64),
+        queued: Option<&Queued>,
+    ) {
         let mut state = self.lock();
         state.owned.remove(&journey);
+        let recheck = queued.map_or_else(Vec::new, |queued| state.local.release(&queued.places));
         let reading = &mut state.readings[at];
         reading.held = reading.held.saturating_sub(1);
         if done {
@@ -137,6 +147,7 @@ impl WorkStep {
         }
         state.freed();
         drop(state);
+        self.recheck(&recheck);
         self.wake.notify_all();
     }
 
@@ -232,7 +243,6 @@ mod tests {
     use std::time::Duration;
 
     use persist::fixture::Memory;
-    use persist::storage::Hold;
     use persist::storage::{Embedded, XmipStorage};
     use secret::KekName;
 
@@ -296,17 +306,12 @@ mod tests {
     }
 
     /// The Message of the Journey `id`, held at `held_unix_nanos`.
-    fn held(id: u128, held_unix_nanos: u64) -> Held {
-        Held {
-            sequence: 0,
-            hold: Hold {
-                queue: 1,
-                journey: JourneyId::new(id),
-                body: Vec::new(),
-            },
-            held_unix_nanos,
-            failed: false,
-            due_unix_nanos: None,
+    fn held(id: u128, held_unix_nanos: u64) -> Queued {
+        Queued {
+            journey: JourneyId::new(id),
+            at: (0, 0),
+            since: i64::try_from(held_unix_nanos).expect("a timestamp"),
+            places: Vec::new(),
         }
     }
 

@@ -16,6 +16,8 @@ pub struct Queued {
     pub journey: JourneyId,
     /// Its due time as the index keeps it, and its place in its queue.
     pub at: (u64, u64),
+    /// When it began waiting for admission, in Storage clock nanoseconds.
+    pub since: i64,
     pub places: Vec<(u128, u128)>,
 }
 
@@ -28,6 +30,7 @@ impl Queued {
         Ok(Self {
             journey: held.hold.journey,
             at: (held.due_at(), held.sequence),
+            since: crate::pressure::since(held),
             places: Kept::read(&held.hold.body)?.places,
         })
     }

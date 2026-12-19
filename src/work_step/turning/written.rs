@@ -19,7 +19,7 @@
 
 use journey::{Journey, JourneyState};
 use persist::storage::{
-    Claim, Failure, HandOn, Held, Hop, InstanceKey, InstanceRecord, InstanceWrite, Step, Turn, Wait,
+    Claim, Failure, HandOn, Hop, InstanceKey, InstanceRecord, InstanceWrite, Step, Turn, Wait,
 };
 use process::{Handled, Handling, Instance, Outcome, form};
 use xcore::told::told;
@@ -49,11 +49,12 @@ impl Taking<'_> {
         let mut journey: Journey = work.journey;
         journey.current_work_process = Some(self.running.name.clone());
         let failed = matches!(ended, Some(Outcome::Failed { .. }));
-        let made = if failed {
+        let mut made = if failed {
             Made::default()
         } else {
             std::mem::take(&mut self.made)
         };
+        self.published.append(&mut made.pickups);
         let mut hand_on = hand_on(&self.claim, &journey, made);
         // The turn is a step its Message took, kept as its hop on this node
         // (open problem 445).
@@ -130,6 +131,11 @@ impl Taking<'_> {
         Turn {
             hand_on,
             instances: vec![InstanceWrite {
+                life: Some(crate::work_step::lifecycle::of(
+                    self.running,
+                    &instance,
+                    false,
+                )),
                 record: InstanceRecord {
                     instance: instance_id,
                     work_process: self.running.name.clone(),
@@ -231,11 +237,11 @@ fn failed(
 pub(super) fn panicked(
     runtime: &Runtime<'_>,
     running: &Running,
-    (held, claim): (&Held, &Claim),
+    (id, claim): (xcore::JourneyId, &Claim),
     said: &str,
 ) -> Turned {
     let why = format!("its turn panicked: {said}");
-    let read = runtime.storage.read_journey(held.hold.journey);
+    let read = runtime.storage.read_journey(id);
     let journey = match read {
         Ok(Some(record)) => Journey::from_record(&record.body).map_err(|e| e.to_string()),
         Ok(None) => Err("the Ledger holds no such Journey".to_string()),
@@ -255,6 +261,6 @@ pub(super) fn panicked(
     Turned::Unwritten(format!(
         "{}: the Journey {}: {why}, and it was not written Failed ({unread}); \
          its claim given back",
-        running.name, held.hold.journey
+        running.name, id
     ))
 }

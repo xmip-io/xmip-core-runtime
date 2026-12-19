@@ -69,7 +69,15 @@ pub fn may_go(
 /// # Errors
 /// Xmip Storage did not answer, in words.
 pub fn heads(storage: &dyn XmipStorage, queue: u128, member: u128) -> Result<bool, String> {
-    Ok(matches!(stands(storage, queue, member)?, Stands::Heads(_)))
+    match stands(storage, queue, member)? {
+        Stands::Heads(moving) => {
+            if let Some(moving) = moving {
+                moving.wait().map_err(|why| why.to_string())?;
+            }
+            Ok(true)
+        }
+        Stands::Behind(_) => Ok(false),
+    }
 }
 
 /// Where the head of the sequence `queue` stands, where `member` does not
@@ -96,10 +104,10 @@ pub fn waits_on(
 /// # Errors
 /// Xmip Storage did not answer, in words.
 pub fn stands(storage: &dyn XmipStorage, queue: u128, member: u128) -> Result<Stands, String> {
-    if headed().contains(&(queue, member)) {
-        return Ok(Stands::Heads(None));
+    if let Some(proof) = headed().get(&(queue, member)) {
+        return Ok(proof);
     }
-    Ok(read_head(storage, queue)?.stands(queue, member))
+    Ok(read_with(storage, queue, 2)?.stands(queue, member))
 }
 
 /// The head of a sequence as read: who holds its first place, whether it
@@ -108,6 +116,7 @@ pub fn stands(storage: &dyn XmipStorage, queue: u128, member: u128) -> Result<St
 #[derive(Clone, Debug)]
 pub struct HeadRead {
     first: Option<u128>,
+    second: Option<u128>,
     holds: bool,
     at: Position,
     moving: Option<Durable>,
@@ -118,17 +127,30 @@ pub struct HeadRead {
 /// # Errors
 /// Xmip Storage did not answer, in words.
 pub fn read_head(storage: &dyn XmipStorage, queue: u128) -> Result<HeadRead, String> {
-    let read = storage.read_head(queue, 1).map_err(|why| why.to_string())?;
-    let page = &read.held;
-    Ok(HeadRead {
-        first: page.held.first().map(|first| first.hold.journey.value()),
-        holds: page.count != 0,
-        at: Position {
-            watched: Watched::Head(queue),
-            at: page.next.saturating_sub(page.count),
-        },
-        moving: read.moving,
-    })
+    read_with(storage, queue, 1)
+}
+
+fn read_with(storage: &dyn XmipStorage, queue: u128, most: u32) -> Result<HeadRead, String> {
+    let read = storage
+        .read_head(queue, most)
+        .map_err(|why| why.to_string())?;
+    Ok(HeadRead::of(queue, read))
+}
+
+impl HeadRead {
+    pub(super) fn of(queue: u128, read: persist::storage::Head) -> Self {
+        let page = &read.held;
+        Self {
+            first: page.held.first().map(|first| first.hold.journey.value()),
+            second: page.held.get(1).map(|second| second.hold.journey.value()),
+            holds: page.count != 0,
+            at: Position {
+                watched: Watched::Head(queue),
+                at: page.next.saturating_sub(page.count),
+            },
+            moving: read.moving,
+        }
+    }
 }
 
 impl HeadRead {
@@ -150,29 +172,35 @@ impl HeadRead {
     ///
     /// A page that reads nothing while the queue still holds places is no
     /// head: only an empty queue is (corrected 2026-10-27; an empty page read
-    /// mid-write let a Message overtake under load). Only a place seen at
-    /// the head is remembered, and only once the write that let it head is
-    /// durable: an empty queue says nothing of a place taken later, and a
-    /// head a crash could still move back is no head this process knows
-    /// (2026-11-15).
+    /// mid-write let a Message overtake under load). A place seen heading
+    /// retains its disk barrier. A Behind position is a one-use wait hint,
+    /// never permission to proceed. An empty queue proves nothing for later.
     #[must_use]
     pub fn stands(&self, queue: u128, member: u128) -> Stands {
-        match self.first {
-            Some(first) if first == member => {
-                if self.moving.is_none() {
-                    headed().remember((queue, member));
-                }
-                Stands::Heads(self.moving.clone())
-            }
+        let standing = match self.first {
+            Some(first) if first == member => Stands::Heads(self.moving.clone()),
             Some(_) => Stands::Behind(self.at),
             None if self.holds => Stands::Behind(self.at),
             None => Stands::Heads(self.moving.clone()),
+        };
+        if self.first.is_some() || self.holds {
+            let observed = match &standing {
+                Stands::Heads(moving) => Observed::Heads(moving.clone()),
+                Stands::Behind(at) => Observed::Behind {
+                    at: Some(*at),
+                    next_to: (self.second == Some(member))
+                        .then_some(self.first)
+                        .flatten(),
+                },
+            };
+            headed().remember((queue, member), observed);
         }
+        standing
     }
 }
 
 /// Each sequence the Message of `journey` holds a place in and does not
-/// head ([`held_by`]), with where its head stands as read now: what it
+/// head ([`held_by`]), with where its head was last read: what it
 /// waits on, taken up the moment any node moves one (open problem 46,
 /// 2026-11-12). None where it heads them all.
 ///
@@ -181,7 +209,11 @@ impl HeadRead {
 pub fn behind(storage: &dyn XmipStorage, journey: &Journey) -> Result<Vec<Position>, String> {
     let mut behind = Vec::new();
     for (queue, holder) in held_by(journey) {
-        behind.extend(waits_on(storage, queue, holder)?);
+        let observed = headed().take_wait(&(queue, holder));
+        behind.extend(match observed {
+            Some(position) => Some(position),
+            None => waits_on(storage, queue, holder)?,
+        });
     }
     Ok(behind)
 }
@@ -203,46 +235,87 @@ pub fn stream_heads(storage: &dyn XmipStorage, journey: &Journey) -> Result<bool
     Ok(true)
 }
 
-/// What this process has seen head its sequence, the write that let it
-/// head durable. A place that heads a sequence heads it until it is let
+/// What this process has seen head its sequence, carrying the disk barrier
+/// until it succeeds. A failed barrier evicts the proof. A place heads until it is let
 /// go, and nothing asks of a place once it is let go — its Stream or its
 /// Journey has ended — so what is remembered here is never wrong, and a
 /// Stream's later steps on this node ask the Ledger nothing (the owner,
 /// 2026-10-22: a Receive Location's own sequence costs as little as the
 /// Location can make it, never the cluster-wide promise).
-struct Headed(std::sync::Mutex<std::collections::HashSet<(u128, u128)>>);
+struct Headed(std::sync::Mutex<std::collections::HashMap<(u128, u128), Observed>>);
+
+enum Observed {
+    Heads(Option<Durable>),
+    // Both are one-use wait hints, never authorization to proceed.
+    Behind {
+        at: Option<Position>,
+        next_to: Option<u128>,
+    },
+}
 
 /// The most places remembered at once; the oldest are forgotten together.
 const REMEMBERED: usize = 65_536;
 
 impl Headed {
-    fn contains(&self, place: &(u128, u128)) -> bool {
-        self.lock().contains(place)
+    fn get(&self, place: &(u128, u128)) -> Option<Stands> {
+        let mut known = self.lock();
+        let Observed::Heads(moving) = known.get_mut(place)? else {
+            return None;
+        };
+        let proof = match moving.as_ref().and_then(Durable::told) {
+            Some(false) => {
+                known.remove(place);
+                None
+            }
+            Some(true) => {
+                *moving = None;
+                Some(Stands::Heads(None))
+            }
+            None => Some(Stands::Heads(moving.clone())),
+        };
+        drop(known);
+        proof
     }
 
-    fn remember(&self, place: (u128, u128)) {
+    fn take_wait(&self, place: &(u128, u128)) -> Option<Position> {
+        match self.lock().get_mut(place) {
+            Some(Observed::Behind { at, .. }) => at.take(),
+            _ => None,
+        }
+    }
+
+    fn remember(&self, place: (u128, u128), standing: Observed) {
         let mut known = self.lock();
         if known.len() >= REMEMBERED {
             known.clear();
         }
-        known.insert(place);
+        known.insert(place, standing);
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<(u128, u128)>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<(u128, u128), Observed>> {
         self.0.locked()
     }
 }
 
-/// Whether this process saw `member` head the sequence `queue`, the write
-/// that let it head durable: it heads it until it is let go, and nothing
+/// Who `member` was observed immediately behind. Used only to wait beside
+/// that local send; its eventual send still checks the head and disk barrier.
+pub(crate) fn seen_next_to(queue: u128, member: u128) -> Option<u128> {
+    match headed().lock().get_mut(&(queue, member)) {
+        Some(Observed::Behind { next_to, .. }) => next_to.take(),
+        _ => None,
+    }
+}
+
+/// Whether this process saw `member` head the sequence `queue`, its disk
+/// barrier retained where pending: it heads until let go, and nothing
 /// waits on a place let go — as [`stands`] reads it before the Ledger.
 pub(super) fn seen_heading(queue: u128, member: u128) -> bool {
-    headed().contains(&(queue, member))
+    headed().get(&(queue, member)).is_some()
 }
 
 fn headed() -> &'static Headed {
     static HEADED: std::sync::LazyLock<Headed> = std::sync::LazyLock::new(|| {
-        Headed(std::sync::Mutex::new(std::collections::HashSet::new()))
+        Headed(std::sync::Mutex::new(std::collections::HashMap::new()))
     });
     &HEADED
 }

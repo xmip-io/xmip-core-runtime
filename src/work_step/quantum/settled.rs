@@ -3,10 +3,8 @@
 //! it ended as told, its place given back, and what waits behind it in
 //! either step let go on where it ended what a Stream held a sequence for.
 
-use persist::storage::{Held, Watched};
-use xcore::lock::Locked;
+use persist::storage::Watched;
 
-use super::queued;
 use crate::message_path::Runtime;
 use crate::pickup::Pickup;
 use crate::pool::Pool;
@@ -21,10 +19,10 @@ pub(super) fn take<'env>(
     pool: &Pool<'_, 'env>,
     on: (&'env Runtime<'env>, &'env Pickup),
     running: (&'env Running, usize),
-    (held, owning): (Held, Owning<'env>),
+    (queued, owning): (Queued, Owning<'env>),
 ) {
     pool.run(Box::new(move || {
-        settled(on, running, (&held, owning));
+        settled(on, running, (&queued, owning));
     }));
 }
 
@@ -33,20 +31,19 @@ pub(super) fn take<'env>(
 pub(super) fn settled(
     (runtime, pickup): (&Runtime<'_>, &Pickup),
     (running, at): (&Running, usize),
-    (held, owning): (&Held, Owning<'_>),
+    (queued, owning): (&Queued, Owning<'_>),
 ) {
     let step = runtime.work;
-    let turned = turn(runtime, pickup, running, held);
+    let turned = turn(runtime, pickup, running, queued);
     match &turned {
         Turned::Failed(why) => step.failed(&format!("{}: {why}", running.name)),
         Turned::Unwritten(why) => step.failed(why),
         // What it waits on, waited on: its queue read the moment any node
         // moves one (open problem 46, 2026-11-12).
-        Turned::Waits { on, .. } if !on.is_empty() => step.watch.wait_on(on, running.queue),
+        Turned::Waits { on, .. } if !on.is_empty() => step.wait_on(on, at, Some(queued)),
         _ => {}
     }
-    let queued = queued(held);
-    step.took(at, &queued, &turned);
+    step.took(at, queued, &turned);
     let done = matches!(turned, Turned::Done);
     owning.ended(done);
     // A turn may have ended what a Stream held a sequence for: what waits
@@ -69,15 +66,14 @@ impl WorkStep {
             })
         };
         let taken = match turned {
-            Turned::Done | Turned::Failed(_) => Some(TakenUp::Gone),
+            Turned::Done | Turned::Gone | Turned::Failed(_) => Some(TakenUp::Gone),
             Turned::Waits { on, .. } if behind_a_kept_head(on) => Some(TakenUp::Back),
             Turned::Waits { .. } | Turned::Unwritten(_) => None,
         };
         match taken {
             Some(_) if queued.places.is_empty() => {}
             Some(how) => {
-                self.heads[at].locked().ended(queued, how);
-                self.lock().readings[at].hand();
+                self.lock().readings[at].ended(queued.clone(), how);
             }
             None => self.lock().readings[at].park(queued.clone()),
         }

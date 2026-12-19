@@ -28,6 +28,8 @@ use xcore::JourneyId;
 
 use super::SendStep;
 
+mod window;
+
 /// The oldest failed Messages of one Send Port the node keeps and its
 /// publication carries, where `[tuning] failed_window` does not say: a
 /// hundred; the rest are read from Xmip Storage a page at a time
@@ -39,6 +41,11 @@ pub const FAILED_WINDOW: usize = 100;
 pub struct PortFigures {
     /// Messages sent since the node started: written Completed.
     pub sent: u64,
+    /// Successful transport Stream deliveries, including a delivery retried after
+    /// its hand-on could not be written. Independent of completed Messages.
+    pub sent_streams: u64,
+    /// Payload bytes of completed sends, excluding retries and framing.
+    pub sent_bytes: u64,
     /// Messages whose every Send Location failed its tries since the node
     /// started: written Failed.
     pub failed: u64,
@@ -380,19 +387,6 @@ pub(super) struct Window {
     /// stand, nothing failed there or left it since.
     read_at: Option<(u64, u64)>,
     oldest: Vec<FailedMessage>,
-}
-
-impl Window {
-    /// Whether this was read after `other`: the index's next place, and
-    /// how many ever left it — its next place less its count — only grow,
-    /// so a later read has both at least as far, and one of them further.
-    fn after(&self, other: &Self) -> bool {
-        let (Some(this), Some(that)) = (self.read_at, other.read_at) else {
-            return false;
-        };
-        let left = |(next, count): (u64, u64)| next.saturating_sub(count);
-        this != that && this.0 >= that.0 && left(this) >= left(that)
-    }
 }
 
 #[cfg(test)]

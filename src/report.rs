@@ -168,7 +168,7 @@ struct Opening {
     directory: String,
     /// A publication the surface holds, as its file says it, a node's own
     /// or its cluster's: what the nodes attempted across the firewall, set
-    /// beside the crossings by the Firewall & Proxy Report; none counted where
+    /// beside the crossings by the Permission, Firewall & Proxy Report; none counted where
     /// none.
     #[serde(default)]
     publication: Option<String>,

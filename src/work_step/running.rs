@@ -203,20 +203,9 @@ impl Running {
         journey: u128,
         keys: &[(u32, String)],
     ) -> Result<(u128, Option<InstanceRecord>), String> {
-        for key in keys {
-            let found = storage
-                .read_instance_key(self.correlation(key))
-                .map_err(|why| why.to_string())?;
-            if let Some(instance) = found {
-                let record = storage
-                    .read_instance(instance)
-                    .map_err(|why| why.to_string())?;
-                return Ok((instance, record));
-            }
-        }
-        let record = storage
-            .read_instance(journey)
-            .map_err(|why| why.to_string())?;
-        Ok((journey, record))
+        let correlations: Vec<u128> = keys.iter().map(|key| self.correlation(key)).collect();
+        storage
+            .read_instance_for(&correlations, journey)
+            .map_err(|why| why.to_string())
     }
 }

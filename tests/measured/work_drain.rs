@@ -9,10 +9,15 @@
 //! takes once the one ahead of it is done — the fastest of five drains under
 //! a millisecond. Until 2026-11-22 each Message of a sequence waited for a
 //! pass of the whole queue, every entry in it claimed and given back.
+//! An ordered drain follows each client's final Instance notification, then
+//! joins the workers and checks every Journey. This avoids an observer
+//! competing with each serialized turn for database reads and wake-ups.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use journey::JourneyState;
+use persist::storage::{Position, Waiter, Watched};
 use xcore::JourneyId;
 use xcore::latency::spread;
 use xmip_core_runtime::ledger::CHUNK;
@@ -47,19 +52,46 @@ fn drained(clients: u32) -> Duration {
                 carried_through((works, pickup), &gate, "Absorb", (&who, &text))
             })
             .collect();
-        let completed =
-            |id: JourneyId| journey(beneath.as_ref(), id).state == JourneyState::Completed;
         let began = Instant::now();
         turning(works, pickup, || {
             let deadline = began + PATIENCE;
-            for id in &ids {
-                while !completed(*id) {
-                    assert!(Instant::now() < deadline, "the backlog never drained");
-                    std::thread::yield_now();
+            // Absorb has no Correlation: each Journey starts its own Instance.
+            // Independent sequences retain the original completion-read control.
+            if clients == COUNT {
+                for id in &ids {
+                    while journey(beneath.as_ref(), *id).state != JourneyState::Completed {
+                        assert!(Instant::now() < deadline, "the backlog never drained");
+                        std::thread::yield_now();
+                    }
+                }
+                return;
+            }
+            let waiter = Arc::new(Waiter::default());
+            let mut pending: Vec<Position> = ids
+                .iter()
+                .rev()
+                .take(usize::try_from(clients).expect("clients"))
+                .map(|id| Position {
+                    watched: Watched::Instance(id.value()),
+                    at: 0,
+                })
+                .collect();
+            while !pending.is_empty() {
+                let within = deadline.saturating_duration_since(Instant::now());
+                assert!(!within.is_zero(), "the backlog never drained");
+                let moved = beneath
+                    .wait_queues(&pending, (within, 0), &waiter)
+                    .expect("the final Instances written");
+                for one in moved {
+                    pending.retain(|position| position.watched != one.position.watched);
                 }
             }
         });
-        began.elapsed()
+        let took = began.elapsed();
+        for id in ids {
+            assert_eq!(journey(beneath.as_ref(), id).state, JourneyState::Completed);
+        }
+        took
     })
 }
 

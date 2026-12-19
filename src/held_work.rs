@@ -154,7 +154,7 @@ pub fn pick_up(runtime: &Runtime<'_>, pickup: &Pickup, released: &Released) -> R
             return not_moved(error.to_string());
         }
     }
-    pickup.moved(released);
+    pickup.moved(released, Some(work.payload_bytes()));
     if sent_here {
         step.hand(Departure {
             progress: Progress::of(work.journey.attempts),

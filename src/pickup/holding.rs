@@ -17,20 +17,28 @@ pub struct Holding {
     holds: Vec<Hold>,
     held: Vec<(usize, String)>,
     picked: Vec<usize>,
+    payload_bytes: Option<u64>,
 }
 
 impl Holding {
+    /// Attribute actual Message payload length without reading or buffering its body.
+    #[must_use]
+    pub fn measured(mut self, bytes: u64) -> Self {
+        self.payload_bytes = Some(bytes);
+        self
+    }
+
     /// What the Publication keeps, one per Message held.
     #[must_use]
     pub fn holds(&self) -> &[Hold] {
         &self.holds
     }
 
-    /// What the Publication keeps, moved out where nothing counts them
-    /// after: never copied.
+    /// What the Publication keeps, moved out while retaining its pickup
+    /// bookkeeping for the acknowledgement after the write succeeds.
     #[must_use]
-    pub fn into_holds(self) -> Vec<Hold> {
-        self.holds
+    pub fn take_holds(&mut self) -> Vec<Hold> {
+        std::mem::take(&mut self.holds)
     }
 
     /// Of the Journeys a Publication `opened`, those whose Message no
@@ -108,7 +116,12 @@ impl Pickup {
     pub fn published(&self, holding: &Holding) {
         let mut state = self.lock();
         for index in &holding.picked {
-            state.entries[*index].picked_up += 1;
+            let entry = &mut state.entries[*index];
+            entry.picked_up += 1;
+            entry.payload_bytes = entry
+                .payload_bytes
+                .zip(holding.payload_bytes)
+                .map(|(before, bytes)| before.saturating_add(bytes));
         }
         let mut woken = false;
         for (index, _) in &holding.held {

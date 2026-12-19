@@ -114,6 +114,7 @@ mod drawn;
 mod pressed;
 mod staged;
 mod stopped;
+mod traffic;
 
 use crate::{capability_registry::Load, pickup::PUBLISHED, send_step::PortFigures};
 use drawn::{Seen, counts, drawn};
@@ -287,6 +288,9 @@ impl Running {
         for instances in self.work.published() {
             snapshot.record_work_process_instances(instances);
         }
+        for population in self.populations.published() {
+            snapshot.record_process_population(population);
+        }
         // What it attempted across the firewall (`crate::crossed`).
         for crossing in self.send.crossed().published() {
             snapshot.record_crossing(crossing);
@@ -319,12 +323,21 @@ impl Running {
         let node = self.location();
         let mut transports: Vec<(String, String)> = Vec::new();
         let mut delivered: Vec<(String, String)> = Vec::new();
+        let mut external = Vec::new();
         for (stage, beneath, configured, _) in &self.locations {
             let at = format!("{node}/{beneath}");
             let Some((_, endpoint)) = draw::endpoint(&at) else {
                 continue;
             };
             let endpoint = endpoint.name();
+            if let Some(peer) = &configured.external_peer {
+                external.push(observe::topology::party::External {
+                    stage: *stage,
+                    endpoint: endpoint.clone(),
+                    name: peer.name.clone(),
+                    label: peer.label(),
+                });
+            }
             let party = self
                 .delivered
                 .iter()
@@ -342,11 +355,16 @@ impl Running {
             bound: &self.bound,
             copied: &copied,
             transports: &transports,
+            external: &external,
             delivered: &delivered,
             roles: &self.roles,
             standing: self.storage.elected(),
         };
         let mut topology = drawn(&self.cluster, &self.node, &snapshot, seen);
+        if let Some(local) = topology.nodes.iter_mut().find(|item| item.scope == node) {
+            local.load = self.peak_load();
+        }
+        traffic::incoming(&mut topology, &self.tally.placed_traffic());
         window.state(&mut topology, &snapshot);
         Publication::whole(source, &self.location(), &snapshot)
             .with_topology(Some(topology))
@@ -402,6 +420,7 @@ mod tests {
         };
         let figures = PortFigures {
             sent: 1,
+            sent_bytes: 8192,
             failed: 1,
             ..PortFigures::default()
         };
@@ -431,6 +450,16 @@ mod tests {
             let measured = snapshot.measure(&node, counted).expect("counted");
             assert_eq!(measured.value, 1, "{counted:?} at the node");
         }
+        let sent = Stage::Send
+            .begins(&node)
+            .iter()
+            .filter_map(|scope| snapshot.measure(scope, Counted::Bytes))
+            .map(|count| count.value)
+            .sum::<u64>();
+        assert_eq!(
+            sent, 8192,
+            "payload bytes are counted once at the Send Port"
+        );
     }
 
     /// ADR-0027, amendment 2026-12-09: what a Receive Location took is
@@ -500,6 +529,7 @@ mod tests {
 
     fn configured(name: &str) -> configure::ConfiguredLocation {
         configure::ConfiguredLocation {
+            external_peer: None,
             name: name.to_string(),
             start: true,
             address: "out".to_string(),
@@ -726,8 +756,8 @@ mod tests {
 
     /// What the node counted at `second`, receiving over `In` and sending
     /// through the Port `Out`, drawn as it publishes itself: `received`
-    /// Streams routed, and `sent` Messages.
-    fn drawn_at(second: i64, received: u64, sent: u64) -> (Topology, Snapshot) {
+    /// incoming Streams and `sent` Messages batched into `sent_streams` Streams.
+    fn drawn_at(second: i64, received: u64, sent: u64, sent_streams: u64) -> (Topology, Snapshot) {
         let cluster = configure::fixture::test_cluster();
         let (name, node) = (&cluster.node(0).name, cluster.node_scope(0));
         let locations = [at(Stage::Receive, "In"), at(Stage::Send, "Out")];
@@ -750,6 +780,7 @@ mod tests {
         };
         let figures = PortFigures {
             sent,
+            sent_streams,
             ..PortFigures::default()
         };
         for (scope, counted, value) in counts(
@@ -784,9 +815,9 @@ mod tests {
     fn what_the_node_counted_moves_its_drawing_over_the_window_its_publisher_keeps() {
         let name = configure::fixture::test_cluster().node(0).name.clone();
         let mut window = Window::new();
-        let (mut first, snapshot) = drawn_at(0, 0, 0);
+        let (mut first, snapshot) = drawn_at(0, 0, 0, 0);
         window.state(&mut first, &snapshot);
-        let (mut later, snapshot) = drawn_at(2, 8, 4);
+        let (mut later, snapshot) = drawn_at(2, 8, 6, 4);
         let still = later.clone();
         window.state(&mut later, &snapshot);
 
@@ -820,7 +851,7 @@ mod tests {
             Some(4.0),
             "eight received in two seconds"
         );
-        assert_eq!(rate(&later, &out), Some(2.0), "four sent through Out");
+        assert_eq!(rate(&later, &out), Some(2.0), "four Streams carry six Messages");
         assert_eq!(activity(&later, &format!("node/{name}")), Some(4.0));
         assert_eq!(rate(&still, &into), Some(0.0), "drawn, not yet stated");
         assert!(

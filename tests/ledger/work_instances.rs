@@ -72,9 +72,17 @@ fn an_order_loops_back_to_its_wait_counting_its_deliveries_in_its_own_values() {
     let broken = Arc::new(AtomicBool::new(false));
     working(&storage, running("PT1H", &broken), |on| {
         let (runtime, pickup, _) = on;
-        carried(on, "A-1001", 3);
+        let first_turn = carried(on, "A-1001", 3);
         turned(runtime, pickup);
         let ordered = the_instance(runtime);
+        let lifecycle = runtime
+            .work
+            .instances("InParts", 0)
+            .expect("listed")
+            .lifecycle
+            .expect("full population");
+        assert!(lifecycle.complete);
+        assert_eq!((lifecycle.active, lifecycle.waiting), (1, 1));
         assert_eq!(ordered.state, "waiting");
         assert_eq!(
             ordered.waits_for, "message or time",
@@ -105,6 +113,14 @@ fn an_order_loops_back_to_its_wait_counting_its_deliveries_in_its_own_values() {
         carried(on, "A-1001", 2);
         turned(runtime, pickup);
         let done = the_instance(runtime);
+        let lifecycle = runtime
+            .work
+            .instances("InParts", 0)
+            .expect("listed")
+            .lifecycle
+            .expect("completed population");
+        assert_eq!(lifecycle.active, 0);
+        assert_eq!(lifecycle.history[0].completed, 1);
         assert_eq!(done.state, "completed");
         assert_eq!(
             value(&done, "Delivered"),
@@ -119,8 +135,11 @@ fn an_order_loops_back_to_its_wait_counting_its_deliveries_in_its_own_values() {
         assert_eq!(done.started_unix_nanos, ordered.started_unix_nanos);
         assert_eq!(
             done.stopped_unix_nanos,
-            done.history.last().map(|entry| entry.at_unix_nanos),
-            "stopped at the last Message it handled"
+            storage
+                .read_instance(first_turn.value())
+                .expect("stored")
+                .map(|record| i64::try_from(record.updated_unix_nanos).expect("fits")),
+            "completion includes the finishing turn, stamped by Storage"
         );
         let path: Vec<(&str, &str)> = done
             .path
@@ -161,6 +180,13 @@ fn a_failed_turn_keeps_its_instance_for_an_operator_and_a_resume_takes_it_again_
         let first = carried(on, "A-1001", 1).to_string();
         turned(runtime, pickup);
         let failed = the_instance(runtime);
+        let lifecycle = runtime
+            .work
+            .instances("InParts", 0)
+            .expect("listed")
+            .lifecycle
+            .expect("suspended population");
+        assert_eq!((lifecycle.active, lifecycle.suspended), (1, 1));
         assert_eq!(
             (failed.state.as_str(), failed.code.as_str()),
             ("failed", "offline")

@@ -21,6 +21,14 @@ pub struct ReceivedWork {
     pub message: Message,
 }
 
+impl ReceivedWork {
+    /// The payload the transport carries: its first section, as departure
+    /// reads it, using metadata without loading any bytes.
+    pub(crate) fn payload_bytes(&self) -> u64 {
+        self.message.sections()[0].stream.length()
+    }
+}
+
 /// Metadata changed. The Stream did not.
 pub fn apply_assignment(
     ids: &dyn IdGenerator,

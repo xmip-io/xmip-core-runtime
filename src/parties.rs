@@ -133,7 +133,18 @@ fn built(written: &PartyIdentity, declared: &dyn Mechanisms) -> Result<Identity,
         })
     };
     Ok(match written.purpose {
-        Purpose::Receive => Identity::receiving(mechanism, value),
+        Purpose::Receive => Identity {
+            mechanism,
+            purpose: Purpose::Receive,
+            value: value.to_string(),
+            secret: written.secret.as_ref().map(|_| secret()).transpose()?,
+        },
+        Purpose::Both => Identity {
+            mechanism,
+            purpose: Purpose::Both,
+            value: value.to_string(),
+            secret: Some(secret()?),
+        },
         Purpose::Operate => Identity::operating(mechanism, value),
         Purpose::Process => Identity::processing(mechanism, value, secret()?),
         Purpose::Send => Identity::sending(mechanism, value, secret()?),

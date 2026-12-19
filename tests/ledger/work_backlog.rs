@@ -94,10 +94,12 @@ fn a_backlog_over_a_few_sequences_drains_claiming_each_message_once_in_its_order
         }
         let asked = |operation| failing.asked_times(operation);
         let before = (asked(Operation::Claim), asked(Operation::ReadJourney));
-        let heads_before = asked(Operation::ReadHeld);
+        let heads_before = asked(Operation::ReadHeld) + asked(Operation::ReadHeads);
+        let claimed_before = asked(Operation::ReadClaimed);
         let pages_before = asked(Operation::ReadDue);
         let completed =
             |id: &JourneyId| journey(beneath.as_ref(), *id).state == JourneyState::Completed;
+        failing.fail(Operation::ReadPlace, u32::MAX);
         turning(works, pickup, || {
             let deadline = Instant::now() + PATIENCE;
             let mut done = 0;
@@ -116,14 +118,19 @@ fn a_backlog_over_a_few_sequences_drains_claiming_each_message_once_in_its_order
                 std::thread::yield_now();
             }
         });
+        assert_eq!(asked(Operation::ReadPlace), 0, "no pre-claim place fetch");
         let count = ids.len() as u64;
         let claims = asked(Operation::Claim) - before.0;
         let read = asked(Operation::ReadJourney) - before.1;
-        let heads = asked(Operation::ReadHeld) - heads_before;
+        let claimed = asked(Operation::ReadClaimed) - claimed_before;
+        // Failing also counts a claimed read as each logical read it replaces.
+        // Its queue place is part of that request, never a separate round trip.
+        let heads =
+            asked(Operation::ReadHeld) + asked(Operation::ReadHeads) - heads_before - claimed;
         let pages = asked(Operation::ReadDue) - pages_before;
         eprintln!(
             "{count} Messages over {CLIENTS} sequences: {claims} claims, {read} Journeys read, \
-             {heads} heads read, {pages} pages of the queue read"
+             {heads} head requests, {pages} pages of the queue read"
         );
         // Each Message claimed and read once, as it heads its sequence; the
         // first of a sequence met before its head was read is taken up as
@@ -132,12 +139,15 @@ fn a_backlog_over_a_few_sequences_drains_claiming_each_message_once_in_its_order
         let most = count + 2 * sequences;
         assert!(claims <= most, "{claims} claims for {count} Messages");
         assert!(read <= most, "{read} Journeys read for {count} Messages");
-        // Each its sequence's head read as it is handed over, its entry read
-        // again then, and its head asked under its claim: three a Message,
-        // never a read a Message behind it.
         assert!(
-            heads <= 3 * most,
-            "{heads} heads and entries read for {count} Messages"
+            claimed >= count && claimed <= most,
+            "{claimed} combined reads"
+        );
+        // A hand-over reads its head; the cached proof avoids another under
+        // the claim. Allow initial contention, never a read per waiting Message.
+        assert!(
+            heads <= 2 * most,
+            "{heads} head requests for {count} Messages"
         );
         // The queue read once, and each sequence read on from where it was
         // cut: a few times its length over a page, never a pass a Message.

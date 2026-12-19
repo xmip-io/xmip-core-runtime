@@ -186,10 +186,4 @@ impl SendStep {
         let now = fresh.unwrap_or(was).min(lowered.unwrap_or(u64::MAX));
         state.fresh.insert(queue, now);
     }
-
-    /// The Message due at `at` in `queue`, passed by a read, let go of: read
-    /// again by the next read of its queue (`super::State::lower`).
-    pub(super) fn lower(&self, queue: u128, at: (u64, u64)) {
-        self.lock().lower(queue, at);
-    }
 }

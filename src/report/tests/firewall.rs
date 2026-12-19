@@ -1,4 +1,4 @@
-//! The Firewall & Proxy Report opened over a cluster's file: the firewall
+//! The Permission, Firewall & Proxy Report opened over a cluster's file: the firewall
 //! the file names read from beside it, every crossing of every node tried
 //! against it, and what the nodes attempted set beside them from the
 //! publication given.

@@ -43,6 +43,31 @@ fn is(storage: &dyn XmipStorage, id: xcore::JourneyId, state: JourneyState) -> b
 }
 
 #[test]
+fn a_dependent_read_that_panics_after_the_batched_claim_writes_the_journey_failed() {
+    let failing = Failing::over(memory());
+    let storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
+    let routes = routes_to(&["Absorb"]);
+    let runs = (counted_node(), vec![running("Absorb", ABSORB)]);
+    on_working_node(&storage, (CHUNK, &routes), runs, |works, pickup, gate| {
+        let id = carried_to((works, pickup), gate, "Absorb", "A");
+        failing.before(
+            Operation::ReadClaimed,
+            Box::new(|| panic!("a dependent read")),
+        );
+        let turned = turn_due(works, pickup);
+        let [Turned::Failed(why)] = turned.as_slice() else {
+            panic!("{turned:?}");
+        };
+        assert!(why.contains("a dependent read"), "{why}");
+        assert!(is(storage.as_ref(), id, JourneyState::Failed));
+        assert!(
+            free(storage.as_ref(), id),
+            "the successful claim was settled"
+        );
+    });
+}
+
+#[test]
 fn a_turn_whose_unit_panics_is_written_failed_with_what_it_said() {
     let storage = memory();
     let routes = routes_to(&["Calls"]);

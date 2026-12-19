@@ -57,6 +57,7 @@ pub(super) struct Seen<'a> {
     pub(super) bound: &'a [String],
     pub(super) copied: &'a [Follower],
     pub(super) transports: &'a [(String, String)],
+    pub(super) external: &'a [party::External],
     pub(super) delivered: &'a [(String, String)],
     pub(super) roles: &'a [NodeRole],
     pub(super) standing: Option<StorageStanding>,
@@ -89,11 +90,12 @@ pub(super) fn drawn(cluster: &str, node: &str, snapshot: &Snapshot, seen: Seen<'
     }
     topology.links.extend(crossed(node, seen.peers, seen.bound));
     topology.links.extend(copied(node, seen.copied));
-    party::facing(
+    party::facing_with(
         snapshot,
         &root,
         &names,
         (seen.transports, seen.delivered),
+        seen.external,
         &mut topology,
     );
     topology
@@ -133,6 +135,7 @@ fn routes(topology: &Topology, node: &str, routed: &[(String, String, u64)]) -> 
             progress: 0.0,
             attempts: 0,
             evidence: format!("from {location} → to {subscription}: {volume} routed"),
+            traffic: observe::topology::traffic::Traffic::default(),
             over: Vec::new(),
         })
         .collect()
@@ -143,7 +146,7 @@ fn routes(topology: &Topology, node: &str, routed: &[(String, String, u64)]) -> 
 /// *writes into* it — and to each that took a Journey on from it — it is
 /// *handed work* — publish → consume over Xmip Storage, carrying what it
 /// counted (ADR-0052, amendments 2026-11-11 and 2026-11-13). Only a node of
-/// `bound`, one the cluster's bindings place a Location on, is drawn: a
+/// `bound`, one the cluster's bindings place a Location or Work Process on, is drawn: a
 /// certificate of node standing naming any other — one an authority another
 /// cluster shares issued, a host name from an outside authority — draws
 /// nothing. A direction nothing crossed is not drawn.
@@ -170,6 +173,7 @@ fn crossed(node: &str, peers: &[Peered], bound: &[String]) -> Vec<TopologyLink> 
         latency_ms: 0.0,
         progress: 0.0,
         attempts: 0,
+        traffic: observe::topology::traffic::Traffic::default(),
         over: Vec::new(),
     };
     let configured = |peer: &String| peer != node && bound.contains(peer);
@@ -237,6 +241,7 @@ fn copied(node: &str, followers: &[Follower]) -> Vec<TopologyLink> {
                 latency_ms: 0.0,
                 progress: 0.0,
                 attempts: 0,
+                traffic: observe::topology::traffic::Traffic::default(),
                 over: Vec::new(),
             })
         })
@@ -285,8 +290,15 @@ pub(super) fn counts(
     let at = |stage: Stage| format!("{node}/{}", stage.configured().word());
     let mut counts = vec![
         (at(Stage::Receive), Counted::Streams, received),
+        (
+            at(Stage::Receive),
+            Counted::Messages,
+            outcomes.received_messages,
+        ),
+        (at(Stage::Receive), Counted::Bytes, outcomes.received_bytes),
         (at(Stage::Process), Counted::Journeys, unplaced),
         (at(Stage::Send), Counted::Messages, sent),
+        (at(Stage::Send), Counted::Streams, 0),
         (node.to_string(), Counted::Failed, failed),
     ];
     for (location, taken) in locations {
@@ -308,6 +320,8 @@ pub(super) fn counts(
     for (port, figures) in ports {
         let scope = artifact::beneath(node, ArtifactKind::SendPort, &port);
         counts.push((scope.clone(), Counted::Messages, figures.sent));
+        counts.push((scope.clone(), Counted::Streams, figures.sent_streams));
+        counts.push((scope.clone(), Counted::Bytes, figures.sent_bytes));
         counts.push((scope.clone(), Counted::Failed, figures.failed));
         if let Some(latency) = figures.latency_us {
             counts.push((scope.clone(), Counted::Latency, latency));
@@ -339,6 +353,42 @@ mod tests {
     }
 
     #[test]
+    fn streams_and_messages_remain_independent_at_both_stages() {
+        let node = configure::fixture::test_cluster().node_scope(0);
+        let outcomes = Outcomes {
+            received: 2,
+            received_messages: 1,
+            sent: 3,
+            ..Outcomes::default()
+        };
+        let port = PortFigures {
+            sent: 3,
+            sent_streams: 4,
+            ..PortFigures::default()
+        };
+        let counts = counts(
+            &node,
+            outcomes,
+            [("Out".into(), port)].into(),
+            &Default::default(),
+            &[],
+        );
+        let sum = |stage: Stage, kind: Counted| {
+            counts
+                .iter()
+                .filter(|(scope, counted, _)| {
+                    *counted == kind && stage.begins(&node).iter().any(|at| scope.starts_with(at))
+                })
+                .map(|(_, _, value)| value)
+                .sum::<u64>()
+        };
+        assert_eq!(sum(Stage::Receive, Counted::Streams), 2);
+        assert_eq!(sum(Stage::Receive, Counted::Messages), 1);
+        assert_eq!(sum(Stage::Send, Counted::Streams), 4);
+        assert_eq!(sum(Stage::Send, Counted::Messages), 3);
+    }
+
+    #[test]
     fn a_stream_received_at_a_location_measures_one_on_the_stage_never_two() {
         let node = configure::fixture::test_cluster().node_scope(0);
         let placed: Placed = (
@@ -347,6 +397,7 @@ mod tests {
         );
         let outcomes = Outcomes {
             received: 1,
+            received_bytes: 4096,
             routed: 1,
             ..Outcomes::default()
         };
@@ -365,6 +416,7 @@ mod tests {
         };
         assert_eq!(value(&node, Counted::Streams), 1);
         assert_eq!(on(Stage::Receive, Counted::Streams), 1);
+        assert_eq!(on(Stage::Receive, Counted::Bytes), 4096);
         let location = "Sales orders from Party-A";
         let location = artifact::beneath(&node, ArtifactKind::ReceiveLocation, location);
         assert_eq!(value(&location, Counted::Streams), 1);

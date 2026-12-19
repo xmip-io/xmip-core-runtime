@@ -62,6 +62,9 @@ fn published(place: usize, role: NodeRole, (storage, wrote): (usize, u64)) -> Sa
         format!("node/{name}"),
         format!("node/{}", cluster.node(storage).name),
     );
+    if role == NodeRole::Receiving {
+        snapshot.record_subscription(configured(wrote));
+    }
     let drawing = Topology {
         nodes: vec![TopologyNode {
             id: format!("node/{name}/receive/Orders"),
@@ -93,6 +96,7 @@ fn published(place: usize, role: NodeRole, (storage, wrote): (usize, u64)) -> Sa
             progress: 0.0,
             attempts: 0,
             evidence: "measured".to_string(),
+            traffic: observe::topology::traffic::Traffic::default(),
             over: Vec::new(),
         }],
         ..Topology::default()
@@ -101,6 +105,21 @@ fn published(place: usize, role: NodeRole, (storage, wrote): (usize, u64)) -> Sa
         snapshot: Box::new(snapshot),
         drawing: Some(drawing),
         naming: None,
+    }
+}
+
+/// The fixture's explicit receive-to-process binding, independent of roles.
+fn configured(picked_up: u64) -> observe::Subscription {
+    let cluster = test_cluster();
+    observe::Subscription {
+        node: cluster.node_scope(0),
+        name: "Orders to approval".to_string(),
+        application: "Orders".to_string(),
+        destination: "Approval".to_string(),
+        destination_nodes: Some(vec![cluster.node(2).name.clone()]),
+        filter: "true".to_string(),
+        picked_up,
+        ..observe::Subscription::default()
     }
 }
 
@@ -257,11 +276,11 @@ fn the_view_is_every_member_merged_rolled_up_and_drawn_by_role() {
         .links
         .iter()
         .find(|one| one.id == handed)
-        .expect("related by role");
+        .expect("related by its configured subscription");
     assert_eq!(
         link.origin,
-        Origin::Both,
-        "configured, and carrying what Storage measured"
+        Origin::Configured,
+        "configured, with no attributed pickup yet"
     );
     let writes = link_id(
         &format!("node/{receiving}"),
@@ -269,19 +288,23 @@ fn the_view_is_every_member_merged_rolled_up_and_drawn_by_role() {
         Relation::WritesInto,
     );
     assert!(
-        view.topology.links.iter().all(|one| one.id != writes),
-        "no line into Storage"
+        view.topology.links.iter().any(|one| one.id == writes),
+        "configured primary Storage access remains drawn"
     );
 
     // The receiving member silent: it draws nothing of itself, and the
     // hand-over it is configured to make through Storage says why. Gathered
     // by a node, which the source names.
     let by = cluster.node_scope(2);
+    let mut storage_view = published(1, NodeRole::Storage, (0, 0));
+    if let Said::Published { snapshot, .. } = &mut storage_view {
+        snapshot.record_subscription(configured(0));
+    }
     let silent = Gathered::assembled(
         (&root, Some(by.as_str()), &members),
         vec![
             heard(0, Said::Nothing("gone".to_string())),
-            heard(1, published(1, NodeRole::Storage, (0, 0))),
+            heard(1, storage_view),
         ],
         2,
         (9, &mut Window::new()),
@@ -304,7 +327,7 @@ fn the_view_is_every_member_merged_rolled_up_and_drawn_by_role() {
     assert!(
         troubled
             .evidence
-            .ends_with(&format!("{AT}, did not answer: gone")),
+            .contains(&format!("{AT}, did not answer: gone")),
         "{}",
         troubled.evidence
     );

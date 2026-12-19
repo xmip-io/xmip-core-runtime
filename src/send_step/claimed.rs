@@ -29,7 +29,6 @@ pub(super) struct Unclaimed {
     /// Its Send Port's lane, the one its place was admitted in.
     pub(super) lane: Lane,
     pub(super) spot: Spot,
-    pub(super) body: Vec<u8>,
     pub(super) steps: Steps,
 }
 
@@ -103,13 +102,12 @@ pub(super) fn take(runtime: &Runtime<'_>, unclaimed: &Unclaimed) -> Result<Depar
         to,
         lane,
         spot,
-        body,
         steps,
     } = unclaimed;
     let mut steps = steps.clone();
     steps.taken_up();
     let place = (spot.id, spot.at.1);
-    match claimed_first(runtime, (to, spot.queue), place, (body, &mut steps)) {
+    match claimed_first(runtime, (to, spot.queue), place, &mut steps) {
         Taken::One(one) => Ok(owned(runtime.send, (to, *lane), spot, (*one, steps))),
         Taken::Passed => Err(Untaken::Passed),
         Taken::Unanswered => Err(Untaken::Unanswered),
@@ -178,7 +176,7 @@ fn claimed_first(
     runtime: &Runtime<'_>,
     (to, queue): (&Subscriber, u128),
     place: (JourneyId, u64),
-    (body, steps): (&[u8], &mut Steps),
+    steps: &mut Steps,
 ) -> Taken {
     let step = runtime.send;
     let id = place.0;
@@ -191,8 +189,8 @@ fn claimed_first(
         Ok((None, _)) => return Taken::Passed,
         Err(_) => return Taken::Unanswered,
     };
-    let under = under_claim(runtime, queue, place, (body, steps));
-    if let Under::Waiting(found) = under {
+    let under = under_claim(runtime, queue, place, (step.clock.as_ref(), steps));
+    if let Under::Waiting(found, _) = under {
         let (work, facts) = *found;
         return Taken::One(Box::new((work, facts, (claim, durable), asked)));
     }
@@ -207,7 +205,7 @@ fn claimed_first(
         "a claim a scan took and did not send on given back",
     );
     match under {
-        Under::Waiting(_) | Under::Moved => Taken::Passed,
+        Under::Waiting(_, _) | Under::Moved | Under::Failed => Taken::Passed,
         Under::NotDue(at) => {
             step.not_due((to.name(), queue), at);
             Taken::Passed
@@ -223,6 +221,6 @@ fn claimed_first(
             step.passed(queue, place);
             Taken::Passed
         }
-        Under::Unanswered => Taken::Unanswered,
+        Under::Unanswered(_) => Taken::Unanswered,
     }
 }

@@ -209,6 +209,7 @@ impl Pickup {
                 standing,
                 held,
                 picked_up: 0,
+                payload_bytes: Some(0),
                 cursor: 0,
                 taken: BTreeSet::new(),
                 not_before: None,

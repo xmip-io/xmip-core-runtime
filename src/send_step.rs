@@ -161,7 +161,9 @@ mod sent;
 mod settles;
 mod state;
 mod steps;
-mod under_claim;
+mod stream_counts;
+pub(crate) mod under_claim;
+mod waiting;
 mod woken;
 
 use admission::Owned;

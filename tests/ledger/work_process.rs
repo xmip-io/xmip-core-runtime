@@ -42,6 +42,12 @@ fn a_clients_messages_make_one_instance_and_its_batch_holds_them_in_the_order_re
                 "{turned:?}"
             );
         }
+        let picked: Vec<_> = pickup
+            .standing()
+            .into_iter()
+            .map(|subscription| (subscription.name, subscription.picked_up))
+            .collect();
+        assert_eq!(picked, [("work".to_string(), 4), ("out".to_string(), 1)]);
     });
     assert_eq!(published(&storage), vec![vec!["A 1", "A 2", "A 3"]]);
 }

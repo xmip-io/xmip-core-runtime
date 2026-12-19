@@ -556,6 +556,7 @@ mod tests {
     /// itself, its SSH key, as the node resolved it starting.
     fn sends(transport: Recording) -> Sends {
         let configured = configure::ConfiguredLocation {
+            external_peer: None,
             name: "Billing".to_string(),
             start: true,
             address: "sftp://billing.example/in".to_string(),

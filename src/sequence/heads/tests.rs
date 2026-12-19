@@ -99,6 +99,7 @@ fn queued(journey: u128, place: u64, holder: u128) -> Queued {
     Queued {
         journey: JourneyId::new(journey),
         at: (0, place),
+        since: 0,
         places: vec![(SEQUENCE, holder)],
     }
 }
@@ -310,6 +311,7 @@ fn a_message_holding_no_place_goes_and_is_not_kept() {
     let free = Queued {
         journey: JourneyId::new(1),
         at: (0, 0),
+        since: 0,
         places: Vec::new(),
     };
     assert_eq!(

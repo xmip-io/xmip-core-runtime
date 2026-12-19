@@ -203,7 +203,9 @@ pub fn publish(
         // Beside each, the Stream's places: what a step reads its queue by
         // (`crate::sequence::Kept`).
         let kept = crate::sequence::Kept::write(Some(&received), &body());
-        let holding = pickup.holding(&opened, || kept.clone());
+        let holding = pickup
+            .holding(&opened, || kept.clone())
+            .measured(message.sections()[0].stream.length());
         let departing = holding.departing(&opened);
         let lined = (publisher.send).line_up(publisher.sends, &departing, publisher.ids);
         let mut waiting = holding.holds().to_vec();

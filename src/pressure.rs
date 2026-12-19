@@ -51,6 +51,7 @@ pub const SEGMENT: &str = "pressure";
 #[derive(Debug, Default)]
 pub struct Gauge {
     held: AtomicU64,
+    peak: AtomicU64,
     most: AtomicU64,
     queued: AtomicU64,
     /// Unix nanoseconds; zero while nothing is queued.
@@ -76,6 +77,20 @@ impl Gauge {
     /// It holds `held` now.
     pub fn holds(&self, held: u64) {
         self.held.store(held, Ordering::Relaxed);
+        if held > self.peak.load(Ordering::Relaxed) {
+            self.peak.fetch_max(held, Ordering::Relaxed);
+        }
+    }
+
+    /// Only topology publication consumes peaks. Count continuing work in both intervals.
+    pub(crate) fn peak_share(&self) -> f64 {
+        let current = self.held.load(Ordering::Relaxed);
+        let held = self.peak.swap(current, Ordering::Relaxed).max(current);
+        let most = self.most.load(Ordering::Relaxed);
+        if most == 0 {
+            return 0.0;
+        }
+        held.min(most) as f64 / most as f64
     }
 
     /// `count` wait for room in it, the oldest since `since`: written under
@@ -303,6 +318,22 @@ pub fn growth((since, was): (i64, u64), (now, is): (i64, u64)) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn topology_keeps_bursts_without_changing_live_pressure() {
+        let gauge = Gauge::of(8);
+        gauge.holds(6);
+        gauge.holds(2);
+        assert_eq!(gauge.read(0).held, 2);
+        assert_eq!(gauge.peak_share(), 0.75);
+        assert_eq!(gauge.peak_share(), 0.25);
+        gauge.holds(0);
+        assert_eq!(gauge.peak_share(), 0.25);
+        assert_eq!(gauge.peak_share(), 0.0);
+        gauge.holds(12);
+        assert_eq!(gauge.peak_share(), 1.0);
+        assert_eq!(Gauge::default().peak_share(), 0.0);
+    }
 
     #[test]
     fn what_storage_keeps_is_every_file_beneath_it_and_its_growth_an_hour() {

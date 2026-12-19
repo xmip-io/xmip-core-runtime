@@ -19,6 +19,22 @@ use crate::budget::Lane;
 use crate::pressure::{self, gauged, record};
 
 impl Running {
+    /// The fullest bounded resource since the last topology publication.
+    pub(super) fn peak_load(&self) -> f64 {
+        let mut peak = self.work.peak_share().max(self.storage.peak_share());
+        for (_, gauge) in self.budget.pools.each() {
+            peak = peak.max(gauge.peak_share());
+        }
+        for lane in [Lane::Small, Lane::Large] {
+            let budget = self.budget.lane(lane);
+            peak = peak.max(self.send.peak_share(lane));
+            peak = peak.max(budget.carries.gauge().peak_share());
+            peak = peak.max(budget.received.gauge().peak_share());
+            peak = peak.max(budget.sent.gauge().peak_share());
+        }
+        peak.min(1.0)
+    }
+
     /// Each resource the node bounds at `node`, read at `now` across what
     /// `sustained` kept of it, recorded in `snapshot`.
     pub(super) fn pressure(

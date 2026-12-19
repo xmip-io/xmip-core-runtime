@@ -348,3 +348,32 @@ fn an_earlier_start_still_running_says_it_is_not_its_node_s_member() {
     assert_eq!(earlier.stop(Ok(())), None);
     assert_eq!(successor.stop(Ok(())), None);
 }
+
+#[test]
+fn an_older_membership_view_after_failover_is_repaired_without_superseding_this_start() {
+    let storage = storage();
+    storage
+        .write_member(&row(1, 0, "sha256:a"))
+        .expect("older member");
+    let followed = Followed::new(
+        Arc::clone(&storage),
+        (row(2, 0, "sha256:a"), nowhere(), unfloored()),
+        (LONG, REST),
+    );
+    let members = followed
+        .current_members()
+        .expect("re-register current start");
+    assert_eq!(processes(&members), [2]);
+    assert_eq!(members[0].start, 2);
+    assert!(followed.refused().is_none());
+
+    storage
+        .write_member(&row(3, 0, "sha256:a"))
+        .expect("genuinely later member");
+    let members = followed.current_members().expect("read successor");
+    assert_eq!(
+        processes(&members),
+        [3],
+        "never resurrect a superseded start"
+    );
+}

@@ -18,6 +18,23 @@ use xcore::{AuditId, JourneyId, MessageId, StreamId};
 use super::{Failing, Operation};
 
 impl XmipStorage for Failing {
+    fn read_process_population(
+        &self,
+        definition: u128,
+        day: Option<u64>,
+    ) -> Result<Option<persist::storage::ProcessPopulation>, PersistError> {
+        let asked = self.asked(Operation::ReadProcessPopulation)?;
+        let answer = self.beneath.read_process_population(definition, day);
+        self.answered(Operation::ReadProcessPopulation, asked, answer)
+    }
+
+    fn index_process_life(
+        &self,
+        records: &[persist::storage::LifeIndex],
+        finish: Option<u128>,
+    ) -> Result<bool, PersistError> {
+        self.beneath.index_process_life(records, finish)
+    }
     fn write_chunk(&self, chunk: &StreamChunk) -> Result<(), PersistError> {
         self.beneath.write_chunk(chunk)
     }
@@ -74,8 +91,24 @@ impl XmipStorage for Failing {
     }
 
     fn read_held(&self, queue: u128, from: u64, most: u32) -> Result<HeldQueue, PersistError> {
+        let second = (from == 0 && most == 2)
+            .then(|| self.asked(Operation::ReadSecond))
+            .transpose()?;
+        let place = if most == 1 {
+            Some(self.asked(Operation::ReadPlace)?)
+        } else {
+            None
+        };
         let asked = self.asked(Operation::ReadHeld)?;
         let answer = self.beneath.read_held(queue, from, most);
+        let answer = match place {
+            Some(asked) => self.answered(Operation::ReadPlace, asked, answer),
+            None => answer,
+        };
+        let answer = match second {
+            Some(asked) => self.answered(Operation::ReadSecond, asked, answer),
+            None => answer,
+        };
         self.answered(Operation::ReadHeld, asked, answer)
     }
 
@@ -85,6 +118,12 @@ impl XmipStorage for Failing {
         let asked = self.asked(Operation::ReadHeld)?;
         let answer = self.beneath.read_head(queue, most);
         self.answered(Operation::ReadHeld, asked, answer)
+    }
+
+    fn read_heads(&self, queues: &[u128], most: u32) -> Result<Vec<Head>, PersistError> {
+        let asked = self.asked(Operation::ReadHeads)?;
+        let answer = self.beneath.read_heads(queues, most);
+        self.answered(Operation::ReadHeads, asked, answer)
     }
 
     /// Asked as each read it stands for, failing as any of them is told to,
@@ -199,7 +238,9 @@ impl XmipStorage for Failing {
     }
 
     fn turn(&self, turn: &persist::storage::Turn) -> Result<bool, PersistError> {
-        self.beneath.turn(turn)
+        let asked = self.asked(Operation::Turn)?;
+        let answer = self.beneath.turn(turn);
+        self.answered(Operation::Turn, asked, answer)
     }
 
     fn read_instance(
@@ -207,6 +248,16 @@ impl XmipStorage for Failing {
         instance: u128,
     ) -> Result<Option<persist::storage::InstanceRecord>, PersistError> {
         self.beneath.read_instance(instance)
+    }
+
+    fn read_instance_for(
+        &self,
+        correlations: &[u128],
+        fallback: u128,
+    ) -> Result<(u128, Option<persist::storage::InstanceRecord>), PersistError> {
+        let asked = self.asked(Operation::ReadInstanceFor)?;
+        let answer = self.beneath.read_instance_for(correlations, fallback);
+        self.answered(Operation::ReadInstanceFor, asked, answer)
     }
 
     fn read_instance_key(&self, correlation: u128) -> Result<Option<u128>, PersistError> {

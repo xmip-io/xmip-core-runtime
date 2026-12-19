@@ -27,6 +27,33 @@ impl Heads {
         check.sort_unstable();
         check.dedup();
         let (mut goes, mut waits) = (Vec::new(), Vec::new());
+        let unread: Vec<u128> = check
+            .iter()
+            .copied()
+            .filter(|queue| {
+                self.lanes.get(queue).is_some_and(|lane| {
+                    !lane.waiting.is_empty() && matches!(lane.head, Seen::Stale)
+                })
+            })
+            .collect();
+        if unread.len() > 1 {
+            match storage.read_heads(&unread, 1) {
+                Ok(read) if read.len() == unread.len() => {
+                    for (queue, head) in unread.into_iter().zip(read) {
+                        if let Some(lane) = self.lanes.get_mut(&queue) {
+                            lane.head = Seen::Read(super::HeadRead::of(queue, head), false);
+                        }
+                    }
+                }
+                answer => {
+                    self.check.extend(check);
+                    return Err(match answer {
+                        Err(why) => why.to_string(),
+                        _ => "Storage answered a different number of heads".to_string(),
+                    });
+                }
+            }
+        }
         for (at, queue) in check.iter().enumerate() {
             while let Some(front) = self.front(*queue) {
                 match self.standing(storage, &front) {

@@ -632,7 +632,7 @@ mod tests {
             let mut records = Vec::new();
             let taken = Libraries::taken(&modules, &mut |_, expected| {
                 let plan = Plan {
-                    table: (1, 1),
+                    table: (1, 2),
                     ..Plan::WORK_PROCESS
                 };
                 let (loaded, record) = strict_unit::linked(plan, expected);
@@ -640,7 +640,7 @@ mod tests {
                 loaded
             });
             let problems = taken.expect_err("refused");
-            assert!(problems[0].contains("its table says 1.1"), "{problems:?}");
+            assert!(problems[0].contains("its table says 1.2"), "{problems:?}");
             assert_eq!(records[0].calls(), ["destroy"]);
         }
     }

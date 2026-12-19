@@ -40,7 +40,7 @@ pub const WORK_PROCESS: &str = abi::UnitCapability::WorkProcess.word();
 /// What this host requires of a module offering the work process trait.
 #[must_use]
 pub fn expectation() -> Expectation {
-    Expectation::new(WORK_PROCESS, 1, 0)
+    Expectation::new(WORK_PROCESS, 1, 1)
 }
 
 /// The room a turn's answer is first given; a unit asking for more is
@@ -203,6 +203,27 @@ impl fmt::Display for Unturned<'_> {
 impl std::error::Error for Unturned<'_> {}
 
 impl Flow for LoadedFlow {
+    fn expected_completion(&self, instance: &Instance, now_unix_nanos: i128) -> Option<i128> {
+        // The general ABI accepts older minor tables. Never read an appended entry there.
+        if self.module.module().descriptor().trait_minor < 1 {
+            return None;
+        }
+        let now = i64::try_from(now_unix_nanos).ok()?;
+        // SAFETY: accepted trait 1.1, with the table held by this flow's module.
+        let ask = unsafe { (*self.table).expected_completion }?;
+        let bytes = form::instance(instance);
+        let mut expected = 0;
+        // SAFETY: module state and Instance bytes live for the call; output is ours.
+        let status = unsafe {
+            ask(
+                self.module.module().state(),
+                Slice::new(&bytes),
+                now,
+                &raw mut expected,
+            )
+        };
+        (status == status::OK).then_some(i128::from(expected))
+    }
     fn declared(&self) -> &Declared {
         &self.declared
     }
@@ -302,7 +323,7 @@ mod tests {
     fn a_table_that_disagrees_with_its_descriptor_is_refused_before_any_call() {
         use crate::ffi::strict_unit::{self, Plan};
 
-        for table in [(2, 0), (1, 1)] {
+        for table in [(2, 0), (1, 2)] {
             let plan = Plan {
                 table,
                 ..Plan::WORK_PROCESS
@@ -311,7 +332,7 @@ mod tests {
             let refusal = taken.expect_err("refused as it opens");
             let says = format!("its table says {}.{}", table.0, table.1);
             assert!(
-                refusal.contains("declares trait 1.0") && refusal.contains(&says),
+                refusal.contains("declares trait 1.1") && refusal.contains(&says),
                 "{refusal}"
             );
             assert_eq!(

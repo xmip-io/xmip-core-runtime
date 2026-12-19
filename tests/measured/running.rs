@@ -16,6 +16,16 @@ use super::printed;
 
 #[test]
 fn a_node_carries_every_message_from_its_receive_location_to_the_far_end() {
+    carried(0);
+}
+
+#[test]
+fn a_node_carries_two_kib_messages_from_receive_to_the_far_end() {
+    carried(2_048);
+}
+
+/// Identical durable TCP path with either its small probe or a 2 KiB payload.
+fn carried(payload_size: usize) {
     const MESSAGES: u32 = 200;
     let far = TcpTransport::loopback();
     let (listener, far_address) = far.bind().expect("the far end binds");
@@ -61,10 +71,11 @@ fn a_node_carries_every_message_from_its_receive_location_to_the_far_end() {
     // beside it, for information, and a plain wake measured beside each.
     let (plain, mut times, mut idle) = (PlainWake::start(), Vec::new(), Vec::new());
     for message in 1..=MESSAGES {
-        let payload = format!("order {message}");
+        let mut payload = format!("order {message}").into_bytes();
+        payload.resize(payload_size.max(payload.len()), b'x');
         let started = Instant::now();
         TcpTransport::loopback()
-            .send(&receive, payload.as_bytes())
+            .send(&receive, &payload)
             .expect("the node takes it");
         let arrived = far
             .accept_one(&listener)
@@ -72,10 +83,15 @@ fn a_node_carries_every_message_from_its_receive_location_to_the_far_end() {
             .taken()
             .expect("read whole");
         times.push(started.elapsed());
-        assert_eq!(arrived.bytes, payload.as_bytes());
+        assert_eq!(arrived.bytes, payload);
         idle.push(plain.round().1);
     }
-    printed("a Message end to end, for information", times);
+    let label = if payload_size == 0 {
+        "a small Message end to end, for information"
+    } else {
+        "a 2 KiB Message end to end, for information"
+    };
+    printed(label, times);
 
     let outcomes = running.stop();
     let carried = u64::from(MESSAGES) + 1;
