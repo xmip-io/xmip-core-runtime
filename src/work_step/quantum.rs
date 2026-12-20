@@ -212,7 +212,7 @@ impl Offering<'_, '_, '_> {
             .filter(|held| !held.failed)
             .map(queued)
             .collect();
-        heads.refilled(sequence, &read, (next, fresh));
+        heads.refill_page((sequence, cut), &read, (next, fresh));
     }
 
     /// Each of `found` offered in its queue's order: one that failed, gone or

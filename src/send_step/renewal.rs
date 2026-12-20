@@ -225,7 +225,7 @@ impl SendStep {
         at(&mut state.figures, departure.to.name(), |figures| {
             figures.lost += 1;
         });
-        let owned = state.let_go((id, departure.queue), self.letting_go());
+        let owned = state.let_go((id, departure.queue), self.letting_go(), false);
         state.freed();
         drop(state);
         self.let_go_kept(departure.queue, owned.as_ref(), TakenUp::Gone);

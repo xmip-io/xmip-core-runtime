@@ -229,7 +229,7 @@ impl SendStep {
         };
         if state.closed {
             let place = (next.work.journey.journey_id(), next.queue);
-            let owned = state.let_go(place, self.letting_go());
+            let owned = state.let_go(place, self.letting_go(), false);
             state.freed();
             drop(state);
             told(

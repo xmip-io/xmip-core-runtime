@@ -12,6 +12,37 @@ use super::super::queued::Queued;
 use super::{Heads, Positions, Seen};
 
 impl Heads {
+    /// One due page can include the cuts of several interleaved sequences.
+    /// Use it only for lanes whose first missing place lies in this page.
+    pub(crate) fn refill_page(
+        &mut self,
+        (queue, cut): (u128, u64),
+        page: &[Queued],
+        (next, frontier): (Option<u64>, u64),
+    ) {
+        self.refilled(queue, page, (next, frontier));
+        let Some(end) = next else { return };
+        let mut others = Vec::new();
+        for entry in page {
+            let [(other, _)] = entry.places.as_slice() else {
+                return;
+            };
+            if *other != queue
+                && self.lanes.get(other).is_some_and(|lane| {
+                    lane.cut
+                        .is_some_and(|from| (cut..end.min(frontier)).contains(&from))
+                        && lane.waiting.len() < super::KEPT
+                })
+                && !others.contains(other)
+            {
+                others.push(*other);
+            }
+        }
+        for other in others {
+            self.refilled(other, page, (next, frontier));
+        }
+    }
+
     /// A local send already taken from this lane will call `ended` and
     /// queue a fresh check, even on failure. Until then its successor is
     /// taken by `next_of` when the send heads here. Do not read the head

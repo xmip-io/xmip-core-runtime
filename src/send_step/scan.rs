@@ -292,7 +292,7 @@ pub(super) fn offer(
                     .is_some_and(|set| set.contains(&place))
                 || read.is_some_and(|(read, began)| {
                     let settled = read.settled_since(&state, id);
-                    if settled {
+                    if settled == Some(true) {
                         // This scan can itself have consumed the settle's
                         // request while reading a page older than the settle.
                         state.revisit(queue, at);
@@ -300,7 +300,7 @@ pub(super) fn offer(
                     // Known to wait behind a head no Stream of it holds — its
                     // Send Port's, its Group's — that has not moved, or behind
                     // the one this read took up first (`super::behind`).
-                    settled || !state.behind.takes(id, queue, began)
+                    settled.is_some() || !state.behind.takes(id, queue, began)
                 });
             (known, false)
         };

@@ -330,7 +330,7 @@ impl SendStep {
             }
             Ended::Unwritten(why) => self.failed(why),
         }
-        let owned = state.let_go((id, queue), self.letting_go());
+        let owned = state.let_go((id, queue), self.letting_go(), again);
         if again {
             // From its place, where a read met it; where none did — one
             // claimed as its Publication was written — no read passed it.
