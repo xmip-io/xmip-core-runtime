@@ -112,9 +112,15 @@ impl SendStep {
     /// ended as `how` says, and who heads what it held handed over.
     pub(super) fn let_go_kept(&self, queue: u128, owned: Option<&Owned>, how: TakenUp) {
         if let Some(kept) = owned.and_then(|owned| owned.kept.as_ref()) {
-            self.ended(queue, kept, how);
-            self.heads_moved();
+            self.recheck(queue, kept, how);
         }
+    }
+
+    /// Revisit the lane even when a local claim was refused. The dispatcher
+    /// may have deferred its only head check while this take was in flight.
+    pub(super) fn recheck(&self, queue: u128, queued: &Queued, how: TakenUp) {
+        self.ended(queue, queued, how);
+        self.heads_moved();
     }
 
     /// Those of `queue` taken up to wait beside the send ahead of them

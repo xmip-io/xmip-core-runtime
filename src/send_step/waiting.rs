@@ -3,12 +3,12 @@
 
 use std::collections::HashMap;
 
+use super::state::Ahead;
 use persist::storage::{Position, Watched};
-use xcore::JourneyId;
 
 use super::SendStep;
 
-fn remote(positions: &[Position], ahead: &HashMap<u128, (JourneyId, u128)>) -> Vec<Position> {
+fn remote(positions: &[Position], ahead: &HashMap<u128, Ahead>) -> Vec<Position> {
     positions
         .iter()
         .copied()
@@ -47,7 +47,14 @@ mod tests {
             at: 3,
         };
         let positions = [local, other, instance];
-        let mut ahead = HashMap::from([(7, (JourneyId::new(1), 9))]);
+        let mut ahead = HashMap::from([(
+            7,
+            Ahead {
+                id: xcore::JourneyId::new(1),
+                holder: 9,
+                next: None,
+            },
+        )]);
         assert_eq!(remote(&positions, &ahead), [other, instance]);
         ahead.clear();
         assert_eq!(remote(&positions, &ahead), positions);

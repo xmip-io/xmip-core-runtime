@@ -41,7 +41,7 @@ pub(super) fn handing(
                 }
                 // Asked again at the next hand-over where Xmip Storage did
                 // not answer: what was not asked yet is kept.
-                let Ok((handed, waiting)) = heads.handed(step.storage.as_ref()) else {
+                let Ok((handed, waiting)) = heads.handed_for_send(step.storage.as_ref()) else {
                     break;
                 };
                 goes.extend(handed);

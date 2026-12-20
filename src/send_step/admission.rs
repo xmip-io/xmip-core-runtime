@@ -117,7 +117,8 @@ impl SendStep {
         let places = self.places(lane).max(1);
         let held = places - self.room_in(&state, lane);
         let peak = std::mem::replace(state.peak.at(lane), held);
-        peak.max(held) as f64 / places as f64
+        drop(state);
+        crate::pressure::share(peak.max(held) as u64, places as u64)
     }
 
     fn reserve(&self, state: &mut State, lane: Lane, wanted: usize) -> usize {
@@ -303,7 +304,7 @@ impl SendStep {
         state.freed();
         drop(state);
         if let Some(kept) = &spot.kept {
-            self.ended(spot.queue, kept, TakenUp::Gone);
+            self.recheck(spot.queue, kept, TakenUp::Gone);
         }
         self.wake.notify_all();
     }

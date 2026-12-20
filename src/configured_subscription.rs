@@ -166,12 +166,13 @@ mod tests {
 
     #[test]
     fn destination_placement_uses_artifact_bindings_in_its_own_application() {
-        let document = configure::parse_toml(
+        let cluster = configure::fixture::test_cluster();
+        let document = configure::parse_toml(&format!(
             r#"
 [service]
 name = "binding-test"
-cluster_name = "arbitrary"
-node_name = "publisher"
+cluster_name = "{}"
+node_name = "{}"
 [[applications]]
 name = "chosen"
 [[applications.send_ports]]
@@ -188,7 +189,9 @@ name = "Out"
 node = "unrelated"
 address = "/other"
 "#,
-        )
+            cluster.name,
+            cluster.node(0).name
+        ))
         .expect("binding document");
         for (destination, expected) in [
             (Subscriber::SendPort("Out".to_string()), "sender"),

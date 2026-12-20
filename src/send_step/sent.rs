@@ -77,7 +77,8 @@ fn passed<'env>(
     };
     let departure = sending.departure.as_mut()?;
     departure.steps.taken_up();
-    let mut ended = send(runtime, departure);
+    runtime.send.park_successor(&mut sending.departure);
+    let mut ended = send(runtime, sending.departure.as_mut()?);
     if matches!(ended, Ended::Behind) {
         ended = beside_or_behind(runtime, &mut sending)?;
     }

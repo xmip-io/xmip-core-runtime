@@ -35,6 +35,7 @@ use persist::storage::{Position, Watched};
 use xcore::lock::Locked;
 use xcore::told::told;
 
+use super::state::Ahead;
 use super::{Departure, SendStep};
 use crate::sequence::TakenUp;
 
@@ -59,7 +60,7 @@ impl SendStep {
         reason = "what waits beside is taken by its queue (SendStep::beside_next), so no order \
                   among queues is seen"
     )]
-    pub(super) fn heads_here(&self, departure: &Departure) {
+    pub(super) fn heads_here(&self, departure: &Departure, successor: Option<u128>) {
         let id = departure.work.journey.journey_id();
         let held: Vec<(u128, u128)> = crate::sequence::held_by(&departure.work.journey).collect();
         // The next of each, where the step's heads keep it: taken up from
@@ -76,14 +77,52 @@ impl SendStep {
             }
         }
         let mut state = self.lock();
+        let hint = if held.len() == 1 { successor } else { None };
         for (sequence, holder) in held {
-            state.ahead.insert(sequence, (id, holder));
+            state.ahead.insert(
+                sequence,
+                Ahead {
+                    id,
+                    holder,
+                    next: hint,
+                },
+            );
             state.take_up(Watched::Head(sequence));
         }
         state.hand |= !next.is_empty();
         state.beside_next.extend(next);
         drop(state);
         self.wake.notify_all();
+    }
+
+    /// Park only an exact single-sequence successor while its predecessor
+    /// is still active here. Settlement takes it under this same lock. Its
+    /// next pass must prove the head and wait for durability as usual.
+    pub(super) fn park_successor(&self, slot: &mut Option<Departure>) {
+        let Some(departure) = slot.as_ref() else {
+            return;
+        };
+        let single = {
+            let mut held = crate::sequence::held_by(&departure.work.journey);
+            let Some(place) = held.next() else { return };
+            if held.next().is_some() {
+                return;
+            }
+            place
+        };
+        let mut state = self.lock();
+        let Some(ahead) = state.ahead.get(&single.0) else {
+            return;
+        };
+        let id = ahead.id;
+        if ahead.next == Some(single.1)
+            && id != departure.work.journey.journey_id()
+            && !state.closed
+            && !state.beside.contains_key(&id)
+            && let Some(waiting) = slot.take()
+        {
+            state.beside.insert(id, waiting);
+        }
     }
 
     /// `departure`, its pass behind `waits`, each read again: kept beside
@@ -136,9 +175,9 @@ impl SendStep {
                 .iter()
                 .find(|(waited, _)| waited == queue)
                 .map(|(_, first)| *first);
-            let here = state.ahead.get(queue).filter(|(ahead, _)| *ahead != id);
+            let here = state.ahead.get(queue).filter(|ahead| ahead.id != id);
             let one = match (next_to, here) {
-                (Some(first), Some((ahead, holder))) if *holder == first => *ahead,
+                (Some(first), Some(ahead)) if ahead.holder == first => ahead.id,
                 // Behind another than the one heading it here.
                 (Some(_), Some(_)) => return Beside::Behind(departure),
                 // Behind one no send here heads now — maybe one whose pass
@@ -173,8 +212,8 @@ impl SendStep {
         let id = departure.work.journey.journey_id();
         let mut state = self.lock();
         let mut ended = Vec::new();
-        state.ahead.retain(|queue, (ahead, _)| {
-            let gone = *ahead == id;
+        state.ahead.retain(|queue, ahead| {
+            let gone = ahead.id == id;
             if gone {
                 ended.push(*queue);
             }

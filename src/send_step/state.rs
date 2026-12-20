@@ -12,6 +12,13 @@ use crate::budget::Lane;
 use crate::queue_watch::Woken;
 use crate::sequence::Queued;
 
+/// One active local send and the next holder seen in the same head read.
+pub(super) struct Ahead {
+    pub(super) id: JourneyId,
+    pub(super) holder: u128,
+    pub(super) next: Option<u128>,
+}
+
 #[derive(Default)]
 pub(super) struct State {
     /// Claimed and ready to send.
@@ -75,7 +82,7 @@ pub(super) struct State {
     pub(super) hand: bool,
     /// By sequence, the Message heading it whose send is under way here,
     /// and who holds its place there (`super::beside`).
-    pub(super) ahead: HashMap<u128, (JourneyId, u128)>,
+    pub(super) ahead: HashMap<u128, Ahead>,
     /// By the Message ahead of it in its send here, the next of its
     /// sequence, waiting beside it under its claim (`super::beside`).
     pub(super) beside: HashMap<JourneyId, Departure>,
@@ -121,6 +128,19 @@ impl State {
         *lowered = (*lowered).min(place);
     }
 
+    /// A page predating settlement cannot decide whether this Message
+    /// still needs sending. Rewind and request a fresh read together. A
+    /// cursor alone does not wake the dispatcher. Retried Messages have
+    /// their own due time and are always considered by a queue read.
+    pub(super) fn revisit(&mut self, queue: u128, at: (u64, u64)) {
+        if at.0 == 0 {
+            self.lower(queue, at);
+            if !self.asked.contains(&queue) {
+                self.asked.push(queue);
+            }
+        }
+    }
+
     /// What waits behind the head `watched` moved, here: the first behind
     /// it in each queue it waits in taken up by the next read of that queue,
     /// read from its start, since the reads there passed it.
@@ -131,5 +151,23 @@ impl State {
                 self.asked.push(queue);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::State;
+
+    #[test]
+    fn a_stale_page_requests_one_fresh_read_from_the_earliest_skipped_place() {
+        let mut state = State::default();
+        state.fresh.insert(7, 100);
+        state.revisit(7, (0, 12));
+        state.revisit(7, (0, 4));
+        state.revisit(7, (0, 8));
+        state.revisit(9, (50, 1));
+        assert_eq!(state.asked, [7]);
+        assert_eq!(state.fresh[&7], 4);
+        assert_eq!(state.lowered[&7], 4);
     }
 }

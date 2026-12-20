@@ -321,7 +321,17 @@ impl Heads {
     fn take(&mut self, queued: &Queued) {
         for (queue, _) in &queued.places {
             if let Some(lane) = self.lanes.get_mut(queue) {
-                lane.waiting.retain(|kept| kept.journey != queued.journey);
+                // A journey is kept once. The normal hand-over takes the front,
+                // so leave the rest of the queue untouched in that case.
+                if lane
+                    .waiting
+                    .front()
+                    .is_some_and(|first| first.journey == queued.journey)
+                {
+                    lane.waiting.pop_front();
+                } else {
+                    lane.waiting.retain(|kept| kept.journey != queued.journey);
+                }
                 lane.taken += 1;
             }
         }

@@ -1,7 +1,7 @@
 //! A Message another node published, sent by the node that sends its Send
 //! Port, over the wire, against the millisecond rule (open problem 46;
 //! ADR-0018 and ADR-0028, amendments 2026-11-12): one Storage node, its
-//! runtime database `RocksDB` on disk, served over Xmip's mutual TLS on
+//! encrypted Ledger in memory and again on `RocksDB`, over mutual TLS on
 //! loopback, and each node reaching it as a node without the Storage role
 //! does (`persist::storage::StorageClient`). From a node's carry of a
 //! Message to the far end taking it from the node that sends its Send Port,
@@ -12,10 +12,11 @@
 //! process, where the calls a delivery across nodes adds cost next to
 //! nothing.
 //!
-//! What it holds: the delivery across nodes within a millisecond of the
+//! In memory, the delivery across nodes must be within a millisecond of the
 //! delivery on one node, beside it in the same rounds, the fastest of five
 //! of each (`xcore::latency::spread`); until 2026-11-15 the medians, which
-//! a busy moment moves. The calls the sending node makes only
+//! a busy moment moves. On disk report both times separately (ADR-0018,
+//! amendment 2026-12-20). The calls the sending node makes only
 //! because another node published it — the claim, and the Message's place,
 //! its Journey and its Message read again under the claim, one request —
 //! mostly overlap
@@ -134,10 +135,28 @@ fn reaching(at: &str, authority: &Authority) -> Arc<Failing> {
 
 #[test]
 fn a_message_another_node_published_is_sent_over_the_wire_within_a_millisecond_of_its_own() {
+    let [alone, across] = measure(super::sending::memory());
+    let beyond = across.saturating_sub(alone);
+    assert!(
+        beyond < Duration::from_millis(1),
+        "another node's Publication sent {beyond:?} later than its own {alone:?}, the fastest \
+         of five each"
+    );
+}
+
+#[test]
+fn a_wake_on_disk_carries_the_due_work_and_reports_both_delivery_times() {
     let place = file::temporary::Folder::new("runtime-measured-woken");
+    let [alone, across] = measure(Arc::new(test_storage(&place)));
+    say(&format!(
+        "on disk, same node {alone:?}, across nodes {across:?}"
+    ));
+}
+
+/// Time the same two publishers through one Storage server on either backend.
+fn measure(behind: Arc<dyn XmipStorage>) -> [Duration; 2] {
     let authority = Authority::new();
     let listener = TcpListener::bind("127.0.0.1:0").expect("bound");
-    let behind: Arc<dyn XmipStorage> = Arc::new(test_storage(&place));
     let nodes = ["storage".to_string(), "node".to_string()];
     let presented = authority.identity("storage");
     let server = StorageServer::start(behind, listener, &presented, &nodes).expect("served");
@@ -186,12 +205,6 @@ fn a_message_another_node_published_is_sent_over_the_wire_within_a_millisecond_o
         &ACROSS,
     );
     said(&publishes, "the other node asked", &[Operation::Publish]);
-    let beyond = across.saturating_sub(alone);
     server.stop();
-    drop(place);
-    assert!(
-        beyond < Duration::from_millis(1),
-        "another node's Publication sent {beyond:?} later than its own {alone:?}, the fastest \
-         of five each"
-    );
+    [alone, across]
 }

@@ -110,6 +110,39 @@ fn journeys(taken: &[Queued]) -> Vec<u128> {
 }
 
 #[test]
+fn a_local_successor_defers_the_head_read_until_it_ends() {
+    // A heading proof outlives a test database. Use distinct Stream origins.
+    const FIRST: u128 = 100_001;
+    let storage = counted();
+    for holder in FIRST..=FIRST + 2 {
+        placed(storage.as_ref(), holder);
+    }
+    let mut heads = Heads::default();
+    let first = queued(101, 0, FIRST);
+    let db = storage.as_ref();
+    heads.met(db, &first).expect("first");
+    heads.met(db, &queued(102, 1, FIRST + 1)).expect("second");
+    heads.met(db, &queued(103, 2, FIRST + 2)).expect("third");
+    let next = heads.next_of(SEQUENCE).expect("next");
+    let_go(db, FIRST);
+    heads.ended(&first, TakenUp::Gone);
+    let reads = storage.asked_times(Operation::ReadHeld);
+    let (goes, waits) = heads.handed_for_send(db).expect("local");
+    assert!(goes.is_empty() && waits.is_empty());
+    assert_eq!(storage.asked_times(Operation::ReadHeld), reads);
+
+    // Giving the claim back rechecks the same Message. A successful send
+    // then releases the next one without waiting for a scan.
+    heads.ended(&next, TakenUp::Back);
+    let (goes, _) = heads.handed_for_send(db).expect("retry");
+    assert_eq!(journeys(&goes), [102]);
+    let_go(db, FIRST + 1);
+    heads.ended(&goes[0], TakenUp::Gone);
+    let (goes, _) = heads.handed_for_send(db).expect("handed");
+    assert_eq!(journeys(&goes), [103]);
+}
+
+#[test]
 fn a_backlog_behind_one_head_is_kept_its_head_read_once_and_each_next_handed_over() {
     let storage = counted();
     for holder in 1..=5 {
@@ -324,4 +357,22 @@ fn a_message_holding_no_place_goes_and_is_not_kept() {
     );
     assert_eq!(heads.kept(), 0);
     assert_eq!(storage.asked_times(Operation::ReadHeld), 0);
+}
+
+#[test]
+fn the_successor_hint_never_proves_the_next_send() {
+    let storage = counted();
+    let (first, next) = (200_011, 200_012);
+    placed(storage.as_ref(), first);
+    placed(storage.as_ref(), next);
+    let check = |member| {
+        super::super::head::standing_with_next(storage.as_ref(), SEQUENCE, member).expect("read")
+    };
+    let (standing, hint) = check(first);
+    assert!(matches!(standing, Stands::Heads(_)));
+    assert_eq!(hint, Some(next));
+    assert_eq!(check(first).1, None, "cached proof gives no hint");
+    assert!(matches!(check(next).0, Stands::Behind(_)));
+    let_go(storage.as_ref(), first);
+    assert!(matches!(check(next).0, Stands::Heads(_)));
 }

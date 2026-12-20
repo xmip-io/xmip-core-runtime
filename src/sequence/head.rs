@@ -54,9 +54,22 @@ pub fn may_go(
     storage: &dyn XmipStorage,
     journey: &Journey,
 ) -> Result<Option<Vec<Durable>>, String> {
+    for_send(storage, journey, &mut None)
+}
+
+/// The same head check, retaining the second holder from a fresh read
+/// solely to schedule a local wait. A cached proof has no successor hint.
+pub(crate) fn for_send(
+    storage: &dyn XmipStorage,
+    journey: &Journey,
+    next: &mut Option<u128>,
+) -> Result<Option<Vec<Durable>>, String> {
     let mut moving = Vec::new();
+    *next = None;
     for (queue, holder) in held_by(journey) {
-        match stands(storage, queue, holder)? {
+        let (standing, second) = standing_with_next(storage, queue, holder)?;
+        *next = second;
+        match standing {
             Stands::Heads(unsynced) => moving.extend(unsynced),
             Stands::Behind(_) => return Ok(None),
         }
@@ -104,10 +117,19 @@ pub fn waits_on(
 /// # Errors
 /// Xmip Storage did not answer, in words.
 pub fn stands(storage: &dyn XmipStorage, queue: u128, member: u128) -> Result<Stands, String> {
+    Ok(standing_with_next(storage, queue, member)?.0)
+}
+
+pub(super) fn standing_with_next(
+    storage: &dyn XmipStorage,
+    queue: u128,
+    member: u128,
+) -> Result<(Stands, Option<u128>), String> {
     if let Some(proof) = headed().get(&(queue, member)) {
-        return Ok(proof);
+        return Ok((proof, None));
     }
-    Ok(read_with(storage, queue, 2)?.stands(queue, member))
+    let read = read_with(storage, queue, 2)?;
+    Ok((read.stands(queue, member), read.second))
 }
 
 /// The head of a sequence as read: who holds its first place, whether it

@@ -43,7 +43,7 @@ mod kept;
 mod late;
 mod let_go;
 mod queued;
-pub(crate) use head::seen_next_to;
+pub(crate) use head::{for_send, seen_next_to};
 
 pub use configure::OnFailure;
 pub use configured::{destinations, names, point, received_at};

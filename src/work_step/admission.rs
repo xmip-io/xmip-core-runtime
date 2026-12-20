@@ -85,7 +85,8 @@ impl WorkStep {
         let mut state = self.lock();
         let current = state.owned.len();
         let held = std::mem::replace(&mut state.peak, current).max(current);
-        held as f64 / self.limits.most.max(1) as f64
+        drop(state);
+        crate::pressure::share(held as u64, self.limits.most as u64)
     }
 
     /// The Journey of `held`, of the Work Process at `at`, admitted for a

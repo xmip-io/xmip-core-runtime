@@ -41,9 +41,9 @@
 //!   millisecond, and the processor time of a Message kept in order under
 //!   one and a half times one's side by side;
 //! - `woken.rs`: a Message another node published is sent over the wire,
-//!   through one Storage node on `RocksDB`, within a millisecond of one the
+//!   through one in-memory Storage node within a millisecond of one the
 //!   sending node published itself, each Storage call of the sending node
-//!   timed (`fixture::Failing::taken`).
+//!   timed (`fixture::Failing::taken`). Repeat with `RocksDB` for full disk timings.
 //!
 //! What it stands up is the other test programs' own, shared, not copied:
 //! `tests/running/node.rs`, `tests/plane/certified.rs`, `endpoint.rs` and

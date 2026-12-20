@@ -12,6 +12,24 @@ use super::super::queued::Queued;
 use super::{Heads, Positions, Seen};
 
 impl Heads {
+    /// A local send already taken from this lane will call `ended` and
+    /// queue a fresh check, even on failure. Until then its successor is
+    /// taken by `next_of` when the send heads here. Do not read the head
+    /// or register a remote watch for the rest of that backlog in between.
+    /// This defers scheduling only. The send still proves every head and
+    /// waits for durability before its first byte.
+    ///
+    /// # Errors
+    /// As for [`Self::handed`].
+    pub(crate) fn handed_for_send(
+        &mut self,
+        storage: &dyn XmipStorage,
+    ) -> Result<(Vec<Queued>, Positions), String> {
+        self.check
+            .retain(|queue| self.lanes.get(queue).is_none_or(|lane| lane.taken == 0));
+        self.handed(storage)
+    }
+
     /// Each Message now heading every sequence it holds a place in, of those
     /// whose head moved, taken up; each head found ahead of the next to wait
     /// on. One read of each moved head, none of the queue.

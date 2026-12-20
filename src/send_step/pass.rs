@@ -88,7 +88,9 @@ pub fn send(runtime: &Runtime<'_>, departure: &mut Departure) -> Ended {
     // amendment 2026-11-15).
     let entered = departure.spent.as_ref().map(Spent::entered);
     let began = Instant::now();
-    let headed = crate::sequence::may_go(runtime.storage.as_ref(), &departure.work.journey);
+    let mut next = None;
+    let headed =
+        crate::sequence::for_send(runtime.storage.as_ref(), &departure.work.journey, &mut next);
     departure.steps.set(Step::Sequences, began.elapsed());
     // Heading them: its first byte waits until each write that let it head
     // — the hand-on ahead of it, wherever that was sent — is durable, where
@@ -98,7 +100,7 @@ pub fn send(runtime: &Runtime<'_>, departure: &mut Departure) -> Ended {
         Ok(None) => return Ended::Behind,
         Err(why) => return Ended::Unwritten(why),
     };
-    step.heads_here(departure);
+    step.heads_here(departure, next);
     let Departure {
         work,
         facts,

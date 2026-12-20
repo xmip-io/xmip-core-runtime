@@ -45,6 +45,15 @@ use crate::budget::Lane;
 /// The segment beneath a node every resource's pressure is published at.
 pub const SEGMENT: &str = "pressure";
 
+/// Fraction of a bounded resource for display. Admission uses the exact integers.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a display fraction rounds counts above 2^53; no admission depends on it"
+)]
+pub(crate) fn share(held: u64, most: u64) -> f64 {
+    held.min(most) as f64 / most.max(1) as f64
+}
+
 /// One resource's pressure, kept in atomics: what it holds and its most,
 /// the work queued for it and since when the oldest of it waits, and since
 /// when the one step that asks it for room has waited.
@@ -87,10 +96,7 @@ impl Gauge {
         let current = self.held.load(Ordering::Relaxed);
         let held = self.peak.swap(current, Ordering::Relaxed).max(current);
         let most = self.most.load(Ordering::Relaxed);
-        if most == 0 {
-            return 0.0;
-        }
-        held.min(most) as f64 / most as f64
+        share(held, most)
     }
 
     /// `count` wait for room in it, the oldest since `since`: written under

@@ -293,9 +293,9 @@ pub(super) fn offer(
                 || read.is_some_and(|(read, began)| {
                     let settled = read.settled_since(&state, id);
                     if settled {
-                        // Its settle asked its queue read again, which this
-                        // read goes on past: read on from it.
-                        state.lower(queue, at);
+                        // This scan can itself have consumed the settle's
+                        // request while reading a page older than the settle.
+                        state.revisit(queue, at);
                     }
                     // Known to wait behind a head no Stream of it holds — its
                     // Send Port's, its Group's — that has not moved, or behind
@@ -313,7 +313,7 @@ pub(super) fn offer(
             && let Some(queued) = &queued
         {
             // Handed over, yet being claimed or passed over: let go of.
-            step.ended(queue, queued, TakenUp::Gone);
+            step.recheck(queue, queued, TakenUp::Gone);
         }
         return Some(Positions::new());
     }
