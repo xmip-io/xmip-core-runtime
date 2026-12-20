@@ -85,6 +85,8 @@ impl fmt::Display for Refusal {
 /// A node, started, serving once activated, until [`Running::stop`], or
 /// until it is dropped.
 pub struct Running {
+    /// One identity for the lifetime of these cumulative counters.
+    publisher_started_ns: u64,
     cluster: String,
     /// Its cluster's short name, as its slice gives it.
     short_name: Option<configure::ShortName>,

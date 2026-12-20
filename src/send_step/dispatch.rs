@@ -223,9 +223,13 @@ impl SendStep {
                 // a read of its queue under way, which may have passed its
                 // place before the hand-on landed; and how many wait read
                 // after it, so it is counted once.
+                let began = self.clock.monotonic_nanos();
+                let deadline = began.saturating_add(nanos(*after));
+                at(&mut state.retry_waits, departure.to.name(), |waits| {
+                    waits.note(began, deadline);
+                });
                 drop(state);
-                let at = self.clock.monotonic_nanos().saturating_add(nanos(*after));
-                self.noted((departure.to.name(), departure.queue), at);
+                self.noted((departure.to.name(), departure.queue), deadline);
                 state = self.lock();
             }
             Ended::Behind => {

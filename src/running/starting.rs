@@ -195,6 +195,7 @@ impl Running {
             node_capabilities,
             short_name: tree.service.short_name,
             cluster: tree.service.cluster_name,
+            publisher_started_ns: u64::try_from(clock.unix_timestamp_nanos()).unwrap_or_default(),
             node: tree.service.node_name,
             bound,
             roles,

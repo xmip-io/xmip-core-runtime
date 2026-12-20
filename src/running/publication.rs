@@ -62,16 +62,9 @@
 //! Dismiss on each (`crate::work_step::WorkStep::published`). The rest are
 //! read from the Ledger (`xmip_instances_v1`).
 //!
-//! **The figures** are what [`crate::outcome::Tally`] counted, on the stage
-//! that counts each kind (`observe::Counted::at`; `drawn::counts`): Streams
-//! received at each Receive Location, Journeys opened at each Subscription,
-//! Messages sent at each Send Port, and at the node what failed — refused
-//! at a gate, or a Message written Failed. At each Send Port,
-//! `SendPort/<Port>`, what the send step counted there
-//! (`crate::send_step::PortFigures`): Messages sent, Messages failed, and
-//! those retrying; the kind each stage configures — `ReceiveLocation`,
-//! `Subscription`, `SendPort` — and the node keep only what none of them
-//! counted.
+//! **Figures** follow `observe::Counted::at`. Send Ports also count retries
+//! and waits. The node publishes its counter start time and keeps only
+//! unassigned outcomes, including gate refusals.
 //! At each resource it bounds, its pressure as four levels, and at
 //! `<node>/storage` the Ledger's sync time and the room left where its
 //! Storage files are kept (ADR-0076 clause 1; `pressed`).
@@ -376,7 +369,13 @@ impl Running {
         let figures = self.send.figures();
         let placed = self.tally.placed_counts();
         let tally = self.tally.outcomes();
-        for (scope, counted, value) in counts(node, tally, figures, &placed, &self.locations) {
+        let mut measured = counts(node, tally, figures, &placed, &self.locations);
+        measured.push((
+            node.to_owned(),
+            observe::Counted::PublisherStartedNs,
+            self.publisher_started_ns,
+        ));
+        for (scope, counted, value) in measured {
             snapshot.record_count(Count {
                 scope,
                 counted,
@@ -851,7 +850,11 @@ mod tests {
             Some(4.0),
             "eight received in two seconds"
         );
-        assert_eq!(rate(&later, &out), Some(2.0), "four Streams carry six Messages");
+        assert_eq!(
+            rate(&later, &out),
+            Some(2.0),
+            "four Streams carry six Messages"
+        );
         assert_eq!(activity(&later, &format!("node/{name}")), Some(4.0));
         assert_eq!(rate(&still, &into), Some(0.0), "drawn, not yet stated");
         assert!(

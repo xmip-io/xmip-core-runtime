@@ -1,17 +1,8 @@
-//! The send step, reading its Messages from the Ledger (`runtime-model.md`
-//! section 10, *How a send runs*):
-//!
-//! - a failed send keeps its Message and reason for an operator; the
-//!   receive cycle acknowledged its sender before the send began;
-//! - a send that succeeds is written Completed; one whose hand-on Xmip
-//!   Storage did not take settles Unwritten, and is read again and sent;
-//! - a retry waiting for its backoff holds no thread, no claim and no
-//!   place: its due time is kept at its place in its queue, a stop does not
-//!   wait it out, and a short one is tried again and sent; a restart keeps
-//!   its due time and its count of tries; a Send Port with retry off tries
-//!   once — its `retry` is the retry guard (ADR-0048, amendment 2026-11-14);
-//! - a Sequential Send Port keeps its order, and a Message of it that
-//!   failed blocks its sequence, or is set aside, as `on_failure` says.
+//! Ledger send tests (runtime model section 10). Cover acknowledgement
+//! before delivery, Failed and Completed outcomes, and replay after an
+//! unwritten hand-on. Backoff holds no claim, thread or place. Restart
+//! keeps the due time and try count. A disabled retry guard tries once
+//! (ADR-0048). Sequential Ports either block on failure or set it aside.
 
 use std::assert_matches;
 use std::sync::Arc;
@@ -163,6 +154,7 @@ fn a_send_port_with_retry_off_tries_a_retryable_failure_once_and_fails_it() {
                 assert_eq!(tries.load(Ordering::Relaxed), 1);
                 let figures = &runtime.send.figures()["Out"];
                 assert_eq!((figures.failed, figures.waiting), (1, 0));
+                assert_eq!((figures.retry_attempts, figures.retry_successes), (0, 0));
             });
         },
     );
@@ -194,6 +186,7 @@ fn a_retry_waiting_for_its_backoff_holds_no_thread_no_claim_and_no_place() {
                 let said = &recovering.entries().last().expect("its try").outcome;
                 assert!(said.contains("tried again in"), "{said}");
                 assert_eq!(runtime.send.figures()["Out"].waiting, 1);
+                assert!(runtime.send.figures()["Out"].retry_oldest_ms.is_some());
                 assert_eq!(waiting(runtime), [waits], "still in its queue");
                 queue = Some(runtime.send.queue(&Subscriber::SendPort("Out".to_string())));
                 let other = configure::fixture::test_cluster().node_scope(1);
@@ -253,6 +246,8 @@ fn a_retry_due_is_tried_again_on_the_active_location_and_sent() {
                 let id = carried.journeys[0].journey_id();
                 told.wait_for(id, "completed");
                 assert_eq!(tries.load(Ordering::Relaxed), 3, "once, and again twice");
+                let figures = &runtime.send.figures()["Out"];
+                assert_eq!((figures.retry_attempts, figures.retry_successes), (2, 1));
                 assert_eq!(took(&taken), ["order 1"]);
                 let sent = journey(storage.as_ref(), id);
                 assert_eq!(sent.state, JourneyState::Completed);
@@ -387,6 +382,8 @@ fn a_retry_count_is_kept_in_the_ledger_and_survives_a_restart() {
         sender(node(), far, retried(2, "10ms")),
         |runtime, _, _| {
             dispatching(runtime, |told| told.wait_for(id, "failed"));
+            let figures = &runtime.send.figures()["Out"];
+            assert_eq!((figures.retry_attempts, figures.retry_successes), (2, 0));
         },
     );
     assert_eq!(

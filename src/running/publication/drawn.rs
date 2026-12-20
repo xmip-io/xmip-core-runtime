@@ -326,6 +326,19 @@ pub(super) fn counts(
         if let Some(latency) = figures.latency_us {
             counts.push((scope.clone(), Counted::Latency, latency));
         }
+        counts.push((
+            scope.clone(),
+            Counted::RetryAttempts,
+            figures.retry_attempts,
+        ));
+        counts.push((
+            scope.clone(),
+            Counted::RetrySuccesses,
+            figures.retry_successes,
+        ));
+        if let Some(age) = figures.retry_oldest_ms {
+            counts.push((scope.clone(), Counted::RetryOldestMs, age));
+        }
         counts.push((scope, Counted::Retrying, figures.waiting));
     }
     counts

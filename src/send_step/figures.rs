@@ -3,19 +3,12 @@
 //! its queue for an operator: what its snapshot publishes at the Port's
 //! scope (`crate::running::publication`), so every surface shows it.
 //!
-//! **Now, and what was.** `failing`, `oldest_failing` and `blocked` are the
-//! queue as it stands, as Xmip Storage keeps it: the count and the oldest
-//! of the queue's index of failed Messages in the Ledger, written with each
-//! failure and each act on one, whichever node failed it
-//! (`persist::storage::FailedQueue`); `sent`, `failed` and `last_failure`
-//! are history since the node started. Until 2026-10-06 `last_failure` was
-//! filled from the queue where the node had seen none fail, so history and
-//! now were one figure.
-//!
-//! **The node keeps a window, not the backlog.** Of each Port's index it
-//! keeps how many wait and the oldest `[tuning] failed_window` of them, read
-//! again only where the index's places moved since the last read; the rest
-//! are read from Xmip Storage a page at a time ([`SendStep::failed_messages`]).
+//! The Ledger's failed queue index supplies the current count, oldest
+//! failures and blocking state, including failures from other nodes.
+//! A bounded window is refreshed when index places move. Read further
+//! pages through [`SendStep::failed_messages`]. Delivery, failure and retry
+//! counters are local to this node's lifetime. Backoff timers use its
+//! monotonic clock and expire independently of publication.
 //! Until 2026-10-16 the node kept every one a scan had read Failed, so its
 //! memory grew with the failures (open problem 34).
 
@@ -52,6 +45,12 @@ pub struct PortFigures {
     /// Messages waiting now for a retry's due time, as the last read of its
     /// queue found them in the Ledger, whichever node they wait for.
     pub waiting: u64,
+    /// Repeated delivery passes with an actual Location outcome.
+    pub retry_attempts: u64,
+    /// Repeated delivery passes accepted by the destination.
+    pub retry_successes: u64,
+    /// Age of the oldest current backoff when all waits are accounted for.
+    pub retry_oldest_ms: Option<u64>,
     /// The last that failed here since the node started: its Journey and
     /// why, in words. History: it may since have been resumed or dismissed.
     pub last_failure: Option<(String, String)>,
@@ -225,7 +224,7 @@ impl SendStep {
                   in any order"
     )]
     pub fn figures(&self) -> BTreeMap<String, PortFigures> {
-        let state = self.lock();
+        let mut state = self.lock();
         let mut figures = state.figures.clone();
         for port in state.ports.keys() {
             at(&mut figures, port, |_| {});
@@ -239,6 +238,11 @@ impl SendStep {
             self.clock.monotonic_nanos(),
             self.clock.unix_timestamp_nanos(),
         );
+        for (port, waits) in &mut state.retry_waits {
+            at(&mut figures, port, |port| {
+                port.retry_oldest_ms = waits.oldest(now, port.waiting);
+            });
+        }
         for owned in state.owned.values() {
             if let Some(asked) = owned.standing.unanswered_since() {
                 let since = wall - now.saturating_sub(asked).max(0);

@@ -101,6 +101,7 @@ pub(super) struct State {
     /// How many scans of every queue it made.
     pub(super) scans: u64,
     pub(super) figures: BTreeMap<String, PortFigures>,
+    pub(super) retry_waits: BTreeMap<String, super::retries::Waits>,
     /// By Send Port, how many failed Messages wait in its queue and the
     /// oldest of them, at most its `window`: read from the queue's
     /// index of them in the Ledger, so the evidence outlives a restart,

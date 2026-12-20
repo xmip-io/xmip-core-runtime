@@ -134,7 +134,11 @@ pub fn send(runtime: &Runtime<'_>, departure: &mut Departure) -> Ended {
         })
     };
     let sending = Instant::now();
+    let retry = progress.tries != 0;
     let departed = depart_to(runtime, work, facts, to, (progress, &owned, &kept));
+    if retry {
+        step.retried(to.name(), &departed);
+    }
     let durable_took = waited.get();
     if let Some(took) = durable_took {
         steps.set(Step::Durable, took);
