@@ -9,6 +9,7 @@
 //! change, and a stop that ends it at once. What answering `Cluster` costs
 //! is the timing program's (`tests/measured/clustered.rs`).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -133,6 +134,7 @@ fn a_gathering_node_answers_the_cluster_beside_its_own_and_tells_its_follower() 
 /// change.
 #[derive(Default)]
 struct Listed {
+    reads: AtomicUsize,
     members: Mutex<Vec<Member>>,
     moved: Revision,
 }
@@ -146,6 +148,7 @@ impl Listed {
 
 impl Membership for Listed {
     fn members(&self) -> Result<Vec<Member>, ClusterError> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
         Ok(self.members.locked().clone())
     }
 }
@@ -232,6 +235,7 @@ fn a_monitoring_node_gathers_every_member_itself_in_process_and_follows_them_ane
         .expect("it begins");
 
     let text = until(&monitoring, |text| text.contains("2 of 2"));
+    assert_eq!(listed.reads.load(Ordering::Relaxed), 1);
     let read = Publication::read(&text).expect("a publication");
     assert_eq!(read.node, cluster.scope(), "the cluster's scope");
     assert!(read.source.contains("gathered by"), "{}", read.source);
@@ -251,10 +255,11 @@ fn a_monitoring_node_gathers_every_member_itself_in_process_and_follows_them_ane
 
     // A member joins: the members are followed anew, never asked again.
     let joined = member(1, &[NodeRole::Receiving], Some(second.address()));
-    let mut members = listed.members().expect("listed");
+    let mut members = listed.members.locked().clone();
     members.push(joined);
     listed.list(members);
     let text = until(&monitoring, |text| text.contains("3 of 3"));
+    assert_eq!(listed.reads.load(Ordering::Relaxed), 2);
     assert!(
         text.contains(&format!(
             "{}/ReceiveLocation/Invoices",

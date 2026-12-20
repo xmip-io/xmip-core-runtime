@@ -165,21 +165,21 @@ impl Drop for Monitoring {
 
 /// Follow the members until the gathering stops: each time they are read
 /// anew and differ from those gathered, a fresh gatherer of them replaces
-/// the one before. One that does not start leaves the one before gathering,
-/// and is tried again when the members are next read.
+/// the one before. A failed membership read leaves the current gatherer
+/// running until the next successful read.
 fn followed(
     shared: &Shared,
     (root, by): (&str, &str),
     members: &dyn Members,
     reach: &(dyn Fn(&Member) -> Reach + Send + Sync),
 ) {
-    let mut gathered: Option<Vec<Member>> = None;
+    let mut previous: Option<Vec<Member>> = None;
     while !shared.stopping() {
         let seen = members.moved().now();
         if let Ok(listed) = members.members()
-            && gathered.as_ref() != Some(&listed)
-            && let Ok(gatherer) = Gatherer::start(root, Some(by), members, reach)
+            && previous.as_ref() != Some(&listed)
         {
+            let gatherer = Gatherer::from_members(root, Some(by), &listed, reach);
             // A stop while it started takes no gatherer from here on: one
             // started meanwhile is let go, never kept.
             let mut current = shared.current.locked();
@@ -192,7 +192,7 @@ fn followed(
             if let Some(before) = before {
                 before.wake();
             }
-            gathered = Some(listed);
+            previous = Some(listed);
         }
         members
             .moved()

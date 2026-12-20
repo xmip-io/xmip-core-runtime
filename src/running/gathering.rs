@@ -13,12 +13,12 @@
 //! Observer there: every node lists each node declaring monitoring in its
 //! `[operate] observers` (`configure::observers`, ADR-0009, amendment
 //! 2026-11-13). A node that presents no `[operate]` certificate reaches no
-//! other, and says why at each member's `<node>/reached`. Each member's
-//! surface is kept while the members change, so a member already followed
-//! is never reached anew.
+//! other, and says why at each member's `<node>/reached`. Successive gatherers
+//! share a surface while its address is still followed. Only the gatherers
+//! own it, so a removed address cannot keep a remote follow alive.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use xcluster::Member;
 use xcore::lock::Locked;
@@ -80,11 +80,6 @@ impl Running {
     /// `own`, its publication; every other over its operate address,
     /// presenting its own `[operate]` identity, the surface telling time by
     /// the node's Clock.
-    #[expect(
-        clippy::significant_drop_tightening,
-        reason = "the surfaces kept are held across an open, so an address is opened once \
-                  however many ask"
-    )]
     fn reaching(&self, itself: &str, own: &Arc<dyn Published>) -> Reaching {
         let identity = self.operate.as_ref().map_or_else(
             || Err(NO_IDENTITY.to_string()),
@@ -99,7 +94,7 @@ impl Running {
         );
         let (itself, own) = (itself.to_string(), gather::own(Arc::clone(own)));
         let clock = Arc::clone(&self.clock);
-        let kept: Mutex<BTreeMap<String, Arc<Remote>>> = Mutex::default();
+        let kept = Surfaces::default();
         Box::new(move |member: &Member| {
             if member.node == itself {
                 return Reach {
@@ -117,19 +112,49 @@ impl Running {
                 .as_ref()
                 .map_err(Clone::clone)
                 .and_then(|identity| {
-                    let mut kept = kept.locked();
-                    if let Some(remote) = kept.get(address) {
-                        return Ok(Arc::clone(remote) as Arc<dyn Follow>);
-                    }
-                    let remote = Arc::new(Remote::open(address, identity, Arc::clone(&clock))?);
-                    kept.insert(address.to_string(), Arc::clone(&remote));
-                    Ok(remote as Arc<dyn Follow>)
+                    kept.surface(address, || {
+                        Ok(Arc::new(Remote::open(
+                            address,
+                            identity,
+                            Arc::clone(&clock),
+                        )?))
+                    })
                 });
             Reach {
                 at: format!("at {address}"),
                 through,
             }
         })
+    }
+}
+
+/// An index private to this monitoring node and its operate identity.
+/// A new gatherer starts before its predecessor retires, so the existing
+/// surface can be borrowed even when the member list changes.
+#[derive(Default)]
+struct Surfaces {
+    addresses: Mutex<BTreeMap<String, Weak<dyn Follow>>>,
+}
+
+impl Surfaces {
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the surfaces kept are held across an open, so an address is opened once \
+                  however many ask"
+    )]
+    fn surface(
+        &self,
+        address: &str,
+        open: impl FnOnce() -> Result<Arc<dyn Follow>, String>,
+    ) -> Result<Arc<dyn Follow>, String> {
+        let mut kept = self.addresses.locked();
+        if let Some(surface) = kept.get(address).and_then(Weak::upgrade) {
+            return Ok(surface);
+        }
+        kept.retain(|_, surface| surface.strong_count() > 0);
+        let surface = open()?;
+        kept.insert(address.to_string(), Arc::downgrade(&surface));
+        Ok(surface)
     }
 }
 
@@ -146,3 +171,36 @@ const NO_IDENTITY: &str = "this node presents no [operate] certificate, so it re
 
 /// Why a member is not reached where its row names no operate address.
 const NO_ADDRESS: &str = "its membership names no operate address: it listens on no network";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plane::Board;
+
+    #[test]
+    fn only_a_followed_address_keeps_its_surface_alive() {
+        let kept = Surfaces::default();
+        let open = || Ok(gather::own(Arc::new(Board::default())));
+        let one = kept.surface("first", open).expect("first gatherer");
+        let before = Arc::downgrade(&one);
+        let same = kept
+            .surface("first", || Err("reopened".into()))
+            .expect("shared");
+        assert!(Arc::ptr_eq(&one, &same));
+        drop(one);
+        assert!(before.upgrade().is_some());
+        drop(same);
+        assert!(before.upgrade().is_none());
+
+        for index in 0..100 {
+            let at = index.to_string();
+            let current = kept.surface(&at, open).expect("moved");
+            assert_eq!(kept.addresses.locked().len(), 1);
+            drop(current);
+        }
+        assert!(kept.surface("first", || Err("offline".into())).is_err());
+        assert!(kept.addresses.locked().is_empty());
+        let again = kept.surface("first", open).expect("rejoined");
+        assert!(!before.ptr_eq(&Arc::downgrade(&again)));
+    }
+}

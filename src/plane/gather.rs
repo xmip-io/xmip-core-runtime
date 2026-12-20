@@ -130,7 +130,16 @@ impl Gatherer {
         membership: &dyn Membership,
         reach: &dyn Fn(&Member) -> Reach,
     ) -> Result<Self, ClusterError> {
-        let listed = membership.members()?;
+        Ok(Self::from_members(root, by, &membership.members()?, reach))
+    }
+
+    /// Follow exactly the snapshot the monitor compared with its last one.
+    pub(super) fn from_members(
+        root: &str,
+        by: Option<&str>,
+        listed: &[Member],
+        reach: &dyn Fn(&Member) -> Reach,
+    ) -> Self {
         let members: Vec<Followed> = listed
             .iter()
             .map(|member| {
@@ -161,11 +170,11 @@ impl Gatherer {
         let assembler = (!followers.is_empty())
             .then(|| assembler::started(&gathering, built, window))
             .flatten();
-        Ok(Self {
+        Self {
             gathering,
             assembler,
             followers,
-        })
+        }
     }
 
     /// The view last assembled.
