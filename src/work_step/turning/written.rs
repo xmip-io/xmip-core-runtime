@@ -65,12 +65,7 @@ impl Taking<'_> {
             port: String::new(),
         });
         let handled = journey.journey_id().value();
-        for (what, message) in std::mem::take(&mut self.history) {
-            let skipped = failed && matches!(what, Handling::Made | Handling::Published);
-            if !skipped {
-                instance.handled(entry(now, what, message, handled));
-            }
-        }
+        std::mem::take(&mut self.history).apply(&mut instance, now, handled, failed);
         if failed {
             let message = work.message.message_id().value();
             instance.handled(entry(now, Handling::Failed, message, handled));
@@ -167,15 +162,14 @@ pub(in crate::work_step) const fn entry(
 }
 
 /// The hand-on of `journey` under `claim`, with what the turn `made`.
-pub(in crate::work_step) fn hand_on(claim: &Claim, journey: &Journey, made: Made) -> HandOn {
+pub(in crate::work_step) fn hand_on(claim: &Claim, journey: &Journey, mut made: Made) -> HandOn {
     HandOn {
         claim: claim.clone(),
         result: journey_record(journey),
-        messages: made
-            .new
-            .iter()
-            .filter_map(|id| made.messages.get(id))
-            .map(message_record)
+        messages: std::mem::take(&mut made.new)
+            .into_iter()
+            .filter_map(|id| made.take_message(id))
+            .map(|message| message_record(&message))
             .collect(),
         next: made.opened.iter().map(journey_record).collect(),
         leaves: Vec::new(),

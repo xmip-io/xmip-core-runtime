@@ -27,28 +27,57 @@ use persist::storage::Hold;
 #[derive(Default)]
 pub(super) struct Made {
     pub(super) staged: Vec<crate::arrival::Staged>,
-    pub(super) messages: HashMap<u128, Message>,
+    messages: HashMap<u128, Member>,
     pub(super) new: Vec<u128>,
     pub(super) opened: Vec<Journey>,
     pub(super) holds: Vec<Hold>,
     pub(super) pickups: Vec<Holding>,
 }
 
+struct Member {
+    message: Message,
+    queued_for_write: bool,
+}
+
 impl Made {
+    pub(super) fn remember(&mut self, message: Message) {
+        self.messages
+            .entry(message.message_id().value())
+            .or_insert(Member {
+                message,
+                queued_for_write: false,
+            });
+    }
+
     fn add(&mut self, message: Message) -> u128 {
         let id = message.message_id().value();
-        self.new.push(id);
-        self.messages.insert(id, message);
+        if self
+            .messages
+            .insert(
+                id,
+                Member {
+                    message,
+                    queued_for_write: true,
+                },
+            )
+            .is_none_or(|old| !old.queued_for_write)
+        {
+            self.new.push(id);
+        }
         id
+    }
+
+    pub(super) fn take_message(&mut self, id: u128) -> Option<Message> {
+        self.messages.remove(&id).map(|member| member.message)
     }
 
     /// The Message `id`, made in this turn or read from the Ledger.
     pub(super) fn message(&mut self, runtime: &Runtime<'_>, id: u128) -> Result<Message, String> {
         if let Some(message) = self.messages.get(&id) {
-            return Ok(message.clone());
+            return Ok(message.message.clone());
         }
         let message = stored(runtime, id)?;
-        self.messages.insert(id, message.clone());
+        self.remember(message.clone());
         Ok(message)
     }
 }
@@ -66,28 +95,39 @@ pub(super) fn work(
     (node, work, on): (u32, &Work, u128),
 ) -> Result<Event, String> {
     let message = made.message(runtime, on)?;
+    let mut arrivals = Vec::new();
+    let mut accept = |message| {
+        arrivals.push(arrival(running, made.add(message), made)?);
+        Ok::<(), String>(())
+    };
     let outcome = match work {
         Work::Assign(assignments) => {
             let context = assign::apply(message.context().clone(), assignments);
-            Ok(vec![message.assigned(
-                MessageId::new(runtime.ids.next_u128()),
-                context,
-            )])
+            accept(message.assigned(MessageId::new(runtime.ids.next_u128()), context))?;
+            Ok(())
         }
-        Work::Unit(call) => running.units.call(call, &message, runtime.ids),
-        Work::Debatch(call) => debatch(runtime, running, call, &message, made)?,
+        Work::Unit(call) => match running.units.call(call, &message, runtime.ids) {
+            Ok(messages) => {
+                for child in messages {
+                    accept(child)?;
+                }
+                Ok(())
+            }
+            Err(thrown) => Err(thrown),
+        },
+        Work::Debatch(call) => match debatch(runtime, running, call, &message, accept)? {
+            Ok(stage) => {
+                made.staged.push(stage);
+                Ok(())
+            }
+            Err(thrown) => Err(thrown),
+        },
     };
     match outcome {
-        Ok(messages) => {
-            let made_now = messages
-                .into_iter()
-                .map(|message| arrival(running, made.add(message), made))
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(Event::Done {
-                node,
-                made: made_now,
-            })
-        }
+        Ok(()) => Ok(Event::Done {
+            node,
+            made: arrivals,
+        }),
         Err(thrown) => Ok(Event::Threw {
             node,
             code: thrown.code,
@@ -108,19 +148,16 @@ fn debatch(
     running: &Running,
     call: &Call,
     message: &Message,
-    made: &mut Made,
-) -> Result<Result<Vec<Message>, Thrown>, String> {
+    accept: impl FnMut(Message) -> Result<(), String>,
+) -> Result<Result<crate::arrival::Staged, Thrown>, String> {
     let mut split = match running.units.splitter(call) {
         Ok(split) => split,
         Err(thrown) => return Ok(Err(thrown)),
     };
     let unit = format!("unit '{}' of '{}'", call.unit, call.module);
     let mut staged = crate::arrival::Staged::new(runtime, message);
-    let parts = staged.checked(runtime, None, message, split.as_mut(), Some(&unit))?;
-    if parts.is_ok() {
-        made.staged.push(staged);
-    }
-    Ok(parts.map_err(|failures| Thrown {
+    let parts = staged.checked(runtime, None, message, split.as_mut(), Some(&unit), accept)?;
+    Ok(parts.map(|()| staged).map_err(|failures| Thrown {
         code: crate::split::REFUSED.to_string(),
         reason: failures.to_string(),
     }))
@@ -147,7 +184,7 @@ pub(super) fn combine(
     let mut member = |id| {
         // A Message created in this turn has no Ledger row yet.
         if let Some(message) = made.messages.get(&id) {
-            return Ok(message.clone());
+            return Ok(message.message.clone());
         }
         let message = stored(runtime, id)?;
         // Empty records consume cache space too. Never insert an entry just to evict it.
@@ -156,7 +193,7 @@ pub(super) fn combine(
             .saturating_add(message.length())
             .saturating_add(metadata as u64);
         if !budget.batch_persist.unwrap_or(bytes > window) {
-            made.messages.insert(id, message.clone());
+            made.remember(message.clone());
         }
         Ok::<_, String>(message)
     };
@@ -183,6 +220,7 @@ pub(super) fn arrival(running: &Running, id: u128, made: &Made) -> Result<Arriva
     let message = made
         .messages
         .get(&id)
+        .map(|member| &member.message)
         .ok_or("a Message the turn did not make")?;
     let promoted = promoted(&running.gathering, message)?;
     let values = running
@@ -262,7 +300,14 @@ pub(super) fn publish(
             }
         ));
     }
-    if !made.new.contains(&message) {
+    // Each child already has a slot. Searching every preceding ID here
+    // made a large Debatch quadratic.
+    let member = made
+        .messages
+        .get_mut(&message)
+        .ok_or("missing published Message")?;
+    if !member.queued_for_write {
+        member.queued_for_write = true;
         made.new.push(message);
     }
     crate::sequence::delivered(runtime.sends, &mut opened, runtime.ids);

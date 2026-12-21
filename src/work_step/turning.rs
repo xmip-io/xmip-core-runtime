@@ -38,6 +38,7 @@ use crate::send_step::under_claim::Under;
 use crate::sequence::{Placing, Queued, behind, waits_on};
 
 mod claim;
+mod history;
 pub(super) mod written;
 
 /// The most acts one turn carries out: a flow that keeps asking for work
@@ -171,7 +172,7 @@ fn claimed(
         staged: Vec::new(),
         on: Vec::new(),
         why: "no step of its Instance waits for it",
-        history: Vec::new(),
+        history: history::History::default(),
     };
     match taking.take(work) {
         Ok(Some(turn)) => {
@@ -230,7 +231,7 @@ struct Taking<'a> {
     why: &'static str,
     /// What the turn took, made and published, in order, each Message by
     /// its identifier: the Instance's history it adds to.
-    history: Vec<(Handling, u128)>,
+    history: history::History,
 }
 
 type Taken = Result<Option<Turn>, (Box<ReceivedWork>, String)>;
@@ -272,7 +273,7 @@ impl Taking<'_> {
             instance.ended = None;
             self.history.push((Handling::Resumed, message));
         }
-        self.made.messages.insert(message, work.message.clone());
+        self.made.remember(work.message.clone());
         let event = if work.journey.state == JourneyState::Waiting {
             self.history.push((Handling::Due, message));
             Event::Due
@@ -426,7 +427,9 @@ impl Taking<'_> {
                 let next = next.map_err(Refused::Unfit)?;
                 if let Event::Done { made, .. } = &next {
                     let made = made.iter().map(|one| (Handling::Made, one.message));
-                    self.history.extend(made);
+                    for event in made {
+                        self.history.push(event);
+                    }
                 }
                 events.insert(0, next);
             }

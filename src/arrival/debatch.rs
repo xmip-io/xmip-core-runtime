@@ -232,7 +232,8 @@ impl Staged {
         parent: &Message,
         splitter: &mut dyn Split,
         unit: Option<&str>,
-    ) -> Result<Result<Vec<Message>, Outcomes>, String> {
+        mut accept: impl FnMut(Message) -> Result<(), String>,
+    ) -> Result<Result<(), Outcomes>, String> {
         let available = self.budget.most().saturating_sub(self.budget.held());
         let window = runtime.budget.chunk.min(available / 2);
         let small = parent.length() <= gate.map_or(window, |g| window.min(g.ceiling.bytes()));
@@ -242,7 +243,9 @@ impl Staged {
         let parts = read(runtime, parent, splitter, self)?;
         let count = i64::try_from(parts.len()).map_err(|_overflow| "too many records")?;
         let mut outcomes = Outcomes::new(split::STAGE, split::ITEM);
-        let mut valid = Vec::new();
+        // A Work Process may catch a refusal and continue. Never hand it
+        // a prefix of a split that will throw. Receive still checks every contract.
+        let refused = gate.is_none() && parts.iter().any(Result::is_err);
         let mut index = 0;
         for (position, record) in (1_i64..).zip(parts) {
             self.keep()?;
@@ -254,6 +257,9 @@ impl Staged {
                 }
                 Ok(kept) => kept,
             };
+            if refused {
+                continue;
+            }
             let slot = index;
             index += 1;
             if gate.is_some_and(|g| kept.length > g.ceiling.bytes()) {
@@ -276,7 +282,7 @@ impl Staged {
             let child = split::part(parent, section, runtime.ids, position, count);
             let Some(gate) = gate else {
                 self.charge(child.record().len())?;
-                valid.push(child);
+                accept(child)?;
                 continue;
             };
             let done = match gate.contracts.process(runtime, child, gate.ceiling) {
@@ -313,10 +319,10 @@ impl Staged {
             }
             // Drop the validator's whole-record cache before loading another.
             let restored = fresh(runtime, &done, self)?;
-            valid.push(restored);
+            accept(restored)?;
         }
         if outcomes.is_empty() {
-            Ok(Ok(valid))
+            Ok(Ok(()))
         } else {
             let mut failed = outcomes
                 .failed
@@ -366,12 +372,23 @@ pub(super) fn receive(
 ) -> Arrived {
     let mut stage = Staged::new(runtime, parent);
     let mut splitter = records.bounded(gate.ceiling.bytes()).splitter();
-    let failure = match stage.checked(runtime, Some(gate), parent, &mut splitter, None) {
+    let mut messages = Vec::new();
+    let failure = match stage.checked(
+        runtime,
+        Some(gate),
+        parent,
+        &mut splitter,
+        None,
+        |message| {
+            messages.push(message);
+            Ok(())
+        },
+    ) {
         Err(reason) => Arrived::Failed { reason },
         Ok(Err(failures)) => Arrived::Refused {
             reason: Refused::Contract(failures.to_string()),
         },
-        Ok(Ok(messages)) => {
+        Ok(Ok(())) => {
             let mut children = Vec::with_capacity(messages.len());
             for message in messages {
                 if let Err(reason) = stage.keep() {

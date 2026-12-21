@@ -174,6 +174,29 @@ fn a_message_is_split_a_record_a_message_each_published_in_the_order_of_its_reco
 }
 
 #[test]
+fn more_children_than_the_history_window_are_ordered_or_all_refused() {
+    let children: Vec<_> = (0..96).map(|id| id.to_string()).collect();
+    let text = children.join("\n");
+    for persist in [false, true] {
+        let storage = memory();
+        turned_with(&storage, &text, false, Some(persist));
+        assert_eq!(
+            published_to(&storage, "Lines"),
+            children
+                .iter()
+                .map(|line| vec![line.clone()])
+                .collect::<Vec<_>>()
+        );
+
+        let storage = memory();
+        let bad = format!("{text}\nbad!");
+        turned_with(&storage, &bad, false, Some(persist));
+        assert_eq!(published_to(&storage, "Lines"), Vec::<Vec<String>>::new());
+        assert_eq!(published_to(&storage, "Refused"), vec![vec![bad]]);
+    }
+}
+
+#[test]
 fn a_record_the_unit_refuses_throws_record_refused_which_the_design_catches() {
     let storage = memory();
     carried_and_turned(&storage, "one\nbad!\nthree\n", false);
