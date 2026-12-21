@@ -1,7 +1,7 @@
 //! Assemble a Batch in member order with a cache local to this act.
 use super::{Made, Running, Runtime, arrival, stored};
 use crate::budget::Budget;
-use message::{Message, MessageCreationSource};
+use message::Message;
 use process::Event;
 use std::collections::HashMap;
 use xcore::MessageId;
@@ -35,12 +35,7 @@ pub(in crate::work_step) fn combine(
         sections.extend_from_slice(member(id)?.sections());
     }
     drop(cache);
-    let batch = first.transformed(
-        MessageId::new(runtime.ids.next_u128()),
-        sections,
-        first.context().clone(),
-        MessageCreationSource::Batch,
-    );
+    let batch = first.batched(MessageId::new(runtime.ids.next_u128()), sections);
     let id = made.add(batch);
     Ok(Event::Done {
         node,
