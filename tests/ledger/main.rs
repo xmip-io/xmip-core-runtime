@@ -253,7 +253,10 @@ fn child() {
         "working" => work_process::work_until_killed(&test_node(&place)),
         "work-timer" => work_recovery::waiting(&test_node(&place)),
         "work-interrupted" => work_recovery::interrupted(&test_node(&place)),
-        "turn-audit" => turn_audit::commit_until_killed(&test_node(&place)),
+        "turn-audit" => turn_audit::commit_until_killed(&test_node(&place), None),
+        "turn-written" => {
+            turn_audit::commit_until_killed(&test_node(&place), Some(place.join("output")));
+        }
         "unsynced" => unsynced::answered_until_killed(&place),
         other => panic!("no child does '{other}'"),
     }

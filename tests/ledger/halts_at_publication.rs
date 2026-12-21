@@ -173,6 +173,14 @@ impl XmipStorage for HaltsAtPublication {
         self.0.write_audit(entry)
     }
 
+    fn turn_summary(
+        &self,
+        location: &str,
+        delivered: Option<u128>,
+    ) -> Result<Option<Vec<u8>>, PersistError> {
+        self.0.turn_summary(location, delivered)
+    }
+
     fn keep_audit(&self, most: u32, chunk: usize) -> Result<u32, PersistError> {
         self.0.keep_audit(most, chunk)
     }

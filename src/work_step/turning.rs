@@ -197,12 +197,16 @@ fn claimed(
                     .map(|summary| crate::ledger::audit_entry(summary.record().clone())),
             );
             let saved = runtime.storage.commit_turn(turn, inline);
+            // A lost reply can also mean Storage committed the turn.
+            if !summaries.is_empty() && !matches!(saved, Ok(false)) {
+                pickup.deliver_summaries();
+            }
             match saved {
                 Ok(true) => {
                     for stage in &taking.staged {
                         stage.committed();
                     }
-                    taking.published.committed_turn(pickup, summaries);
+                    taking.published.publish(pickup);
                     step.seen(running, instance_id, finished, &instance);
                     Turned::Done
                 }

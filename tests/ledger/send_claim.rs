@@ -92,7 +92,7 @@ fn taken_over(clock: &Pinned, storage: &dyn XmipStorage, id: JourneyId) {
 
 /// The Send Port and the Send Location the Message of the Journey `id` was
 /// sent through, as its hops keep them.
-fn sent_through(storage: &dyn XmipStorage, id: JourneyId) -> Vec<(String, String)> {
+pub(super) fn sent_through(storage: &dyn XmipStorage, id: JourneyId) -> Vec<(String, String)> {
     let message = journey(storage, id).messages()[0].message_id.value();
     let query = Query {
         ask: Ask::HopsOf { message },

@@ -69,25 +69,6 @@ impl Totals {
             .collect()
     }
 
-    /// Storage already holds the authoritative records. The program sink
-    /// receives the same IDs only after the turn was accepted.
-    pub(crate) fn committed_turn(self, pickup: &Pickup, summaries: Vec<Prepared>) {
-        self.publish(pickup);
-        if summaries.is_empty() {
-            return;
-        }
-        if let Some(audit) = pickup.audit.clone() {
-            xaudit::keeper::later(move || {
-                for summary in summaries {
-                    xcore::told::told(
-                        audit.emit_prepared(&summary),
-                        "a committed routing summary could not be copied to program Audit",
-                    );
-                }
-            });
-        }
-    }
-
     pub(crate) fn publish(self, pickup: &Pickup) {
         if self.0.is_empty() {
             return;
@@ -239,7 +220,7 @@ mod tests {
     use xaudit::program_audit::ProgramAudit;
 
     #[test]
-    fn only_a_committed_turn_reports_one_version_per_matched_rule() {
+    fn preparation_groups_one_version_per_matched_rule_and_writes_nothing() {
         let at = file::temporary::Folder::new("runtime-versioned-turn");
         let audit = ProgramAudit::new("versioned turn", Some(FileSink::new(&*at)));
         let rules = vec![ConfiguredSubscription::unfiled(subscription("orders"))];
@@ -256,23 +237,21 @@ mod tests {
         committed.add(&holding);
         committed.add(&holding);
         let summaries = committed.summaries(&pickup, 42);
-        let id = summaries[0].record().audit_id.to_string();
-        committed.committed_turn(&pickup, summaries);
-        xaudit::keeper::settle();
-        let data = std::fs::read(at.join(xaudit::audit_store::FILE_NAME)).expect("audit");
-        let mut routed = xaudit::audit_entry::parse(&data)
-            .entries
-            .into_iter()
-            .filter(|entry| entry.action == "subscription.routed");
-        let entry = routed.next().expect("committed rule");
-        assert_eq!(entry.audit_id, id);
-        let fields = entry.properties;
+        assert_eq!(summaries.len(), 1);
+        let fields = &summaries[0].record().properties;
         assert_eq!(fields["instance"], "42");
         assert_eq!(fields["picked_up"], "4");
         assert_eq!(
             fields["subscription_version"],
             pickup.subscription_version("orders").expect("rule")
         );
-        assert!(routed.next().is_none());
+        xaudit::keeper::settle();
+        let data = std::fs::read(at.join(xaudit::audit_store::FILE_NAME)).expect("audit");
+        assert!(
+            !xaudit::audit_entry::parse(&data)
+                .entries
+                .iter()
+                .any(|entry| entry.action == "subscription.routed")
+        );
     }
 }

@@ -57,6 +57,7 @@ use crate::configured_subscription::ConfiguredSubscription;
 use crate::tuning::Tuning;
 
 mod acting;
+mod delivery;
 mod holding;
 mod released;
 mod replay;
@@ -81,6 +82,7 @@ pub struct Pickup {
     /// Whether its node routes by any Subscription ([`Pickup::routing_none`]).
     routes: bool,
     storage: Arc<dyn XmipStorage>,
+    delivery: Option<Arc<delivery::Delivery>>,
     audit: Option<ProgramAudit>,
     pub(crate) versions: Versions,
     state: Mutex<State>,
@@ -188,6 +190,7 @@ impl Pickup {
         routes: bool,
     ) -> Result<Arc<Self>, String> {
         let now = now_unix_nanos();
+        let audit = audit.map(|program| program.for_node(node));
         let versions = Versions::of(&configured);
         let mut entries = Vec::new();
         for configured in configured {
@@ -224,6 +227,7 @@ impl Pickup {
         let pickup = Arc::new(Self {
             node: node.to_string(),
             routes,
+            delivery: delivery::Delivery::open(&storage, audit.as_ref()),
             storage,
             audit,
             versions,
@@ -235,6 +239,12 @@ impl Pickup {
         pickup.loaded();
         REGISTERED.register(&pickup);
         Ok(pickup)
+    }
+
+    pub(crate) fn deliver_summaries(&self) {
+        if let Some(delivery) = &self.delivery {
+            delivery.wake();
+        }
     }
 
     /// Every node's pickup this process holds.
