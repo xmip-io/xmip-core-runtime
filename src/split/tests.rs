@@ -80,6 +80,8 @@ fn every_refused_record_is_gathered_and_the_split_fails_once_with_a_summary() {
     .expect_err("all or nothing");
 
     assert_eq!(failures.total, 5, "every record is still split");
+    let succeeded: Vec<_> = failures.succeeded.iter().map(|s| s.position).collect();
+    assert_eq!(succeeded, [1, 3, 5]);
     let positions: Vec<Option<u64>> = failures.failed.iter().map(|f| f.at.position).collect();
     assert_eq!(positions, [Some(2), Some(4)]);
     for failed in &failures.failed {
@@ -106,6 +108,8 @@ fn fed_a_chunk_at_a_time_each_record_is_written_as_soon_as_it_is_complete() {
     let mut splitting = Splitting::new((crate::ledger::in_memory(), &ids, 64), (&mut lines, None));
 
     splitting.feed(b"one\ntw").expect("fed");
+    assert_eq!(splitting.failures.succeeded_count(), 0);
+    assert!(splitting.records.capacity() > 0);
     assert_eq!(
         splitting.written(),
         1,

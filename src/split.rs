@@ -150,23 +150,31 @@ impl<'a> Splitting<'a> {
     }
 
     fn write(&mut self) -> Result<(), String> {
-        let records = std::mem::take(&mut self.records);
-        for record in records {
+        let mut records = std::mem::take(&mut self.records);
+        for record in records.drain(..) {
             let position = self.failures.took();
             match record {
                 // Once one failed nothing is made, so nothing more is kept.
                 Record::Part(bytes) if self.failures.is_empty() => {
                     let section = self.section(&bytes)?;
                     self.written.push(section);
-                    self.failures.succeed(position, None);
                 }
                 Record::Part(_) => self.failures.succeed(position, None),
                 Record::Refused(reason) => {
+                    // A successful batch returns only sections. Until the first
+                    // refusal those sections already account for every success.
+                    if self.failures.is_empty() {
+                        self.failures.succeeded.reserve(self.written.len());
+                        for earlier in 1..position {
+                            self.failures.succeed(earlier, None);
+                        }
+                    }
                     let artifact = self.artifact.clone();
                     self.failures.fail((REFUSED, reason), artifact, position);
                 }
             }
         }
+        self.records = records;
         Ok(())
     }
 
