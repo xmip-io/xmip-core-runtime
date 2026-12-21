@@ -252,16 +252,12 @@ impl Taking<'_> {
         };
         let over = record.as_ref().map_or(0, |record| record.turns);
         self.on = self.waits_for((instance_id, over), &work, &keys);
-        let checkpoint = record
-            .filter(|record| !record.ended)
-            .map(|record| record.body);
-        let restore = || match &checkpoint {
-            Some(body) => form::read::<Instance>(body).map_err(|why| why.to_string()),
-            None => Ok(Instance::new()),
-        };
-        let mut instance = match restore() {
-            Ok(instance) => instance,
-            Err(why) => return fail(&work, why),
+        let (mut checkpoint, mut instance) = match record.filter(|record| !record.ended) {
+            Some(record) => match form::Checkpoint::open(record.body) {
+                Ok(opened) => opened,
+                Err(why) => return fail(&work, why.to_string()),
+            },
+            None => (form::Checkpoint::default(), Instance::new()),
         };
         let message = work.message.message_id().value();
         if instance.ended.is_some() {
@@ -294,7 +290,7 @@ impl Taking<'_> {
             Event::Arrived(arrival)
         };
         let now = self.runtime.clock.unix_timestamp_nanos();
-        let ended = match self.advance(&work, &mut instance, event, now) {
+        let ended = match self.advance(&work, &mut instance, &mut checkpoint, event, now) {
             Ok(Some(ended)) => Some(ended),
             Ok(None) => None,
             Err(Refused::NotWaiting) => return Ok(None),
@@ -307,20 +303,20 @@ impl Taking<'_> {
             let keys = std::mem::take(&mut instance.keys);
             let turns = instance.turns;
             drop(instance);
-            instance = match restore() {
+            instance = match checkpoint.rollback() {
                 Ok(before) => Instance {
                     keys,
                     turns,
                     ended: ended.clone(),
                     ..before
                 },
-                Err(why) => return fail(&work, why),
+                Err(why) => return fail(&work, why.to_string()),
             };
         }
         Ok(Some(self.written(
             work,
             (instance_id, over),
-            (checkpoint.unwrap_or_default(), instance),
+            (checkpoint, instance),
             ended.as_ref(),
             now,
         )))
@@ -394,6 +390,7 @@ impl Taking<'_> {
         &mut self,
         work: &ReceivedWork,
         instance: &mut Instance,
+        checkpoint: &mut form::Checkpoint,
         event: Event,
         now: i128,
     ) -> Result<Option<Outcome>, Refused> {
@@ -402,7 +399,10 @@ impl Taking<'_> {
         let mut ended = None;
         let mut carried = 0;
         while let Some((event, children)) = events.pop_front() {
-            let acts = self.running.flow.advance(instance, &event, now)?;
+            let acts = self
+                .running
+                .flow
+                .advance_checkpoint(instance, checkpoint, &event, now)?;
             let mut expected = children.reported(&event);
             if let Children::Direct(range) = children {
                 for index in range {
@@ -441,7 +441,7 @@ impl Taking<'_> {
                         self.runtime,
                         self.running,
                         &mut self.made,
-                        (node, &messages),
+                        (node, checkpoint.members().chain(messages)),
                     ),
                     Act::Publish { message } => {
                         self.publish(work, message)?;

@@ -40,7 +40,7 @@ impl Taking<'_> {
         &mut self,
         work: ReceivedWork,
         (instance_id, over): (u128, u64),
-        (buffer, mut instance): (Vec<u8>, Instance),
+        (checkpoint, mut instance): (form::Checkpoint, Instance),
         ended: Option<&Outcome>,
         now: i128,
     ) -> Turn {
@@ -126,7 +126,7 @@ impl Taking<'_> {
                     work_process: self.running.name.clone(),
                     turns: instance.turns.max(over + 1),
                     ended: finished,
-                    body: form::rewrite_instance(&instance, buffer),
+                    body: checkpoint.finish(&instance),
                     // Xmip Storage's to set as it writes it.
                     updated_unix_nanos: 0,
                 },

@@ -176,9 +176,9 @@ pub(super) fn combine(
     runtime: &Runtime<'_>,
     running: &Running,
     made: &mut Made,
-    (node, messages): (u32, &[u128]),
+    (node, mut messages): (u32, impl Iterator<Item = u128>),
 ) -> Result<Event, String> {
-    let Some((&head, rest)) = messages.split_first() else {
+    let Some(head) = messages.next() else {
         return Ok(Event::Done {
             node,
             made: Vec::new(),
@@ -206,7 +206,7 @@ pub(super) fn combine(
     };
     let first = member(head)?;
     let mut sections = first.sections().to_vec();
-    for &id in rest {
+    for id in messages {
         sections.extend_from_slice(member(id)?.sections());
     }
     let batch = first.transformed(
