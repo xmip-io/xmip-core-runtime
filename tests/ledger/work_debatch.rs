@@ -174,6 +174,19 @@ fn a_message_is_split_a_record_a_message_each_published_in_the_order_of_its_reco
 }
 
 #[test]
+fn one_debatch_larger_than_the_loop_guard_publishes_all_children() {
+    let storage = memory();
+    let text = "a\n".repeat(10_001);
+    turned_with(&storage, &text, false, Some(true));
+    let cluster = configure::fixture::test_cluster().scope();
+    let queue = xmip_core_runtime::sending::queue(&cluster, &Subscriber::SendPort("Lines".into()));
+    let output = storage.read_held(queue, 0, 1).expect("output count");
+    assert_eq!(output.count, 10_001);
+    assert_eq!(output.held.len(), 1);
+    assert_eq!(published_to(&storage, "Refused"), Vec::<Vec<String>>::new());
+}
+
+#[test]
 fn more_children_than_the_history_window_are_ordered_or_all_refused() {
     let children: Vec<_> = (0..96).map(|id| id.to_string()).collect();
     let text = children.join("\n");
@@ -193,6 +206,17 @@ fn more_children_than_the_history_window_are_ordered_or_all_refused() {
         turned_with(&storage, &bad, false, Some(persist));
         assert_eq!(published_to(&storage, "Lines"), Vec::<Vec<String>>::new());
         assert_eq!(published_to(&storage, "Refused"), vec![vec![bad]]);
+    }
+}
+
+#[test]
+fn refusals_before_and_between_valid_records_leave_no_child_in_either_mode() {
+    let text = "bad!\none\nbad!\ntwo\n";
+    for persist in [false, true] {
+        let storage = memory();
+        turned_with(&storage, text, false, Some(persist));
+        assert_eq!(published_to(&storage, "Lines"), Vec::<Vec<String>>::new());
+        assert_eq!(published_to(&storage, "Refused"), vec![vec![text]]);
     }
 }
 

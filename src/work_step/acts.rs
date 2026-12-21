@@ -93,11 +93,18 @@ pub(super) fn work(
     running: &Running,
     made: &mut Made,
     (node, work, on): (u32, &Work, u128),
+    direct: bool,
 ) -> Result<Event, String> {
     let message = made.message(runtime, on)?;
     let mut arrivals = Vec::new();
     let mut accept = |message| {
-        arrivals.push(arrival(running, made.add(message), made)?);
+        let id = made.add(message);
+        if direct {
+            // Validate promotion without building a list of unused Arrival values.
+            promoted(&running.gathering, &made.messages[&id].message)?;
+        } else {
+            arrivals.push(arrival(running, id, made)?);
+        }
         Ok::<(), String>(())
     };
     let outcome = match work {

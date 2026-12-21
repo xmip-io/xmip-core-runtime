@@ -39,6 +39,7 @@ use crate::sequence::{Placing, Queued, behind, waits_on};
 
 mod claim;
 mod history;
+mod publications;
 pub(super) mod written;
 
 /// The most acts one turn carries out: a flow that keeps asking for work
@@ -374,6 +375,19 @@ impl Taking<'_> {
             .instance(self.runtime.storage.as_ref(), journey, keys)
     }
 
+    fn publish(&mut self, work: &ReceivedWork, message: u128) -> Result<(), Refused> {
+        acts::publish(
+            self.runtime,
+            self.pickup,
+            &mut self.made,
+            (&work.journey, self.body),
+            message,
+        )
+        .map_err(Refused::Unfit)?;
+        self.history.push((Handling::Published, message));
+        Ok(())
+    }
+
     /// `instance` advanced on `event` and every act carried out, until no
     /// work is asked for: how it ended, where it did.
     fn advance(
@@ -383,29 +397,46 @@ impl Taking<'_> {
         event: Event,
         now: i128,
     ) -> Result<Option<Outcome>, Refused> {
-        let mut events = vec![event];
+        use publications::Children;
+        let mut events = std::collections::VecDeque::from([(event, Children::None)]);
         let mut ended = None;
         let mut carried = 0;
-        while let Some(event) = events.pop() {
+        while let Some((event, children)) = events.pop_front() {
             let acts = self.running.flow.advance(instance, &event, now)?;
-            for act in acts {
-                carried += 1;
-                if carried > MOST_ACTS {
-                    return Err(Refused::Unfit(format!(
-                        "it asked for more than {MOST_ACTS} acts"
-                    )));
+            let mut expected = children.reported(&event);
+            if let Children::Direct(range) = children {
+                for index in range {
+                    self.publish(work, self.made.new[index])?;
                 }
+            }
+            for act in acts {
+                publications::charge(&mut carried, &mut expected, &act)?;
+                let mut output = Children::None;
                 let next = match act {
                     Act::Work {
                         node,
                         work: asked,
                         message,
-                    } => acts::work(
-                        self.runtime,
-                        self.running,
-                        &mut self.made,
-                        (node, &asked, message),
-                    ),
+                    } => {
+                        let split = matches!(asked, process::program::Work::Debatch(_));
+                        let direct = split && self.running.flow.publishes_debatch(node);
+                        let start = self.made.new.len();
+                        let result = acts::work(
+                            self.runtime,
+                            self.running,
+                            &mut self.made,
+                            (node, &asked, message),
+                            direct,
+                        );
+                        if split && matches!(result, Ok(Event::Done { .. })) {
+                            output = if direct {
+                                Children::Direct(start..self.made.new.len())
+                            } else {
+                                Children::Reported
+                            };
+                        }
+                        result
+                    }
                     Act::Combine { node, messages } => acts::combine(
                         self.runtime,
                         self.running,
@@ -413,10 +444,7 @@ impl Taking<'_> {
                         (node, &messages),
                     ),
                     Act::Publish { message } => {
-                        let from = (&work.journey, self.body);
-                        acts::publish(self.runtime, self.pickup, &mut self.made, from, message)
-                            .map_err(Refused::Unfit)?;
-                        self.history.push((Handling::Published, message));
+                        self.publish(work, message)?;
                         continue;
                     }
                     Act::Ended(outcome) => {
@@ -425,13 +453,17 @@ impl Taking<'_> {
                     }
                 };
                 let next = next.map_err(Refused::Unfit)?;
-                if let Event::Done { made, .. } = &next {
+                if let Children::Direct(range) = &output {
+                    for &id in &self.made.new[range.clone()] {
+                        self.history.push((Handling::Made, id));
+                    }
+                } else if let Event::Done { made, .. } = &next {
                     let made = made.iter().map(|one| (Handling::Made, one.message));
                     for event in made {
                         self.history.push(event);
                     }
                 }
-                events.insert(0, next);
+                events.push_back((next, output));
             }
         }
         Ok(ended)

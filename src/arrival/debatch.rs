@@ -23,7 +23,7 @@ pub struct Staged {
     pub(crate) parent: MessageId,
     storage: Arc<dyn XmipStorage>,
     pub(crate) summary: Option<through::Summary>,
-    streams: Vec<StreamId>,
+    streams: Vec<Kept>,
     memory: Option<Vec<stream::Stream>>,
     finished: AtomicBool,
     budget: Arc<crate::budget::Budget>,
@@ -78,12 +78,15 @@ impl Staged {
     }
 
     pub(crate) fn ids(&self) -> Vec<u128> {
-        self.streams.iter().map(|id| id.value()).collect()
+        self.streams
+            .iter()
+            .map(|kept| kept.stream.value())
+            .collect()
     }
     pub(crate) fn committed(&self) {
         self.finished.store(true, Ordering::Release);
     }
-    fn save(&mut self, stream: StreamId, bytes: Vec<u8>) -> Result<Kept, String> {
+    fn save(&mut self, stream: StreamId, bytes: Vec<u8>) -> Result<(), String> {
         let length = bytes.len() as u64;
         if self.memory.is_some() {
             self.charge(
@@ -93,14 +96,14 @@ impl Staged {
                     .saturating_add(size_of::<stream::Stream>()),
             )?;
         }
-        self.streams.push(stream);
+        self.streams.push(Kept {
+            stream,
+            length,
+            chunks: 1,
+        });
         if let Some(memory) = &mut self.memory {
             memory.push(stream::Stream::new(stream, bytes, None));
-            return Ok(Kept {
-                stream,
-                length,
-                chunks: 1,
-            });
+            return Ok(());
         }
         self.storage
             .stage_record(
@@ -114,11 +117,7 @@ impl Staged {
             .map_err(|why| why.to_string())?;
         self.renewed
             .store(self.started.elapsed().as_secs(), Ordering::Relaxed);
-        Ok(Kept {
-            stream,
-            length,
-            chunks: 1,
-        })
+        Ok(())
     }
 
     fn clear(&self) -> Result<(), String> {
@@ -126,8 +125,8 @@ impl Staged {
             return Ok(());
         }
         let mut failure = None;
-        for &id in &self.streams {
-            if let Err(why) = self.storage.discard_record(self.parent, id) {
+        for kept in &self.streams {
+            if let Err(why) = self.storage.discard_record(self.parent, kept.stream) {
                 failure = Some(why.to_string());
             }
         }
@@ -146,32 +145,43 @@ impl Drop for Staged {
     }
 }
 
+// Valid records already have an ordered descriptor for cleanup. Only
+// refusals need extra positions to reconstruct the complete input order.
+#[derive(Default)]
+struct Framing {
+    count: i64,
+    errors: std::collections::VecDeque<(i64, String)>,
+}
+
 fn read(
     runtime: &Runtime<'_>,
     parent: &Message,
     splitter: &mut dyn Split,
     stage: &mut Staged,
-) -> Result<Vec<Result<Kept, String>>, String> {
-    let mut parts = Vec::new();
+    check_contracts: bool,
+) -> Result<Framing, String> {
+    let mut framing = Framing::default();
     visit(runtime, parent, splitter, |record| {
         stage.keep()?;
         let Some(record) = record else { return Ok(()) };
-        let fixed = size_of::<Result<Kept, String>>()
-            + size_of::<StreamId>()
-            + size_of::<Message>()
-            + size_of::<Arrived>()
-            + size_of::<u128>();
-        stage.charge(fixed)?;
-        parts.push(match record {
-            Record::Part(bytes) => Ok(stage.save(StreamId::new(runtime.ids.next_u128()), bytes)?),
-            Record::Refused(why) => {
-                stage.charge(why.len())?;
-                Err(why)
+        framing.count = framing.count.checked_add(1).ok_or("too many records")?;
+        // Reserve space for the result, including positions in a failure report.
+        stage.charge(size_of::<Message>() + size_of::<Arrived>() + size_of::<u128>())?;
+        match record {
+            Record::Part(bytes) => {
+                if check_contracts || framing.errors.is_empty() {
+                    stage.charge(size_of::<Kept>())?;
+                    stage.save(StreamId::new(runtime.ids.next_u128()), bytes)?;
+                }
             }
-        });
+            Record::Refused(why) => {
+                stage.charge(why.len().saturating_add(size_of::<(i64, String)>()))?;
+                framing.errors.push_back((framing.count, why));
+            }
+        }
         Ok(())
     })?;
-    Ok(parts)
+    Ok(framing)
 }
 
 fn visit(
@@ -240,26 +250,23 @@ impl Staged {
         if !runtime.budget.debatch_persist.unwrap_or(!small) {
             self.memory = Some(Vec::new());
         }
-        let parts = read(runtime, parent, splitter, self)?;
-        let count = i64::try_from(parts.len()).map_err(|_overflow| "too many records")?;
+        let Framing { count, mut errors } = read(runtime, parent, splitter, self, gate.is_some())?;
         let mut outcomes = Outcomes::new(split::STAGE, split::ITEM);
         // A Work Process may catch a refusal and continue. Never hand it
         // a prefix of a split that will throw. Receive still checks every contract.
-        let refused = gate.is_none() && parts.iter().any(Result::is_err);
+        let refused = gate.is_none() && !errors.is_empty();
         let mut index = 0;
-        for (position, record) in (1_i64..).zip(parts) {
+        for position in 1..=count {
             self.keep()?;
             let at = outcomes.took();
-            let kept = match record {
-                Err(why) => {
-                    outcomes.fail((split::REFUSED, why), unit.map(str::to_owned), at);
-                    continue;
-                }
-                Ok(kept) => kept,
-            };
+            if let Some((_, why)) = errors.pop_front_if(|(at, _)| *at == position) {
+                outcomes.fail((split::REFUSED, why), unit.map(str::to_owned), at);
+                continue;
+            }
             if refused {
                 continue;
             }
+            let kept = self.streams[index];
             let slot = index;
             index += 1;
             if gate.is_some_and(|g| kept.length > g.ceiling.bytes()) {
