@@ -18,7 +18,6 @@
 //! only by inverting the estate's direction. So it lives in the crate that
 //! already composes the three, which is ADR-0044's rule read upward.
 
-use std::fmt;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -26,63 +25,17 @@ use xcore::lock::Locked;
 
 use xcore::fastest::FastestOfFive;
 
-use crate::budget::Over;
 use crate::generation::ReceivedWork;
 use crate::message_path::Carried;
-use authenticate::Refusal;
-use authorize::Decision;
 use context::IdentityFacts;
-use identify::Presented;
-use route::{Promoted, Routing, SourceError};
+use route::{Promoted, Routing};
 
 mod placed;
+mod refused;
+pub use refused::Refused;
 
 use placed::Placed;
 pub(crate) use placed::PlacedCounts;
-
-/// Why a Stream never began a Journey.
-#[derive(Clone, Debug)]
-pub enum Refused {
-    /// The arrival carried something this mechanism recognizes and could not
-    /// read — a malformed certificate, a truncated envelope.
-    ///
-    /// Distinct from carrying nothing, which is ordinary and reaches the
-    /// circumstance instead.
-    Identification(String),
-    /// The secret was not accepted, or not accepted here: why, and the
-    /// claim the gate was handed, with its layer and how it was established
-    /// (ADR-0019 clauses 5 and 8), so the refused attempt is audited as the
-    /// transport event ADR-0013 clause 1 makes it. Its proof never leaves
-    /// the gate: what is kept of it is its mechanism, value and provenance.
-    Authentication(Refusal, Box<Presented>),
-    /// Verified, and not permitted to post here.
-    Authorization(Decision),
-    /// Verified and permitted, and a property a Subscription's filter names
-    /// cannot be read: bytes where text is compared, or a prefix no loaded
-    /// route technology provides (ADR-0046, amended 2026-09-24).
-    Promotion(SourceError),
-    /// A named receive Contract refused this Message before publication.
-    Contract(String),
-    /// Verified and permitted, and above its Receive Location's ceiling: a
-    /// large Message at a Location that takes none, read no further than
-    /// its ceiling and a byte (open problem 256), or one a step must hold
-    /// whole at a Location that takes them (open problems 38 and 50). Never
-    /// read whole, its sender refused and so still answering for it (the
-    /// owner, 2026-12-02).
-    Ceiling(Over),
-}
-
-impl fmt::Display for Refused {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Identification(detail) | Self::Contract(detail) => write!(f, "{detail}"),
-            Self::Authentication(refusal, _) => write!(f, "{refusal}"),
-            Self::Authorization(decision) => write!(f, "{decision}"),
-            Self::Promotion(error) => write!(f, "{error}"),
-            Self::Ceiling(over) => write!(f, "{over}"),
-        }
-    }
-}
 
 /// What became of one arrival.
 #[derive(Clone, Debug)]

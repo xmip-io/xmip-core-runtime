@@ -76,10 +76,10 @@ use std::time::Duration;
 
 use configure::LocationSettings;
 use net::accepting::Limits as Bounds;
-use persist::storage::standby::Timings;
+mod timing;
 use schedule::pace::Pace;
 use serde::{Deserialize, Serialize};
-use xcluster::Timing;
+
 use xcore::settings::Applies;
 
 use crate::pool::Limits;
@@ -273,52 +273,6 @@ impl Tuning {
         }
     }
 
-    /// Every bound the node's sync plane runs by (`xcluster::sync`).
-    #[must_use]
-    pub const fn sync(&self) -> Timing {
-        Timing {
-            beat: self.sync_beat,
-            silence: self.sync_silence,
-            handshake: self.sync_handshake,
-            watch: self.sync_watch,
-            connect: self.sync_connect,
-            write: self.sync_write,
-            retry: self.sync_retry,
-            retry_most: self.sync_retry_most,
-            follow: self.sync_follow,
-            connections: self.sync_connections,
-            handshakes: self.sync_handshakes,
-        }
-    }
-
-    /// How every TCP connect the node's process makes sends a SYN nobody
-    /// answered again (`net::connect`), which the node lends the process as
-    /// it starts.
-    #[must_use]
-    pub fn retransmission(&self) -> net::Retransmission {
-        net::Retransmission {
-            first: self.connect_retransmit,
-            times: u8::try_from(self.connect_retransmissions).unwrap_or(u8::MAX),
-        }
-    }
-
-    /// What bounds a node's dealings with Storage nodes, and a Storage
-    /// node's with the others, what it keeps of their waits and of the
-    /// records it writes as their primary among them
-    /// (`persist::storage::standby`).
-    #[must_use]
-    pub const fn storage(&self) -> Timings {
-        Timings {
-            beat: self.storage_beat,
-            silence: self.storage_silence,
-            timeout: self.storage_timeout,
-            pass_over: self.storage_pass_over,
-            kept: self.storage_kept,
-            unwaited: self.storage_unwaited,
-            writer_kept: self.storage_writer_kept,
-        }
-    }
-
     /// The window pressure is read across and the share at which a
     /// resource is at its most (ADR-0076 clause 2).
     #[must_use]
@@ -462,7 +416,7 @@ mod tests {
         assert_eq!(tuning.local_timeout, LOCAL_TIMEOUT);
         assert_eq!(tuning.operate(), crate::plane::limits::OPERATE);
         assert_eq!(tuning.storage_listener(), persist::storage::LISTENER);
-        assert_eq!(tuning.sync(), Timing::default());
+        assert_eq!(tuning.sync(), xcluster::Timing::default());
         let said = read("sync_beat = \"250ms\"\nsync_follow = \"5s\"").expect("read");
         assert_eq!(
             (said.sync().beat, said.sync().follow, said.sync().silence),
