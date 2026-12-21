@@ -119,6 +119,10 @@ pub struct Tuning {
     /// The ceiling of one Message held whole, in chunks; `None` where the
     /// node says none, and its byte budget is (`crate::budget::Ceiling`).
     pub whole_chunks: Option<usize>,
+    /// Prefer Ledger references when collecting Batch members. Omit for automatic selection.
+    pub batch_persist: Option<bool>,
+    /// Stage Debatch Streams in Storage before publication. Omit for automatic selection.
+    pub debatch_persist: Option<bool>,
     /// The threads of the node's large lane: the large Messages it carries
     /// in at once, and those it sends at once (`crate::budget::Lane`).
     pub large_threads: usize,
@@ -222,6 +226,8 @@ impl Tuning {
             work_scan: duration("work_scan"),
             failed_window: count("failed_window"),
             send_chunks_per_thread: count("send_chunks_per_thread"),
+            batch_persist: read.optional_boolean("batch_persist"),
+            debatch_persist: read.optional_boolean("debatch_persist"),
             whole_chunks: read
                 .optional_integer("whole_chunks")
                 .and_then(|chunks| usize::try_from(chunks).ok()),
@@ -509,6 +515,12 @@ mod tests {
                 tuning.send_chunks_per_thread
             ),
             (RECEIVE_CHUNKS_PER_THREAD, SEND_CHUNKS_PER_THREAD)
+        );
+        assert_eq!((tuning.batch_persist, tuning.debatch_persist), (None, None));
+        let explicit = read("batch_persist = true\ndebatch_persist = false").expect("persistence");
+        assert_eq!(
+            (explicit.batch_persist, explicit.debatch_persist),
+            (Some(true), Some(false))
         );
         assert_eq!(tuning.whole_chunks, None, "the byte budget's, worked out");
         assert_eq!(

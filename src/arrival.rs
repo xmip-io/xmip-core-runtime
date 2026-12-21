@@ -904,6 +904,56 @@ settings={delimiter="<>",max_records=100,max_record_bytes=4}
         assert_eq!(kept(), 102, "two originals and a hundred private children");
         drop(good);
         assert_eq!(kept(), 2, "abandoning a planned batch frees its children");
+        let budget = &engine.budget.batches;
+        assert_eq!(budget.held(), 0);
+        let room = size_of::<Arrived>() as u64 * 3;
+        let other = budget.hold(budget.most() - room).expect("other batch");
+        let failed = run(&"OK<>".repeat(100));
+        assert!(matches!(failed,Arrived::Failed{reason} if reason.contains("Debatch metadata")));
+        assert_eq!(kept(), 3, "only the original remains after memory refusal");
+        assert_eq!(budget.held(), budget.most() - room);
+        drop(other);
+        gate.ceiling = Ceiling::of(1024);
+        for (setting, expected) in [(None, 5), (Some(false), 5), (Some(true), 0)] {
+            let tuned = crate::budget::NodeBudget::of(&crate::tuning::Tuning {
+                debatch_persist: setting,
+                ..Default::default()
+            });
+            let engine = Runtime {
+                budget: &tuned,
+                ..engine
+            };
+            let result = arrive(
+                &engine,
+                &gate,
+                ReceivedStream::new(
+                    std::io::Cursor::new(b"OK<>OK<>OK<>OK<>OK".to_vec()),
+                    "https://xmip.example/in/party-x",
+                )
+                .presenting(Presented::passed(
+                    mechanism::mutual_tls(),
+                    "CN=party-x.example",
+                )),
+            );
+            let Arrived::Debatched {
+                staged, children, ..
+            } = result
+            else {
+                panic!("{result:?}")
+            };
+            assert_eq!(staged.inline().expect("children").len(), expected);
+            assert_eq!(children.len(), 5);
+            for id in staged.ids() {
+                assert_eq!(
+                    engine
+                        .storage
+                        .read_stream(StreamId::new(id))
+                        .expect("read")
+                        .is_some(),
+                    expected == 0
+                );
+            }
+        }
     }
 
     #[test]

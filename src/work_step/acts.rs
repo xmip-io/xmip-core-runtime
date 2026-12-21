@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use journey::{ChainCause, ChainLimit, Journey, JourneyMessageRef};
-use message::{Message, MessageCreationSource, MessageSection};
+use message::{Message, MessageCreationSource};
 use process::program::{Call, Work};
 use process::{Arrival, Event};
 use route::Subscriber;
@@ -130,20 +130,31 @@ pub(super) fn combine(
     made: &mut Made,
     (node, messages): (u32, &[u128]),
 ) -> Result<Event, String> {
-    let mut members = Vec::with_capacity(messages.len());
-    for id in messages {
-        members.push(made.message(runtime, *id)?);
-    }
-    let Some(first) = members.first() else {
+    let Some((&head, rest)) = messages.split_first() else {
         return Ok(Event::Done {
             node,
             made: Vec::new(),
         });
     };
-    let sections: Vec<MessageSection> = members
-        .iter()
-        .flat_map(|member| member.sections().iter().cloned())
-        .collect();
+    let budget = runtime.budget;
+    let available = budget.batches.most().saturating_sub(budget.batches.held());
+    let window = budget.chunk.min(available);
+    let mut bytes = 0_u64;
+    let mut member = |id| {
+        // A Message created in this turn has no Ledger row yet.
+        let cached = made.messages.contains_key(&id);
+        let message = made.message(runtime, id)?;
+        bytes = bytes.saturating_add(message.length());
+        if !cached && budget.batch_persist.unwrap_or(bytes > window) {
+            made.messages.remove(&id);
+        }
+        Ok::<_, String>(message)
+    };
+    let first = member(head)?;
+    let mut sections = first.sections().to_vec();
+    for &id in rest {
+        sections.extend_from_slice(member(id)?.sections());
+    }
     let batch = first.transformed(
         MessageId::new(runtime.ids.next_u128()),
         sections,

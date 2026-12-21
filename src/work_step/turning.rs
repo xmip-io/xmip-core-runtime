@@ -174,23 +174,37 @@ fn claimed(
         history: Vec::new(),
     };
     match taking.take(work) {
-        Ok(Some(turn)) => match runtime.storage.turn(&turn) {
-            Ok(true) => {
-                for stage in &taking.staged {
-                    stage.committed();
+        Ok(Some(turn)) => {
+            let mut records = Vec::new();
+            for stage in &taking.staged {
+                match stage.keep().and_then(|()| stage.inline()) {
+                    Ok(parts) => records.extend(parts),
+                    Err(why) => return Turned::Unwritten(why),
                 }
-                for holding in &taking.published {
-                    pickup.published(holding);
-                }
-                step.seen(running, &turn.instances);
-                Turned::Done
             }
-            Ok(false) => release(
-                "its Instance moved on since it was read, or another took its key".to_string(),
-                taking.on,
-            ),
-            Err(why) => Turned::Unwritten(why.to_string()),
-        },
+            let saved = if records.is_empty() {
+                runtime.storage.turn(&turn)
+            } else {
+                runtime.storage.turn_inline(&turn, records)
+            };
+            match saved {
+                Ok(true) => {
+                    for stage in &taking.staged {
+                        stage.committed();
+                    }
+                    for holding in &taking.published {
+                        pickup.published(holding);
+                    }
+                    step.seen(running, &turn.instances);
+                    Turned::Done
+                }
+                Ok(false) => release(
+                    "its Instance moved on since it was read, or another took its key".to_string(),
+                    taking.on,
+                ),
+                Err(why) => Turned::Unwritten(why.to_string()),
+            }
+        }
         Ok(None) => release(taking.why.to_string(), taking.on),
         Err((work, why)) => taking.fail(work, &why),
     }

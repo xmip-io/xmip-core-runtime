@@ -243,7 +243,21 @@ impl Budget {
         self.state.locked()
     }
 
-    fn release(&self, charge: u64) {
+    pub(crate) fn try_charge(&self, charge: u64) -> Result<(), String> {
+        let mut state = self.lock();
+        if charge > self.most.saturating_sub(state.held) {
+            return Err(format!(
+                "Debatch metadata exceeds available node memory ({} bytes held, {} requested, {} allowed)",
+                state.held, charge, self.most
+            ));
+        }
+        state.held += charge;
+        self.gauge.holds(state.held);
+        drop(state);
+        Ok(())
+    }
+
+    pub(crate) fn release(&self, charge: u64) {
         if charge == 0 {
             return;
         }
@@ -291,6 +305,10 @@ pub struct NodeBudget {
     /// Each of its pools' threads at work against its most, kept as each
     /// pool is made (ADR-0076 clause 1).
     pub pools: Pools,
+    pub(crate) batch_persist: Option<bool>,
+    pub(crate) debatch_persist: Option<bool>,
+    /// Shared allowance for Debatch metadata and inline data across both lanes.
+    pub(crate) batches: std::sync::Arc<Budget>,
 }
 
 impl NodeBudget {
@@ -328,6 +346,9 @@ impl NodeBudget {
             chunk,
             ceiling,
             pools: Pools::default(),
+            batch_persist: tuning.batch_persist,
+            debatch_persist: tuning.debatch_persist,
+            batches: std::sync::Arc::new(Budget::new(held.max(received))),
         }
     }
 

@@ -10,7 +10,14 @@ pub(super) fn publish(
     stage: &Staged,
     children: &[Arrived],
 ) -> Result<(usize, Vec<Journey>), String> {
+    use codec::form::Form;
     let publisher = super::publisher(runtime);
+    let mut scratch = Vec::new();
+    stage.charge(
+        children
+            .len()
+            .saturating_mul(size_of::<Published>() + size_of::<persist::storage::Publication>()),
+    )?;
     let mut plans = Vec::<Published>::with_capacity(children.len());
     let mut writes = Vec::with_capacity(children.len());
     let withdraw = |plans: &[Published]| {
@@ -19,19 +26,32 @@ pub(super) fn publish(
         }
     };
     for child in children {
+        stage.keep().inspect_err(|_| withdraw(&plans))?;
         let (write, plan) =
             super::plan(&publisher, pickup, gate, child).inspect_err(|_| withdraw(&plans))?;
         plans.push(plan);
+        scratch.clear();
+        write.write(&mut scratch);
+        stage
+            .charge(scratch.len())
+            .inspect_err(|_| withdraw(&plans))?;
         writes.push(write);
     }
     runtime.send.carry_crossed(runtime.storage.as_ref());
-    let (claims, durable) = runtime
-        .storage
-        .publish_records(stage.parent, writes, stage.ids())
-        .map_err(|why| {
-            withdraw(&plans);
-            why.to_string()
-        })?;
+    let records = stage.inline().inspect_err(|_| withdraw(&plans))?;
+    let (claims, durable) = if records.is_empty() {
+        runtime
+            .storage
+            .publish_records(stage.parent, writes, stage.ids())
+    } else {
+        runtime
+            .storage
+            .publish_inline(stage.parent, writes, records)
+    }
+    .map_err(|why| {
+        withdraw(&plans);
+        why.to_string()
+    })?;
     durable.wait().map_err(|why| {
         withdraw(&plans);
         why.to_string()

@@ -1,11 +1,13 @@
-//! Read one Stream incrementally. Private Ledger Streams hold the children
-//! between framing and validation. Only their identifiers reach publication.
+//! Read one Stream incrementally. Small children can accompany the final write.
+//! Larger inputs use private Ledger Streams between framing and publication.
 use context::IdentityFacts;
 use message::{Message, MessageSection};
 use persist::storage::{StreamChunk, XmipStorage};
 use std::io::Read;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 use xcore::{MessageId, Outcomes, SectionId, StreamId};
 
 use crate::ledger::{Chunks, Kept};
@@ -19,7 +21,12 @@ pub struct Staged {
     pub(crate) parent: MessageId,
     storage: Arc<dyn XmipStorage>,
     streams: Vec<StreamId>,
+    memory: Option<Vec<stream::Stream>>,
     finished: AtomicBool,
+    budget: Arc<crate::budget::Budget>,
+    charged: AtomicU64,
+    started: Instant,
+    renewed: AtomicU64,
 }
 
 impl std::fmt::Debug for Staged {
@@ -32,6 +39,41 @@ impl std::fmt::Debug for Staged {
 }
 
 impl Staged {
+    pub(crate) fn charge(&self, bytes: usize) -> Result<(), String> {
+        self.budget.try_charge(bytes as u64)?;
+        self.charged.fetch_add(bytes as u64, Ordering::Relaxed);
+        Ok(())
+    }
+
+    pub(crate) fn keep(&self) -> Result<(), String> {
+        let elapsed = self.started.elapsed().as_secs();
+        if self.memory.is_none()
+            && !self.streams.is_empty()
+            && elapsed.saturating_sub(self.renewed.load(Ordering::Relaxed)) >= 60
+        {
+            self.storage
+                .renew_records(self.parent)
+                .map_err(|why| why.to_string())?;
+            self.renewed
+                .store(self.started.elapsed().as_secs(), Ordering::Relaxed);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn inline(&self) -> Result<Vec<StreamChunk>, String> {
+        self.memory
+            .iter()
+            .flatten()
+            .map(|stream| {
+                Ok(StreamChunk {
+                    stream: stream.id(),
+                    index: 0,
+                    bytes: stream.load().map_err(|why| why.to_string())?.to_vec(),
+                })
+            })
+            .collect()
+    }
+
     pub(crate) fn ids(&self) -> Vec<u128> {
         self.streams.iter().map(|id| id.value()).collect()
     }
@@ -40,7 +82,23 @@ impl Staged {
     }
     fn save(&mut self, stream: StreamId, bytes: Vec<u8>) -> Result<Kept, String> {
         let length = bytes.len() as u64;
+        if self.memory.is_some() {
+            self.charge(
+                bytes
+                    .len()
+                    .saturating_mul(2)
+                    .saturating_add(size_of::<stream::Stream>()),
+            )?;
+        }
         self.streams.push(stream);
+        if let Some(memory) = &mut self.memory {
+            memory.push(stream::Stream::new(stream, bytes, None));
+            return Ok(Kept {
+                stream,
+                length,
+                chunks: 1,
+            });
+        }
         self.storage
             .stage_record(
                 self.parent,
@@ -51,6 +109,8 @@ impl Staged {
                 },
             )
             .map_err(|why| why.to_string())?;
+        self.renewed
+            .store(self.started.elapsed().as_secs(), Ordering::Relaxed);
         Ok(Kept {
             stream,
             length,
@@ -59,7 +119,7 @@ impl Staged {
     }
 
     fn clear(&self) -> Result<(), String> {
-        if self.finished.load(Ordering::Acquire) {
+        if self.memory.is_some() || self.finished.load(Ordering::Acquire) {
             return Ok(());
         }
         let mut failure = None;
@@ -78,6 +138,7 @@ impl Staged {
 
 impl Drop for Staged {
     fn drop(&mut self) {
+        self.budget.release(self.charged.load(Ordering::Relaxed));
         xcore::told::told(self.clear(), "temporary Debatch Streams discarded");
     }
 }
@@ -88,12 +149,15 @@ fn read(
     splitter: &mut dyn Split,
     stage: &mut Staged,
 ) -> Result<Vec<Result<Kept, String>>, String> {
-    let mut buffer = vec![0; runtime.chunk.max(1)];
+    // Even a chunk containing only delimiters can emit one diagnostic per byte.
+    let window = runtime.chunk.max(1).div_ceil(size_of::<Record>());
+    let mut buffer = vec![0; window];
     let mut ready = Vec::new();
     let mut parts = Vec::new();
     for (number, section) in parent.sections().iter().enumerate() {
         let mut input = section.stream.reader().map_err(|why| why.to_string())?;
         loop {
+            stage.keep()?;
             let n = input.read(&mut buffer).map_err(|why| why.to_string())?;
             if n == 0 {
                 if number + 1 == parent.sections().len() {
@@ -103,11 +167,20 @@ fn read(
                 splitter.feed(&buffer[..n], &mut ready);
             }
             for record in ready.drain(..) {
+                let fixed = size_of::<Result<Kept, String>>()
+                    + size_of::<StreamId>()
+                    + size_of::<Message>()
+                    + size_of::<Arrived>()
+                    + size_of::<u128>();
+                stage.charge(fixed)?;
                 parts.push(match record {
                     Record::Part(bytes) => {
                         Ok(stage.save(StreamId::new(runtime.ids.next_u128()), bytes)?)
                     }
-                    Record::Refused(why) => Err(why),
+                    Record::Refused(why) => {
+                        stage.charge(why.len())?;
+                        Err(why)
+                    }
                 });
             }
             if n == 0 {
@@ -124,7 +197,12 @@ impl Staged {
             parent: parent.message_id(),
             storage: Arc::clone(runtime.storage),
             streams: Vec::new(),
+            memory: None,
             finished: AtomicBool::new(false),
+            budget: Arc::clone(&runtime.budget.batches),
+            charged: AtomicU64::new(0),
+            started: Instant::now(),
+            renewed: AtomicU64::new(0),
         }
     }
     pub(crate) fn checked(
@@ -135,12 +213,19 @@ impl Staged {
         splitter: &mut dyn Split,
         unit: Option<&str>,
     ) -> Result<Result<Vec<Message>, Outcomes>, String> {
+        let available = self.budget.most().saturating_sub(self.budget.held());
+        let window = runtime.budget.chunk.min(available / 2);
+        let small = parent.length() <= gate.map_or(window, |g| window.min(g.ceiling.bytes()));
+        if !runtime.budget.debatch_persist.unwrap_or(!small) {
+            self.memory = Some(Vec::new());
+        }
         let parts = read(runtime, parent, splitter, self)?;
         let count = i64::try_from(parts.len()).map_err(|_overflow| "too many records")?;
         let mut outcomes = Outcomes::new(split::STAGE, split::ITEM);
         let mut valid = Vec::new();
         let mut index = 0;
         for (position, record) in (1_i64..).zip(parts) {
+            self.keep()?;
             let at = outcomes.took();
             let kept = match record {
                 Err(why) => {
@@ -162,11 +247,15 @@ impl Staged {
             let section = MessageSection {
                 section_id: SectionId::new(runtime.ids.next_u128()),
                 name: None,
-                stream: kept.stream(runtime.storage, None),
+                stream: self.memory.as_ref().map_or_else(
+                    || kept.stream(runtime.storage, None),
+                    |memory| memory[slot].clone(),
+                ),
                 contract: None,
             };
             let child = split::part(parent, section, runtime.ids, position, count);
             let Some(gate) = gate else {
+                self.charge(child.record().len())?;
                 valid.push(child);
                 continue;
             };
@@ -174,7 +263,9 @@ impl Staged {
                 Ok(done) => done,
                 Err(reason) => match *reason {
                     Arrived::Refused { reason } => {
-                        outcomes.fail((split::REFUSED, reason.to_string()), None, at);
+                        let reason = reason.to_string();
+                        self.charge(reason.len())?;
+                        outcomes.fail((split::REFUSED, reason), None, at);
                         continue;
                     }
                     Arrived::Failed { reason } => return Err(reason),
@@ -191,13 +282,17 @@ impl Staged {
                     payload.id(),
                     payload.load().map_err(|why| why.to_string())?.to_vec(),
                 )?;
-                self.storage
-                    .discard_record(self.parent, kept.stream)
-                    .map_err(|why| why.to_string())?;
+                if let Some(memory) = &mut self.memory {
+                    memory.swap_remove(slot);
+                } else {
+                    self.storage
+                        .discard_record(self.parent, kept.stream)
+                        .map_err(|why| why.to_string())?;
+                }
                 self.streams.swap_remove(slot);
             }
             // Drop the validator's whole-record cache before loading another.
-            let restored = fresh(runtime, &done)?;
+            let restored = fresh(runtime, &done, self)?;
             valid.push(restored);
         }
         if outcomes.is_empty() {
@@ -225,9 +320,14 @@ impl Staged {
 
 // A validator or routing expression may have materialized the payload.
 // Keep only a Ledger reader after each phase.
-fn fresh(runtime: &Runtime<'_>, message: &Message) -> Result<Message, String> {
+fn fresh(runtime: &Runtime<'_>, message: &Message, stage: &Staged) -> Result<Message, String> {
     let length = message.length();
-    Message::from_record(&message.record(), |id| {
+    let record = message.record();
+    stage.charge(record.len())?;
+    if stage.memory.is_some() {
+        return Ok(message.clone());
+    }
+    Message::from_record(&record, |id| {
         Ok((
             length,
             Arc::new(Chunks::of(Arc::clone(runtime.storage), id, length)),
@@ -254,10 +354,33 @@ pub(super) fn receive(
         Ok(Ok(messages)) => {
             let mut children = Vec::with_capacity(messages.len());
             for message in messages {
+                if let Err(reason) = stage.keep() {
+                    return Arrived::Failed { reason };
+                }
                 let mut child = super::routed(runtime, gate, message, 0, facts.clone());
                 match &mut child {
-                    Arrived::Routed { work, .. } | Arrived::Unroutable { work, .. } => {
-                        match fresh(runtime, &work.message) {
+                    Arrived::Routed {
+                        work,
+                        routing,
+                        promoted,
+                        ..
+                    }
+                    | Arrived::Unroutable {
+                        work,
+                        routing,
+                        promoted,
+                        ..
+                    } => {
+                        let bytes = size_of_val(routing.evaluations.as_slice());
+                        let values = promoted
+                            .names()
+                            .into_iter()
+                            .map(|name| name.len() + promoted.get(name).map_or(0, str::len))
+                            .sum::<usize>();
+                        if let Err(reason) = stage.charge(bytes.saturating_add(values)) {
+                            return Arrived::Failed { reason };
+                        }
+                        match fresh(runtime, &work.message, &stage) {
                             Ok(light) => work.message = light,
                             Err(reason) => return Arrived::Failed { reason },
                         }

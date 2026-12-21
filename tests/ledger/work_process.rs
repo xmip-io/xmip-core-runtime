@@ -32,24 +32,28 @@ use super::{STARTED, directory, say, test_node};
 
 #[test]
 fn a_clients_messages_make_one_instance_and_its_batch_holds_them_in_the_order_received() {
-    let storage = memory();
-    working(&storage, |runtime, pickup, gate| {
-        for number in 0..4 {
-            carried(runtime, pickup, gate, "A", number);
-            let turned = turn_due(runtime, pickup);
-            assert!(
-                turned.iter().all(|turned| matches!(turned, Turned::Done)),
-                "{turned:?}"
-            );
-        }
-        let picked: Vec<_> = pickup
-            .standing()
-            .into_iter()
-            .map(|subscription| (subscription.name, subscription.picked_up))
-            .collect();
-        assert_eq!(picked, [("work".to_string(), 4), ("out".to_string(), 1)]);
-    });
-    assert_eq!(published(&storage), vec![vec!["A 1", "A 2", "A 3"]]);
+    for mode in [None, Some(false), Some(true)] {
+        let storage = memory();
+        let mut sender = super::work_design::sending_nothing();
+        sender.tuning.batch_persist = mode;
+        super::work_design::routing(&storage, (true, sender), |runtime, pickup, gate| {
+            for number in 0..4 {
+                carried(runtime, pickup, gate, "A", number);
+                let turned = turn_due(runtime, pickup);
+                assert!(
+                    turned.iter().all(|turned| matches!(turned, Turned::Done)),
+                    "{turned:?}"
+                );
+            }
+            let picked: Vec<_> = pickup
+                .standing()
+                .into_iter()
+                .map(|subscription| (subscription.name, subscription.picked_up))
+                .collect();
+            assert_eq!(picked, [("work".to_string(), 4), ("out".to_string(), 1)]);
+        });
+        assert_eq!(published(&storage), vec![vec!["A 1", "A 2", "A 3"]]);
+    }
 }
 
 #[test]

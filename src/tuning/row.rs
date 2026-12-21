@@ -44,6 +44,16 @@ pub(super) const fn count(
 /// A count either direction reads, from `minimum` to `maximum`, that may be
 /// left out: its default is worked out from the rest of the node's tuning
 /// where it is, its meaning saying how.
+pub(super) const fn persistence(name: &'static str, meaning: &'static str) -> Setting {
+    Setting {
+        name,
+        kind: Kind::Boolean,
+        presence: Presence::Optional,
+        meaning,
+        applies: Applies::Both,
+    }
+}
+
 pub(super) const fn optional(
     name: &'static str,
     (minimum, maximum): (i64, i64),

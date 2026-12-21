@@ -157,6 +157,14 @@ pub const TUNING: &Settings = &Settings {
             SEND_CHUNKS_PER_THREAD,
             "The chunks of Messages the node's sends hold at once, per thread of the Send pool.",
         ),
+        super::row::persistence(
+            "batch_persist",
+            "Collect Batch members through Ledger references. Omit for automatic selection.",
+        ),
+        super::row::persistence(
+            "debatch_persist",
+            "Stage Debatch children in Storage. Omit for automatic selection.",
+        ),
         optional(
             "whole_chunks",
             (1, 1_048_576),

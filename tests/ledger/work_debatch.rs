@@ -119,10 +119,16 @@ fn routes() -> Vec<Subscription> {
 
 /// `text` carried in and its Work Process's turns taken.
 fn carried_and_turned(storage: &Arc<dyn XmipStorage>, text: &str, standard: bool) {
+    turned_with(storage, text, standard, None);
+}
+
+fn turned_with(storage: &Arc<dyn XmipStorage>, text: &str, standard: bool, mode: Option<bool>) {
+    let mut sender = sending_nothing();
+    sender.tuning.debatch_persist = mode;
     on_working_node(
         storage,
         (CHUNK, &routes()),
-        (sending_nothing(), vec![splits(standard)]),
+        (sender, vec![splits(standard)]),
         |runtime, pickup, gate| {
             let carried = carry(runtime, pickup, gate, from_client("A", text));
             assert_eq!(
@@ -142,12 +148,14 @@ fn carried_and_turned(storage: &Arc<dyn XmipStorage>, text: &str, standard: bool
 
 #[test]
 fn the_standard_debatch_runs_in_a_compiled_work_process() {
-    let storage = memory();
-    carried_and_turned(&storage, "one|two|three", true);
-    assert_eq!(
-        published_to(&storage, "Lines"),
-        vec![vec!["one"], vec!["two"], vec!["three"]]
-    );
+    for mode in [None, Some(false), Some(true)] {
+        let storage = memory();
+        turned_with(&storage, "one|two|three", true, mode);
+        assert_eq!(
+            published_to(&storage, "Lines"),
+            vec![vec!["one"], vec!["two"], vec!["three"]]
+        );
+    }
 }
 
 #[test]
