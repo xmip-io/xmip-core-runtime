@@ -13,6 +13,32 @@ pub(super) struct Holding {
     pub(super) waiters: Waiters,
 }
 
+impl Budget {
+    /// Reserve without waiting. On contention return the amount already
+    /// held, so only a caller that needs a diagnostic has to build one.
+    pub(crate) fn try_charge(&self, charge: u64) -> Result<(), u64> {
+        let mut state = self.lock();
+        if charge > self.most.saturating_sub(state.held) {
+            return Err(state.held);
+        }
+        state.held += charge;
+        self.gauge.holds(state.held);
+        drop(state);
+        Ok(())
+    }
+
+    pub(crate) fn release(&self, charge: u64) {
+        if charge == 0 {
+            return;
+        }
+        let mut state = self.lock();
+        state.held = state.held.saturating_sub(charge);
+        self.gauge.holds(state.held);
+        drop(state);
+        self.wake.notify_all();
+    }
+}
+
 /// A charge held from a [`Budget`], let go of when it is dropped.
 #[derive(Debug)]
 pub struct Held<'a> {

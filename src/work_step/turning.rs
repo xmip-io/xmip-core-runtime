@@ -184,10 +184,9 @@ fn claimed(
             finished,
         })) => {
             let mut records = Vec::new();
-            for stage in &taking.staged {
-                match stage.keep().and_then(|()| stage.inline()) {
-                    Ok(parts) => records.extend(parts),
-                    Err(why) => return Turned::Unwritten(why),
+            for stage in &mut taking.staged {
+                if let Err(why) = stage.keep().and_then(|()| stage.drain_inline(&mut records)) {
+                    return Turned::Unwritten(why);
                 }
             }
             let inline = (!records.is_empty()).then_some(records);

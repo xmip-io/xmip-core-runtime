@@ -44,7 +44,13 @@ impl std::fmt::Debug for Staged {
 
 impl Staged {
     pub(crate) fn charge(&self, bytes: usize) -> Result<(), String> {
-        self.budget.try_charge(bytes as u64)?;
+        self.budget.try_charge(bytes as u64).map_err(|held| {
+            format!(
+                "Debatch metadata exceeds available node memory \
+                 ({held} bytes held, {bytes} requested, {} allowed)",
+                self.budget.most()
+            )
+        })?;
         self.charged.fetch_add(bytes as u64, Ordering::Relaxed);
         Ok(())
     }
@@ -65,17 +71,20 @@ impl Staged {
     }
 
     pub(crate) fn inline(&self) -> Result<Vec<StreamChunk>, String> {
-        self.memory
-            .iter()
-            .flatten()
-            .map(|stream| {
-                Ok(StreamChunk {
-                    stream: stream.id(),
-                    index: 0,
-                    bytes: stream.load().map_err(|why| why.to_string())?.to_vec(),
-                })
-            })
-            .collect()
+        self.memory.iter().flatten().map(inline_chunk).collect()
+    }
+
+    /// The Work Process has finished using these children. Transfer one
+    /// at a time into its final write, keeping the in-memory mode marker
+    /// so cleanup never tries to discard them from the Ledger.
+    pub(crate) fn drain_inline(&mut self, records: &mut Vec<StreamChunk>) -> Result<(), String> {
+        if let Some(memory) = &mut self.memory {
+            records.reserve(memory.len());
+            for stream in std::mem::take(memory) {
+                records.push(inline_chunk(&stream)?);
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn ids(&self) -> Vec<u128> {
@@ -137,6 +146,14 @@ impl Staged {
         self.committed();
         Ok(())
     }
+}
+
+fn inline_chunk(stream: &stream::Stream) -> Result<StreamChunk, String> {
+    Ok(StreamChunk {
+        stream: stream.id(),
+        index: 0,
+        bytes: stream.load().map_err(|why| why.to_string())?.to_vec(),
+    })
 }
 
 impl Drop for Staged {

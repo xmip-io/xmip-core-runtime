@@ -242,31 +242,6 @@ impl Budget {
     fn lock(&self) -> MutexGuard<'_, Holding> {
         self.state.locked()
     }
-
-    pub(crate) fn try_charge(&self, charge: u64) -> Result<(), String> {
-        let mut state = self.lock();
-        if charge > self.most.saturating_sub(state.held) {
-            return Err(format!(
-                "Debatch metadata exceeds available node memory ({} bytes held, {} requested, {} allowed)",
-                state.held, charge, self.most
-            ));
-        }
-        state.held += charge;
-        self.gauge.holds(state.held);
-        drop(state);
-        Ok(())
-    }
-
-    pub(crate) fn release(&self, charge: u64) {
-        if charge == 0 {
-            return;
-        }
-        let mut state = self.lock();
-        state.held = state.held.saturating_sub(charge);
-        self.gauge.holds(state.held);
-        drop(state);
-        self.wake.notify_all();
-    }
 }
 
 /// What one [`Lane`] of a node holds at once: the arrivals it carries
@@ -307,7 +282,7 @@ pub struct NodeBudget {
     pub pools: Pools,
     pub(crate) batch_persist: Option<bool>,
     pub(crate) debatch_persist: Option<bool>,
-    /// Shared allowance for Debatch metadata and inline data across both lanes.
+    /// Shared allowance for automatic Batch caches and staged Debatch data across both lanes.
     pub(crate) batches: std::sync::Arc<Budget>,
 }
 
