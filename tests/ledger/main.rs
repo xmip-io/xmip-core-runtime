@@ -156,6 +156,7 @@ mod send_waiting;
 mod sending;
 mod stopped;
 mod stream_order;
+mod turn_audit;
 mod turned_away;
 mod unsynced;
 mod untold;
@@ -169,6 +170,7 @@ mod work_in_parts;
 mod work_instances;
 mod work_panicked;
 mod work_process;
+mod work_recovery;
 mod work_sequenced;
 mod work_turning;
 
@@ -209,6 +211,11 @@ fn keys(keys: &Path) -> Box<dyn KeyStore> {
 
 /// The test Storage node in `place`.
 fn test_node(place: &Path) -> Arc<dyn XmipStorage> {
+    test_node_at(place, Arc::new(xcore::SystemClock))
+}
+
+fn test_node_at(place: &Path, clock: Arc<dyn xcore::Clock>) -> Arc<dyn XmipStorage> {
+    use persist::EncryptedStore;
     // The key directory is the key store's to make: it makes it private,
     // and a directory made here with the default mode it would refuse
     // (ADR-0063 clause 4).
@@ -217,13 +224,13 @@ fn test_node(place: &Path) -> Arc<dyn XmipStorage> {
     let administration = Sqlite::in_memory().expect("the administration database");
     let audit = Sqlite::in_memory().expect("the audit database");
     let kek = KekName::new("storage").expect("a name");
+    let keys = keys(&place.join("key"));
     Arc::new(
-        Embedded::open(
-            runtime,
-            administration,
-            audit,
-            keys(&place.join("key")).as_ref(),
-            &kek,
+        Embedded::over(
+            EncryptedStore::open(runtime, keys.as_ref(), &kek).expect("runtime"),
+            EncryptedStore::open(administration, keys.as_ref(), &kek).expect("administration"),
+            EncryptedStore::open(audit, keys.as_ref(), &kek).expect("audit"),
+            clock,
         )
         .expect("the test Storage node"),
     )
@@ -244,6 +251,9 @@ fn child() {
         "sending" => send_killed::send_until_killed(&test_node(&place)),
         "fenced" => fenced::send_in_order_until_killed(&test_node(&place)),
         "working" => work_process::work_until_killed(&test_node(&place)),
+        "work-timer" => work_recovery::waiting(&test_node(&place)),
+        "work-interrupted" => work_recovery::interrupted(&test_node(&place)),
+        "turn-audit" => turn_audit::commit_until_killed(&test_node(&place)),
         "unsynced" => unsynced::answered_until_killed(&place),
         other => panic!("no child does '{other}'"),
     }

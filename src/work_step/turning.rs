@@ -178,7 +178,7 @@ fn claimed(
     };
     match taking.take(work) {
         Ok(Some(Prepared {
-            turn,
+            mut turn,
             instance,
             id: instance_id,
             finished,
@@ -190,13 +190,19 @@ fn claimed(
                 }
             }
             let inline = (!records.is_empty()).then_some(records);
+            let summaries = taking.published.summaries(pickup, instance_id);
+            turn.audit.extend(
+                summaries
+                    .iter()
+                    .map(|summary| crate::ledger::audit_entry(summary.record().clone())),
+            );
             let saved = runtime.storage.commit_turn(turn, inline);
             match saved {
                 Ok(true) => {
                     for stage in &taking.staged {
                         stage.committed();
                     }
-                    taking.published.committed_turn(pickup, instance_id);
+                    taking.published.committed_turn(pickup, summaries);
                     step.seen(running, instance_id, finished, &instance);
                     Turned::Done
                 }

@@ -225,6 +225,7 @@ impl WorkStep {
             })
             .collect();
         let turn = Turn {
+            audit: Vec::new(),
             hand_on,
             instances: vec![InstanceWrite {
                 life: Some(super::lifecycle::of(running, &state, true)),

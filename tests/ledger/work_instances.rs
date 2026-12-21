@@ -42,7 +42,7 @@ fn turned(runtime: &Runtime<'_>, pickup: &Pickup) {
 }
 
 /// The order's one Instance, as the Ledger keeps it.
-fn the_instance(runtime: &Runtime<'_>) -> observe::WorkProcessInstance {
+pub(super) fn the_instance(runtime: &Runtime<'_>) -> observe::WorkProcessInstance {
     let listed = runtime.work.instances("InParts", 0).expect("listed");
     let [one] = listed.instances.as_slice() else {
         panic!("{:?}", listed.instances);
@@ -50,7 +50,7 @@ fn the_instance(runtime: &Runtime<'_>) -> observe::WorkProcessInstance {
     one.clone()
 }
 
-fn value<'a>(instance: &'a observe::WorkProcessInstance, name: &str) -> Option<&'a str> {
+pub(super) fn value<'a>(instance: &'a observe::WorkProcessInstance, name: &str) -> Option<&'a str> {
     instance
         .values
         .iter()
@@ -58,7 +58,7 @@ fn value<'a>(instance: &'a observe::WorkProcessInstance, name: &str) -> Option<&
         .map(|[_, value]| value.as_str())
 }
 
-fn history(instance: &observe::WorkProcessInstance) -> Vec<&str> {
+pub(super) fn history(instance: &observe::WorkProcessInstance) -> Vec<&str> {
     instance
         .history
         .iter()

@@ -143,7 +143,7 @@ pub(crate) fn on_working_node<T>(
         (&configure::fixture::test_cluster().scope(), &node),
         Arc::clone(storage),
         &tuning,
-        (audit, Arc::new(SystemClock)),
+        (audit.clone(), Arc::new(SystemClock)),
     );
     let work = WorkStep::new(
         (&configure::fixture::test_cluster().scope(), &node),
@@ -189,7 +189,7 @@ pub(crate) fn on_working_node<T>(
             configured
         })
         .collect();
-    let pickup = Pickup::open(&node, configured, Arc::clone(storage), None).expect("opened");
+    let pickup = Pickup::open(&node, configured, Arc::clone(storage), audit).expect("opened");
     // A drop folder's circumstance is claimed, so the Location takes claimed
     // at the transport, as a configured one writes `accept.transport`; its
     // ceiling the node's, as the node's start gives it.

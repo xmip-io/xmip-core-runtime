@@ -114,6 +114,7 @@ impl Taking<'_> {
             (owned, Vec::new())
         };
         let turn = Box::new(Turn {
+            audit: Vec::new(),
             hand_on,
             instances: vec![InstanceWrite {
                 life: Some(crate::work_step::lifecycle::of(

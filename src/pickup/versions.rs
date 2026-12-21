@@ -86,49 +86,49 @@ impl Pickup {
     }
 
     pub(super) fn loaded(&self) {
-        if self.audit.is_none() {
-            return;
-        }
-        for rule in &self.versions.rules {
-            self.note_rule(rule, "subscription.loaded", BTreeMap::new());
-        }
-    }
-
-    /// One record per matched rule in a committed Work Process turn, even
-    /// when that turn published a large batch.
-    pub(super) fn routed(&self, index: usize, instance: u128, picked: u64, held: u64) {
-        self.note_rule(
-            &self.versions.rules[index],
-            "subscription.routed",
-            BTreeMap::from([
-                ("instance".into(), instance.to_string()),
-                ("picked_up".into(), picked.to_string()),
-                ("held".into(), held.to_string()),
-            ]),
-        );
-    }
-
-    fn note_rule(&self, rule: &Rule, action: &'static str, mut fields: BTreeMap<String, String>) {
-        let Some(audit) = self.audit.clone() else {
+        let Some(audit) = &self.audit else {
             return;
         };
+        for rule in &self.versions.rules {
+            let audit = audit.clone();
+            let fields = self.rule_fields(rule);
+            xaudit::keeper::later(move || {
+                told(
+                    audit.record(
+                        "subscription.loaded",
+                        ExecutionPhase::Finished,
+                        Severity::Information,
+                        None,
+                        fields,
+                    ),
+                    "a loaded Subscription version was not audited",
+                );
+            });
+        }
+    }
+
+    pub(super) fn route_fields(
+        &self,
+        index: usize,
+        instance: u128,
+        picked: u64,
+        held: u64,
+    ) -> BTreeMap<String, String> {
+        let mut fields = self.rule_fields(&self.versions.rules[index]);
+        fields.insert("instance".into(), instance.to_string());
+        fields.insert("picked_up".into(), picked.to_string());
+        fields.insert("held".into(), held.to_string());
+        fields
+    }
+
+    fn rule_fields(&self, rule: &Rule) -> BTreeMap<String, String> {
+        let mut fields = BTreeMap::new();
         fields.insert("application".into(), rule.application.clone());
         fields.insert("node".into(), self.node.clone());
         fields.insert("subscription".into(), rule.name.clone());
         fields.insert("subscription_version".into(), rule.version.clone());
         fields.insert("subscription_set_version".into(), self.versions.set.clone());
-        xaudit::keeper::later(move || {
-            told(
-                audit.record(
-                    action,
-                    ExecutionPhase::Finished,
-                    Severity::Information,
-                    None,
-                    fields,
-                ),
-                "a Subscription version was not audited",
-            );
-        });
+        fields
     }
 }
 

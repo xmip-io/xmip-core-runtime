@@ -30,7 +30,7 @@ use super::work_design::{client, compiled, per_client, sending_nothing};
 /// loops back to the wait until every line is delivered; then the order is
 /// marked delivered and published. `deadline` after the order its boundary
 /// timer raises it overdue.
-fn in_parts(deadline: &str) -> String {
+pub(super) fn in_parts(deadline: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
@@ -190,10 +190,19 @@ pub(super) fn working(
     process: Running,
     run: impl FnOnce((&Runtime<'_>, &Pickup, &ReceiveGate)),
 ) {
+    working_as(storage, process, sending_nothing(), run);
+}
+
+pub(super) fn working_as(
+    storage: &Arc<dyn XmipStorage>,
+    process: Running,
+    sender: super::receive_cycle::Sender,
+    run: impl FnOnce((&Runtime<'_>, &Pickup, &ReceiveGate)),
+) {
     on_working_node(
         storage,
         (CHUNK, &routes()),
-        (sending_nothing(), vec![process]),
+        (sender, vec![process]),
         |r, p, g| {
             let mut open = g.clone();
             open.points.clear();

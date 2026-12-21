@@ -13,6 +13,7 @@ fn completed(node: &crowd::Node, cluster: &str, holder: &str, id: u128) {
     let definition = crate::sending::queue(cluster, &Subscriber::WorkProcess("Orders".to_string()));
     assert!(
         node.turn(&Turn {
+            audit: Vec::new(),
             hand_on: crowd::hand_on(claim),
             instances: vec![InstanceWrite {
                 over: 0,

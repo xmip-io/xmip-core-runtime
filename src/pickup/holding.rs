@@ -6,6 +6,8 @@
 use journey::Journey;
 use persist::storage::Hold;
 use route::Subscriber;
+use xaudit::program_audit::Prepared;
+use xcore::{ExecutionPhase, Severity};
 
 use super::Pickup;
 use crate::ledger::Opened;
@@ -47,13 +49,43 @@ impl Totals {
         }
     }
 
-    pub(crate) fn committed_turn(self, pickup: &Pickup, instance: u128) {
-        if pickup.audit.is_some() {
-            for (&index, &(picked, _, held)) in &self.0 {
-                pickup.routed(index, instance, picked, held);
-            }
-        }
+    /// One summary per matched rule, regardless of the number of Messages.
+    pub(crate) fn summaries(&self, pickup: &Pickup, instance: u128) -> Vec<Prepared> {
+        let Some(audit) = &pickup.audit else {
+            return Vec::new();
+        };
+        self.0
+            .iter()
+            .map(|(&index, &(picked, _, held))| {
+                let fields = pickup.route_fields(index, instance, picked, held);
+                audit.prepare(
+                    "subscription.routed",
+                    ExecutionPhase::Finished,
+                    Severity::Information,
+                    None,
+                    fields,
+                )
+            })
+            .collect()
+    }
+
+    /// Storage already holds the authoritative records. The program sink
+    /// receives the same IDs only after the turn was accepted.
+    pub(crate) fn committed_turn(self, pickup: &Pickup, summaries: Vec<Prepared>) {
         self.publish(pickup);
+        if summaries.is_empty() {
+            return;
+        }
+        if let Some(audit) = pickup.audit.clone() {
+            xaudit::keeper::later(move || {
+                for summary in summaries {
+                    xcore::told::told(
+                        audit.emit_prepared(&summary),
+                        "a committed routing summary could not be copied to program Audit",
+                    );
+                }
+            });
+        }
     }
 
     pub(crate) fn publish(self, pickup: &Pickup) {
@@ -219,18 +251,22 @@ mod tests {
         };
         let mut abandoned = Totals::default();
         abandoned.add(&holding);
-        drop(abandoned);
+        drop(abandoned.summaries(&pickup, 41));
         let mut committed = Totals::default();
         committed.add(&holding);
         committed.add(&holding);
-        committed.committed_turn(&pickup, 42);
+        let summaries = committed.summaries(&pickup, 42);
+        let id = summaries[0].record().audit_id.to_string();
+        committed.committed_turn(&pickup, summaries);
         xaudit::keeper::settle();
         let data = std::fs::read(at.join(xaudit::audit_store::FILE_NAME)).expect("audit");
         let mut routed = xaudit::audit_entry::parse(&data)
             .entries
             .into_iter()
             .filter(|entry| entry.action == "subscription.routed");
-        let fields = routed.next().expect("committed rule").properties;
+        let entry = routed.next().expect("committed rule");
+        assert_eq!(entry.audit_id, id);
+        let fields = entry.properties;
         assert_eq!(fields["instance"], "42");
         assert_eq!(fields["picked_up"], "4");
         assert_eq!(
