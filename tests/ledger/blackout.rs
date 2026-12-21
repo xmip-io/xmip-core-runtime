@@ -119,9 +119,13 @@ struct Pair<'a> {
 
 impl<'a> Pair<'a> {
     fn open(root: &'a Path) -> Self {
+        Self::from_disks(root, [0, 1])
+    }
+
+    fn from_disks(root: &'a Path, disks: [usize; 2]) -> Self {
         let authority = Authority::new();
         let mut stores =
-            [0, 1].map(|i| ChildProcess::start("blackout-store", &root.join(i.to_string())));
+            disks.map(|i| ChildProcess::start("blackout-store", &root.join(i.to_string())));
         let listed = stores.each_mut().map(|child| {
             child.send("127.0.0.1:0");
             child.heard("bound ", STARTED)
@@ -274,7 +278,16 @@ fn a_waiting_instance_and_a_direct_stream_survive_the_same_blackout() {
 
 #[test]
 fn an_acknowledged_direct_stream_survives_a_blackout_while_its_standby_is_offline() {
-    let place = directory("blackout-lag");
+    recover_offline_standby("blackout-lag", false);
+}
+
+#[test]
+fn the_older_disk_listed_first_cannot_replace_the_acknowledged_journey() {
+    recover_offline_standby("blackout-lag-reversed", true);
+}
+
+fn recover_offline_standby(name: &str, reverse: bool) {
+    let place = directory(name);
     let mut pair = Pair::open(&place);
     let primary = pair.settled();
     let [one, two] = pair.stores;
@@ -285,8 +298,10 @@ fn an_acknowledged_direct_stream_survives_a_blackout_while_its_standby_is_offlin
     let expected = direct_recovery::pending(&sender, Route::Single, false);
     active.killed();
     sender.killed();
-    let mut recovered = Pair::open(&place);
-    recovered.settled();
+    let disks = if reverse { [1, 0] } else { [0, 1] };
+    let mut recovered = Pair::from_disks(&place, disks);
+    let elected = recovered.settled();
+    assert_eq!(disks[elected], primary, "recover from the writer's disk");
     direct_recovery::finish(|| recovered.connect(), Route::Single, false, expected);
     recovered.blackout();
 }
