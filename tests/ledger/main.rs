@@ -120,10 +120,12 @@
 )]
 
 mod audited;
+mod blackout;
 mod bounded;
 mod child_process;
 mod claim_ahead;
 mod dead_message_queue;
+mod direct_recovery;
 mod drained;
 mod fenced;
 mod group_correlation;
@@ -239,12 +241,24 @@ fn test_node_at(place: &Path, clock: Arc<dyn xcore::Clock>) -> Arc<dyn XmipStora
 /// The child: does what [`CHILD`] names, and nothing where nothing is named.
 #[test]
 fn child() {
+    use direct_recovery::Route;
     let (Ok(what), Ok(place)) = (std::env::var(CHILD), std::env::var(PLACE)) else {
         return;
     };
-    child_process::ending_with_its_test();
     let place = PathBuf::from(place);
     match what.as_str() {
+        "blackout-store" => return blackout::storage(&place),
+        "blackout-worker" => return blackout::worker(Route::Sequenced),
+        "blackout-direct" => return blackout::worker(Route::Single),
+        "blackout-work" => return blackout::waiting(),
+        _ => child_process::ending_with_its_test(),
+    }
+    match what.as_str() {
+        "direct-queued" => direct_recovery::publish(&test_node(&place), Route::Single, false),
+        "direct-interrupted" => direct_recovery::publish(&test_node(&place), Route::Single, true),
+        "group-queued" => direct_recovery::publish(&test_node(&place), Route::Group, false),
+        "group-interrupted" => direct_recovery::publish(&test_node(&place), Route::Group, true),
+        "group-sequenced" => direct_recovery::publish(&test_node(&place), Route::Sequenced, true),
         "receive" => receive_until_killed(&test_node(&place)),
         "halt" => receive_until_killed(&halting(test_node(&place))),
         "publish" => send_killed::publish_until_killed(&test_node(&place)),

@@ -63,6 +63,12 @@ impl ChildProcess {
         }
     }
 
+    /// One instruction through the child's private input pipe.
+    pub(super) fn send(&mut self, line: &str) {
+        use std::io::Write;
+        writeln!(self.input.as_mut().expect("open child"), "{line}").expect("test input");
+    }
+
     /// Whether the child `id` was started and not yet waited for.
     pub(crate) fn is_live(id: u32) -> bool {
         live().contains(&id)
