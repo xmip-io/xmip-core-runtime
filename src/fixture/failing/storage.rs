@@ -49,6 +49,14 @@ impl XmipStorage for Failing {
         self.answered(Operation::ReadChunk, asked, answer)
     }
 
+    fn prepare_chunk(
+        &self,
+        piece: StreamChunk,
+        end: Option<StreamRecord>,
+    ) -> Result<(), PersistError> {
+        self.beneath.prepare_chunk(piece, end)
+    }
+
     fn write_stream(&self, last: &StreamChunk, stream: &StreamRecord) -> Result<(), PersistError> {
         self.beneath.write_stream(last, stream)
     }

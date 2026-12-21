@@ -67,9 +67,12 @@ impl<'a> Sink<'a> {
             digest: self.digest.finish(),
             written_unix_nanos: 0,
         };
-        self.storage
-            .write_stream(&last, &record)
-            .map_err(|why| why.to_string())?;
+        if last.index == 0 {
+            self.storage.write_stream(&last, &record)
+        } else {
+            self.storage.prepare_chunk(last, Some(record))
+        }
+        .map_err(|why| why.to_string())?;
         Ok(self.kept)
     }
 }
@@ -84,9 +87,11 @@ impl Write for Sink<'_> {
             return Err(io::Error::other("receive step exceeded its byte ceiling"));
         }
         if self.pending.len() == self.chunk {
-            let result = self
-                .take()
-                .and_then(|piece| self.storage.write_chunk(&piece).map_err(io::Error::other));
+            let result = self.take().and_then(|piece| {
+                self.storage
+                    .prepare_chunk(piece, None)
+                    .map_err(io::Error::other)
+            });
             if let Err(why) = result {
                 self.failure = Some(why.to_string());
                 return Err(why);
