@@ -250,12 +250,16 @@ impl Taking<'_> {
         };
         let over = record.as_ref().map_or(0, |record| record.turns);
         self.on = self.waits_for((instance_id, over), &work, &keys);
-        let mut instance = match &record {
-            Some(record) if !record.ended => match form::read::<Instance>(&record.body) {
-                Ok(instance) => instance,
-                Err(why) => return fail(&work, why.to_string()),
-            },
-            _ => Instance::new(),
+        let checkpoint = record
+            .filter(|record| !record.ended)
+            .map(|record| record.body);
+        let restore = || match &checkpoint {
+            Some(body) => form::read::<Instance>(body).map_err(|why| why.to_string()),
+            None => Ok(Instance::new()),
+        };
+        let mut instance = match restore() {
+            Ok(instance) => instance,
+            Err(why) => return fail(&work, why),
         };
         let message = work.message.message_id().value();
         if instance.ended.is_some() {
@@ -287,7 +291,6 @@ impl Taking<'_> {
             self.history.push((what, message));
             Event::Arrived(arrival)
         };
-        let before = instance.clone();
         let now = self.runtime.clock.unix_timestamp_nanos();
         let ended = match self.advance(&work, &mut instance, event, now) {
             Ok(Some(ended)) => Some(ended),
@@ -296,10 +299,26 @@ impl Taking<'_> {
             Err(Refused::Ended) => Some(Outcome::Completed),
             Err(Refused::Unfit(why)) => return fail(&work, why),
         };
+        // A failed turn alone needs the earlier state. Restore from the exact
+        // checkpoint we read, even if another node has since advanced.
+        if matches!(ended, Some(Outcome::Failed { .. })) {
+            let keys = std::mem::take(&mut instance.keys);
+            let turns = instance.turns;
+            drop(instance);
+            instance = match restore() {
+                Ok(before) => Instance {
+                    keys,
+                    turns,
+                    ended: ended.clone(),
+                    ..before
+                },
+                Err(why) => return fail(&work, why),
+            };
+        }
         Ok(Some(self.written(
             work,
             (instance_id, over),
-            (before, instance),
+            (checkpoint.unwrap_or_default(), instance),
             ended.as_ref(),
             now,
         )))

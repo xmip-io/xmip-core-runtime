@@ -35,13 +35,12 @@ use crate::sequence::let_go;
 impl Taking<'_> {
     /// The turn as one write: the Journey, what was made, the Instance and
     /// its correlations, and the Message kept with a due time where a timer
-    /// waits; the Instance `before` the turn where its flow's error failed
-    /// it, holding the keys the turn took, and nothing made.
+    /// waits. A failed turn arrives with its earlier state already restored.
     pub(super) fn written(
         &mut self,
         work: ReceivedWork,
         (instance_id, over): (u128, u64),
-        (before, after): (Instance, Instance),
+        (buffer, mut instance): (Vec<u8>, Instance),
         ended: Option<&Outcome>,
         now: i128,
     ) -> Turn {
@@ -65,16 +64,6 @@ impl Taking<'_> {
             definition: self.running.name.clone(),
             port: String::new(),
         });
-        let mut instance = if failed {
-            Instance {
-                keys: after.keys.clone(),
-                ended: ended.cloned(),
-                turns: after.turns,
-                ..before
-            }
-        } else {
-            after
-        };
         let handled = journey.journey_id().value();
         for (what, message) in std::mem::take(&mut self.history) {
             let skipped = failed && matches!(what, Handling::Made | Handling::Published);
@@ -142,7 +131,7 @@ impl Taking<'_> {
                     work_process: self.running.name.clone(),
                     turns: instance.turns.max(over + 1),
                     ended: finished,
-                    body: form::instance(&instance),
+                    body: form::rewrite_instance(&instance, buffer),
                     // Xmip Storage's to set as it writes it.
                     updated_unix_nanos: 0,
                 },

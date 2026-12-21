@@ -48,7 +48,16 @@ impl Records {
     }
 
     pub(crate) fn splitter(&self) -> impl Split + use<> {
+        self.scan::<true>()
+    }
+
+    pub(crate) fn counter(&self) -> Delimited<false> {
+        self.scan()
+    }
+
+    fn scan<const CAPTURE: bool>(&self) -> Delimited<CAPTURE> {
         Delimited {
+            pending: false,
             rules: self.clone(),
             matched: 0,
             seen: 0,
@@ -59,7 +68,8 @@ impl Records {
     }
 }
 
-struct Delimited {
+pub(crate) struct Delimited<const CAPTURE: bool> {
+    pending: bool,
     rules: Records,
     matched: usize,
     seen: usize,
@@ -68,14 +78,31 @@ struct Delimited {
     stopped: bool,
 }
 
-impl Delimited {
+impl Delimited<false> {
+    pub(crate) fn count(&self) -> Result<i64, String> {
+        // The first excess record is reported once, then splitting stops.
+        i64::try_from(self.seen)
+            .ok()
+            .and_then(|n| n.checked_add(i64::from(self.stopped)))
+            .ok_or_else(|| "too many children".into())
+    }
+}
+
+impl<const CAPTURE: bool> Delimited<CAPTURE> {
     fn finish(&mut self, records: &mut Vec<Record>) {
         if self.seen == self.rules.count {
             self.stopped = true;
-            records.push(Record::Refused("record count exceeds max_records".into()));
+            if CAPTURE {
+                records.push(Record::Refused("record count exceeds max_records".into()));
+            }
             return;
         }
         self.seen += 1;
+        self.pending = false;
+        if !CAPTURE {
+            self.matched = 0;
+            return;
+        }
         if self.too_long || self.bytes.len() - self.matched > self.rules.maximum {
             records.push(Record::Refused("record exceeds max_record_bytes".into()));
             self.bytes.clear();
@@ -91,7 +118,7 @@ impl Delimited {
     }
 }
 
-impl Split for Delimited {
+impl<const CAPTURE: bool> Split for Delimited<CAPTURE> {
     fn feed(&mut self, mut chunk: &[u8], records: &mut Vec<Record>) {
         while !chunk.is_empty() {
             let used = self.feed_prefix(chunk, records);
@@ -111,7 +138,8 @@ impl Split for Delimited {
             if delimiter[self.matched] == byte {
                 self.matched += 1;
             }
-            if !self.too_long {
+            self.pending = true;
+            if CAPTURE && !self.too_long {
                 self.bytes.push(byte);
                 self.too_long = self.bytes.len() - self.matched > self.rules.maximum;
             }
@@ -124,7 +152,7 @@ impl Split for Delimited {
     }
 
     fn end(&mut self, records: &mut Vec<Record>) {
-        if !self.stopped && (!self.bytes.is_empty() || self.seen == 0 || self.too_long) {
+        if !self.stopped && (self.pending || self.seen == 0) {
             self.matched = 0;
             self.finish(records);
         }
@@ -134,6 +162,40 @@ impl Split for Delimited {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counting_matches_splitting_without_collecting_payload_or_diagnostics() {
+        for limit in [1, 3, 10] {
+            let rules = Records::new("aba", limit, 3).expect("settings");
+            for input in [
+                "",
+                "aba",
+                "aabaaba",
+                "AabaBabaaba12345abaZab",
+                "aababa",
+                "123456",
+            ] {
+                for width in 1..=input.len().max(1) {
+                    let mut counter = rules.counter();
+                    let mut split = rules.splitter();
+                    let mut records = Vec::new();
+                    let mut output = Vec::new();
+                    for chunk in input.as_bytes().chunks(width) {
+                        counter.feed(chunk, &mut output);
+                        split.feed(chunk, &mut records);
+                    }
+                    counter.end(&mut output);
+                    split.end(&mut records);
+                    assert_eq!(output, [] as [Record; 0]);
+                    assert_eq!(counter.bytes.capacity(), 0);
+                    assert_eq!(
+                        counter.count(),
+                        i64::try_from(records.len()).map_err(|why| why.to_string())
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn one_dense_chunk_yields_one_record_at_a_time() {

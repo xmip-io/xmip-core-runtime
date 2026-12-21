@@ -36,18 +36,14 @@ pub(crate) fn through(
     facts: &IdentityFacts,
 ) -> Arrived {
     let rules = records.bounded(gate.ceiling.bytes());
-    let mut count = 0_i64;
+    let mut counter = rules.counter();
+    let count =
+        match visit(runtime, parent, &mut counter, |_| Ok(())).and_then(|()| counter.count()) {
+            Ok(count) => count,
+            Err(reason) => return Arrived::Failed { reason },
+        };
     let mut failures = xcore::Outcomes::new(split::STAGE, split::ITEM);
     let mut stage = Staged::new(runtime, parent);
-    let framed = visit(runtime, parent, &mut rules.splitter(), |part| {
-        if part.is_some() {
-            count = count.checked_add(1).ok_or("too many children")?;
-        }
-        Ok(())
-    });
-    if let Err(reason) = framed {
-        return Arrived::Failed { reason };
-    }
     let mut summary = Summary::default();
     let mut totals = Totals::default();
     let mut queues = BTreeSet::new();
