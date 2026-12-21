@@ -1,0 +1,280 @@
+//! Read one Stream incrementally. Private Ledger Streams hold the children
+//! between framing and validation. Only their identifiers reach publication.
+use context::IdentityFacts;
+use message::{Message, MessageSection};
+use persist::storage::{StreamChunk, XmipStorage};
+use std::io::Read;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use xcore::{MessageId, Outcomes, SectionId, StreamId};
+
+use crate::ledger::{Chunks, Kept};
+use crate::message_path::Runtime;
+use crate::outcome::{Arrived, Refused};
+use crate::receiving::ReceiveGate;
+use crate::split::{self, Record, Records, Split};
+
+/// Temporary ownership ends in the same writer stage that publishes the batch.
+pub struct Staged {
+    pub(crate) parent: MessageId,
+    storage: Arc<dyn XmipStorage>,
+    streams: Vec<StreamId>,
+    finished: AtomicBool,
+}
+
+impl std::fmt::Debug for Staged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Staged")
+            .field("parent", &self.parent)
+            .field("count", &self.streams.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Staged {
+    pub(crate) fn ids(&self) -> Vec<u128> {
+        self.streams.iter().map(|id| id.value()).collect()
+    }
+    pub(crate) fn committed(&self) {
+        self.finished.store(true, Ordering::Release);
+    }
+    fn save(&mut self, stream: StreamId, bytes: Vec<u8>) -> Result<Kept, String> {
+        let length = bytes.len() as u64;
+        self.streams.push(stream);
+        self.storage
+            .stage_record(
+                self.parent,
+                StreamChunk {
+                    stream,
+                    index: 0,
+                    bytes,
+                },
+            )
+            .map_err(|why| why.to_string())?;
+        Ok(Kept {
+            stream,
+            length,
+            chunks: 1,
+        })
+    }
+
+    fn clear(&self) -> Result<(), String> {
+        if self.finished.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let mut failure = None;
+        for &id in &self.streams {
+            if let Err(why) = self.storage.discard_record(self.parent, id) {
+                failure = Some(why.to_string());
+            }
+        }
+        if let Some(why) = failure {
+            return Err(why);
+        }
+        self.committed();
+        Ok(())
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        xcore::told::told(self.clear(), "temporary Debatch Streams discarded");
+    }
+}
+
+fn read(
+    runtime: &Runtime<'_>,
+    parent: &Message,
+    splitter: &mut dyn Split,
+    stage: &mut Staged,
+) -> Result<Vec<Result<Kept, String>>, String> {
+    let mut buffer = vec![0; runtime.chunk.max(1)];
+    let mut ready = Vec::new();
+    let mut parts = Vec::new();
+    for (number, section) in parent.sections().iter().enumerate() {
+        let mut input = section.stream.reader().map_err(|why| why.to_string())?;
+        loop {
+            let n = input.read(&mut buffer).map_err(|why| why.to_string())?;
+            if n == 0 {
+                if number + 1 == parent.sections().len() {
+                    splitter.end(&mut ready);
+                }
+            } else {
+                splitter.feed(&buffer[..n], &mut ready);
+            }
+            for record in ready.drain(..) {
+                parts.push(match record {
+                    Record::Part(bytes) => {
+                        Ok(stage.save(StreamId::new(runtime.ids.next_u128()), bytes)?)
+                    }
+                    Record::Refused(why) => Err(why),
+                });
+            }
+            if n == 0 {
+                break;
+            }
+        }
+    }
+    Ok(parts)
+}
+
+impl Staged {
+    pub(crate) fn new(runtime: &Runtime<'_>, parent: &Message) -> Self {
+        Self {
+            parent: parent.message_id(),
+            storage: Arc::clone(runtime.storage),
+            streams: Vec::new(),
+            finished: AtomicBool::new(false),
+        }
+    }
+    pub(crate) fn checked(
+        &mut self,
+        runtime: &Runtime<'_>,
+        gate: Option<&ReceiveGate>,
+        parent: &Message,
+        splitter: &mut dyn Split,
+        unit: Option<&str>,
+    ) -> Result<Result<Vec<Message>, Outcomes>, String> {
+        let parts = read(runtime, parent, splitter, self)?;
+        let count = i64::try_from(parts.len()).map_err(|_overflow| "too many records")?;
+        let mut outcomes = Outcomes::new(split::STAGE, split::ITEM);
+        let mut valid = Vec::new();
+        let mut index = 0;
+        for (position, record) in (1_i64..).zip(parts) {
+            let at = outcomes.took();
+            let kept = match record {
+                Err(why) => {
+                    outcomes.fail((split::REFUSED, why), unit.map(str::to_owned), at);
+                    continue;
+                }
+                Ok(kept) => kept,
+            };
+            let slot = index;
+            index += 1;
+            if gate.is_some_and(|g| kept.length > g.ceiling.bytes()) {
+                outcomes.fail(
+                    (split::REFUSED, "record exceeds the Location ceiling"),
+                    None,
+                    at,
+                );
+                continue;
+            }
+            let section = MessageSection {
+                section_id: SectionId::new(runtime.ids.next_u128()),
+                name: None,
+                stream: kept.stream(runtime.storage, None),
+                contract: None,
+            };
+            let child = split::part(parent, section, runtime.ids, position, count);
+            let Some(gate) = gate else {
+                valid.push(child);
+                continue;
+            };
+            let done = match gate.contracts.process(runtime, child, gate.ceiling) {
+                Ok(done) => done,
+                Err(reason) => match *reason {
+                    Arrived::Refused { reason } => {
+                        outcomes.fail((split::REFUSED, reason.to_string()), None, at);
+                        continue;
+                    }
+                    Arrived::Failed { reason } => return Err(reason),
+                    _ => return Err("unexpected validation outcome".into()),
+                },
+            };
+            if !outcomes.is_empty() {
+                continue;
+            }
+            let payload = &done.sections()[0].stream;
+
+            if payload.id() != kept.stream {
+                self.save(
+                    payload.id(),
+                    payload.load().map_err(|why| why.to_string())?.to_vec(),
+                )?;
+                self.storage
+                    .discard_record(self.parent, kept.stream)
+                    .map_err(|why| why.to_string())?;
+                self.streams.swap_remove(slot);
+            }
+            // Drop the validator's whole-record cache before loading another.
+            let restored = fresh(runtime, &done)?;
+            valid.push(restored);
+        }
+        if outcomes.is_empty() {
+            Ok(Ok(valid))
+        } else {
+            let mut failed = outcomes
+                .failed
+                .iter()
+                .filter_map(|f| f.at.position)
+                .peekable();
+            for n in 1..=outcomes.total {
+                if failed.peek() == Some(&n) {
+                    failed.next();
+                } else {
+                    outcomes.succeeded.push(xcore::Succeeded {
+                        position: n,
+                        artifact: None,
+                    });
+                }
+            }
+            Ok(Err(outcomes))
+        }
+    }
+}
+
+// A validator or routing expression may have materialized the payload.
+// Keep only a Ledger reader after each phase.
+fn fresh(runtime: &Runtime<'_>, message: &Message) -> Result<Message, String> {
+    let length = message.length();
+    Message::from_record(&message.record(), |id| {
+        Ok((
+            length,
+            Arc::new(Chunks::of(Arc::clone(runtime.storage), id, length)),
+        ))
+    })
+    .map_err(|why| why.to_string())
+}
+
+pub(super) fn receive(
+    runtime: &Runtime<'_>,
+    gate: &ReceiveGate,
+    records: &Records,
+    parent: &Message,
+    received_bytes: u64,
+    facts: &IdentityFacts,
+) -> Arrived {
+    let mut stage = Staged::new(runtime, parent);
+    let mut splitter = records.bounded(gate.ceiling.bytes()).splitter();
+    let failure = match stage.checked(runtime, Some(gate), parent, &mut splitter, None) {
+        Err(reason) => Arrived::Failed { reason },
+        Ok(Err(failures)) => Arrived::Refused {
+            reason: Refused::Contract(failures.to_string()),
+        },
+        Ok(Ok(messages)) => {
+            let mut children = Vec::with_capacity(messages.len());
+            for message in messages {
+                let mut child = super::routed(runtime, gate, message, 0, facts.clone());
+                match &mut child {
+                    Arrived::Routed { work, .. } | Arrived::Unroutable { work, .. } => {
+                        match fresh(runtime, &work.message) {
+                            Ok(light) => work.message = light,
+                            Err(reason) => return Arrived::Failed { reason },
+                        }
+                    }
+                    _ => return child,
+                }
+                children.push(child);
+            }
+            return Arrived::Debatched {
+                staged: Arc::new(stage),
+                received_bytes,
+                children,
+            };
+        }
+    };
+    match stage.clear() {
+        Ok(()) => failure,
+        Err(reason) => Arrived::Failed { reason },
+    }
+}

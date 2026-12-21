@@ -312,6 +312,7 @@ node = [
     "dep:report",
     "dep:codec",
     "dep:process",
+    "dep:expression",
     "dep:assign",
     "dep:transport",
     "dep:schedule",

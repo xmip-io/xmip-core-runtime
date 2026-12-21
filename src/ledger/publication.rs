@@ -157,6 +157,27 @@ pub fn publish(
     unmatched: &Unmatched<'_>,
     body: impl FnOnce() -> Vec<u8>,
 ) -> Result<Published, String> {
+    let (publication, planned) = plan(
+        publisher,
+        pickup,
+        (location, received),
+        (message, promoted),
+        routing,
+        unmatched,
+        body,
+    )?;
+    commit(publisher, publication, planned)
+}
+
+pub(crate) fn plan(
+    publisher: &Publisher<'_>,
+    pickup: &Pickup,
+    (location, received): (&str, (Received, Vec<Hold>)),
+    (message, promoted): (&Message, &Promoted),
+    routing: &Routing,
+    unmatched: &Unmatched<'_>,
+    body: impl FnOnce() -> Vec<u8>,
+) -> Result<(Publication, Published), String> {
     let held = JourneyMessageRef {
         message_id: message.message_id(),
         stream_id: message.sections()[0].stream.id(),
@@ -187,7 +208,7 @@ pub fn publish(
     // What the write keeps at the end of each queue: what a Subscription
     // holds, each Message lined up with what is kept beside it, and the
     // Stream's places — moved in, never copied.
-    let (holding, mut lined, mut waiting, dead) = if opened.is_empty() {
+    let (holding, lined, mut waiting, dead) = if opened.is_empty() {
         let now = publisher.clock.unix_timestamp_nanos();
         let at = (pickup.node(), location, now);
         // A Replay opens its Journeys holding no place of the Stream's.
@@ -240,26 +261,31 @@ pub fn publish(
             port: received.port,
         }),
     };
-    // What the node attempted rides the Publication (`crate::crossed`).
+    Ok((
+        publication,
+        Published {
+            journeys: opened.into_iter().map(|one| one.journey).collect(),
+            holding,
+            lined,
+            durable: Durable::kept(),
+        },
+    ))
+}
+
+pub(crate) fn commit(
+    publisher: &Publisher<'_>,
+    publication: Publication,
+    mut planned: Published,
+) -> Result<Published, String> {
     publisher.send.carry_crossed(publisher.storage);
+    let id = publication.message.message;
     let (holds, durable) = publisher.storage.publish(publication).map_err(|why| {
-        // Nothing it claimed is claimed: the places admitted are free.
-        publisher.send.withdrawn(&lined);
-        format!(
-            "Xmip Storage did not take the Publication of the Message {}: {why}",
-            message.message_id()
-        )
+        publisher.send.withdrawn(&planned.lined);
+        format!("Xmip Storage did not take the Publication of the Message {id}: {why}")
     })?;
-    // Only what Xmip Storage says this node holds is sent from here: a
-    // Publication asked again after a lost answer holds none another node
-    // took up meanwhile.
-    publisher.send.confirmed(&mut lined, &holds);
-    Ok(Published {
-        journeys: opened.into_iter().map(|one| one.journey).collect(),
-        holding,
-        lined,
-        durable,
-    })
+    publisher.send.confirmed(&mut planned.lined, &holds);
+    planned.durable = durable;
+    Ok(planned)
 }
 
 /// The audit record of a Publication (`runtime-model.md` section 9: *every

@@ -14,6 +14,7 @@ use crate::linked::Linked;
 mod execute;
 
 enum Action {
+    Debatch(crate::split::Records),
     Prepare(Box<dyn prepare::Prepare>),
     Validate(Box<dyn Contract>),
     Promote(Box<promote::Promotion>, bool),
@@ -99,6 +100,25 @@ impl Contracts {
         let stage = node::Stage::Receive;
         let missing = || format!("{at} requires unlinked unit '{}'", entry.unit);
         let action = match list {
+            "debatches" if entry.unit == process::declaration::DEBATCH.name => {
+                let settings = &entry.settings.0;
+                let delimiter = settings
+                    .get("delimiter")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(missing)?;
+                let limit = |name: &str| {
+                    settings
+                        .get(name)
+                        .ok_or_else(|| format!("{at} needs {name}"))?
+                        .as_integer()
+                        .ok_or_else(|| format!("{at} needs an integer {name}"))
+                };
+                Action::Debatch(crate::split::Records::new(
+                    delimiter,
+                    limit("max_records")?,
+                    limit("max_record_bytes")?,
+                )?)
+            }
             "preparation_steps" => Action::Prepare(
                 prepare::unit(&entry.unit)
                     .ok_or_else(missing)?
@@ -216,11 +236,24 @@ impl Contracts {
         if let Some((levels, steps)) = &design {
             for (kind, level) in kinds.into_iter().zip(levels) {
                 let at = format!("{kind} '{}'", level.name);
-                if let Some(name) = level.steps.debatch {
-                    return Err(format!("{at} needs a splitting unit for Debatch '{name}'"));
-                }
                 for name in level.steps.prepare {
                     checks.attach(linked, *steps, &at, "preparation_steps", name)?;
+                }
+            }
+        }
+        if let Some((levels, steps)) = &design {
+            for (kind, level) in kinds.into_iter().zip(levels) {
+                if let Some(name) = level.steps.debatch {
+                    if checks.records().is_some() {
+                        return Err("Debatch must be attached at only one receive level".into());
+                    }
+                    checks.attach(
+                        linked,
+                        *steps,
+                        &format!("{kind} '{}'", level.name),
+                        "debatches",
+                        name,
+                    )?;
                 }
             }
         }
@@ -256,7 +289,14 @@ impl Contracts {
                 }
             }
         }
-        if lane == Lane::Large && !checks.0.is_empty() {
+        if lane == Lane::Large
+            && !checks.0.is_empty()
+            && (checks.records().is_none()
+                || checks
+                    .0
+                    .iter()
+                    .any(|c| matches!(c.action.as_ref(), Action::Prepare(_))))
+        {
             return Err(format!(
                 "Receive Location '{}' needs streaming steps for large Messages",
                 location.name
@@ -264,6 +304,13 @@ impl Contracts {
         }
         checks.check_formats()?;
         Ok(checks)
+    }
+
+    pub(crate) fn records(&self) -> Option<&crate::split::Records> {
+        self.0.iter().find_map(|check| match check.action.as_ref() {
+            Action::Debatch(records) => Some(records),
+            _ => None,
+        })
     }
 
     fn check_formats(&self) -> Result<(), String> {

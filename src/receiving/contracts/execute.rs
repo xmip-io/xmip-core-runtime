@@ -55,7 +55,7 @@ impl Check {
     ) -> Result<Message, Refused> {
         let source = &message.sections()[0].stream;
         let changed = match self.action.as_ref() {
-            Action::Prepare(_) => return Ok(message),
+            Action::Prepare(_) | Action::Debatch(_) => return Ok(message),
             Action::Validate(contract) => {
                 let result = contract
                     .validate(source)
@@ -162,7 +162,7 @@ impl Contracts {
                 .map_err(|reason| Box::new(Arrived::Refused { reason }))?;
         }
         let payload = &message.sections()[0].stream;
-        if payload.id() != original {
+        if payload.id() != original && self.records().is_none() {
             keep(runtime, payload)?;
         }
         Ok(message)

@@ -22,6 +22,8 @@
 //! made: the split fails once, its summary — how many records, how many
 //! failed — followed by each.
 
+mod delimited;
+pub(crate) use delimited::Records;
 use std::io::Read;
 use std::sync::Arc;
 
@@ -205,20 +207,27 @@ pub fn parts(
 ) -> Result<Vec<Message>, Outcomes> {
     let sections = split?;
     let count = i64::try_from(sections.len()).unwrap_or(i64::MAX);
-    let batch = ScalarValue::Text(from.message_id().to_string());
     Ok(sections
         .into_iter()
         .zip(1_i64..)
-        .map(|(section, position)| {
-            let context = from
-                .context()
-                .clone()
-                .with_value(BATCH, batch.clone())
-                .with_value(POSITION, ScalarValue::Integer(position))
-                .with_value(COUNT, ScalarValue::Integer(count));
-            from.debatched(MessageId::new(ids.next_u128()), vec![section], context)
-        })
+        .map(|(section, position)| part(from, section, ids, position, count))
         .collect())
+}
+
+pub(crate) fn part(
+    from: &Message,
+    section: MessageSection,
+    ids: &dyn IdGenerator,
+    position: i64,
+    count: i64,
+) -> Message {
+    let context = from
+        .context()
+        .clone()
+        .with_value(BATCH, ScalarValue::Text(from.message_id().to_string()))
+        .with_value(POSITION, ScalarValue::Integer(position))
+        .with_value(COUNT, ScalarValue::Integer(count));
+    from.debatched(MessageId::new(ids.next_u128()), vec![section], context)
 }
 
 /// `from` split by `split` whole, its Sections' bytes fed in their order a

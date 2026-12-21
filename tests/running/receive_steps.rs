@@ -56,6 +56,54 @@ demote = "WriteCopy""#,
     design
 }
 
+fn batched(receive: &str, target: &str) -> String {
+    let mut design =
+        application(receive, target).replace(r#"prepare = ["Decode"]"#, r#"debatch = "Orders""#);
+    design.push_str(
+        r#"
+[[xmip_applications.debatches]]
+name = "Orders"
+module = "xmip"
+unit = "Debatch"
+settings = { delimiter = "|", max_records = 8, max_record_bytes = 128 }
+"#,
+    );
+    design
+}
+
+#[test]
+fn debatch_rejects_a_bad_tail_then_routes_each_valid_child_once() {
+    let folder = Folder::new("runtime-debatch");
+    let far = TcpTransport::loopback();
+    let (listener, target) = far.bind().expect("destination");
+    let receive = unheld().to_string();
+    let design = batched(&receive, &target);
+    let path = written(&folder, &design);
+    let running = started(path_text(&path), || program(&path)).expect("start");
+    let sender = TcpTransport::loopback();
+    let order = "<Order><Customer>A</Customer><Copy>X</Copy></Order>";
+    deliver(&sender, &receive, format!("{order}|<broken").as_bytes());
+    let valid = format!("{order}|{order}");
+    deliver(&sender, &receive, valid.as_bytes());
+    for _ in 0..2 {
+        let data = far
+            .accept_one(&listener)
+            .expect("routed")
+            .taken()
+            .expect("bytes");
+        assert!(
+            std::str::from_utf8(&data.bytes)
+                .expect("JSON")
+                .contains(r#""Copy":"A""#)
+        );
+    }
+    let outcomes = running.stop();
+    assert_eq!(outcomes.refused, 1, "{outcomes:?}");
+    assert_eq!(outcomes.received_messages, 2, "{outcomes:?}");
+    assert_eq!(outcomes.sent, 2, "{outcomes:?}");
+    assert_eq!(outcomes.received_bytes, valid.len() as u64);
+}
+
 fn program(path: &std::path::Path) -> xmip_core_runtime::linked::Linked {
     let mut built = linked(path);
     built.contracts = standard_units::validate::FACTORIES;

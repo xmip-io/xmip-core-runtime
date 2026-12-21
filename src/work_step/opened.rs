@@ -9,7 +9,7 @@ use std::sync::Arc;
 use route::Source;
 
 use super::keys::ResolvedSet;
-use super::running::{NoUnits, Running};
+use super::running::{Running, StandardUnits};
 use crate::execution_tree::ExecutionTree;
 use crate::library::Libraries;
 use crate::linked::Linked;
@@ -58,7 +58,7 @@ pub fn opened(
                 flow,
                 &sets,
                 &sources,
-                Arc::new(NoUnits),
+                Arc::new(StandardUnits),
             )
         });
         match opened {

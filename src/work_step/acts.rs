@@ -26,6 +26,7 @@ use persist::storage::Hold;
 /// them are new; the Journeys it opened and the places they take.
 #[derive(Default)]
 pub(super) struct Made {
+    pub(super) staged: Vec<crate::arrival::Staged>,
     pub(super) messages: HashMap<u128, Message>,
     pub(super) new: Vec<u128>,
     pub(super) opened: Vec<Journey>,
@@ -70,7 +71,7 @@ pub(super) fn work(
             )])
         }
         Work::Unit(call) => running.units.call(call, &message, runtime.ids),
-        Work::Debatch(call) => debatch(runtime, running, call, &message)?,
+        Work::Debatch(call) => debatch(runtime, running, call, &message, made)?,
     };
     match outcome {
         Ok(messages) => {
@@ -103,17 +104,18 @@ fn debatch(
     running: &Running,
     call: &Call,
     message: &Message,
+    made: &mut Made,
 ) -> Result<Result<Vec<Message>, Thrown>, String> {
     let mut split = match running.units.splitter(call) {
         Ok(split) => split,
         Err(thrown) => return Ok(Err(thrown)),
     };
     let unit = format!("unit '{}' of '{}'", call.unit, call.module);
-    let parts = crate::split::whole(
-        (runtime.storage, runtime.ids, runtime.chunk),
-        message,
-        (split.as_mut(), Some(unit)),
-    )?;
+    let mut staged = crate::arrival::Staged::new(runtime, message);
+    let parts = staged.checked(runtime, None, message, split.as_mut(), Some(&unit))?;
+    if parts.is_ok() {
+        made.staged.push(staged);
+    }
     Ok(parts.map_err(|failures| Thrown {
         code: crate::split::REFUSED.to_string(),
         reason: failures.to_string(),

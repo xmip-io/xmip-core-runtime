@@ -31,9 +31,7 @@ impl Placed {
             .map(|_| AtomicU64::default())
             .collect();
         Self {
-            traffic: (0..locations.len())
-                .map(|_| AtomicU64::default())
-                .collect(),
+            traffic: (0..locations.len()).map(|_| AtomicU64::default()).collect(),
             locations: locations
                 .into_iter()
                 .map(|name| (name, AtomicU64::default()))
@@ -82,6 +80,10 @@ impl Placed {
         let Some(routing) = routed else {
             return;
         };
+        self.routes_for(place, routing);
+    }
+
+    pub(super) fn routes_for(&self, place: usize, routing: &Routing) {
         let width = self.subscriptions.len();
         for evaluation in routing.evaluations.iter().filter(|one| one.matched()) {
             let Some(index) = self
@@ -92,7 +94,7 @@ impl Placed {
                 continue;
             };
             if let Some(route) = self.routes.get(place * width + index) {
-                count(route);
+                route.fetch_add(1, Ordering::Relaxed);
             }
         }
     }

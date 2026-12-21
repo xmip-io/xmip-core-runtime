@@ -87,6 +87,12 @@ impl fmt::Display for Refused {
 /// What became of one arrival.
 #[derive(Clone, Debug)]
 pub enum Arrived {
+    /// One inbound Stream and the independently routed children it yielded.
+    Debatched {
+        received_bytes: u64,
+        staged: std::sync::Arc<crate::arrival::Staged>,
+        children: Vec<Arrived>,
+    },
     /// Refused at a gate.
     ///
     /// **No Journey exists.** A Journey does not start until the Stream has
@@ -134,15 +140,18 @@ pub enum Arrived {
 impl Arrived {
     /// Whether Xmip must keep this because nothing took it.
     #[must_use]
-    pub const fn retains(&self) -> bool {
-        matches!(self, Self::Unroutable { .. })
+    pub fn retains(&self) -> bool {
+        match self {
+            Self::Debatched { children, .. } => children.iter().any(Self::retains),
+            _ => matches!(self, Self::Unroutable { .. }),
+        }
     }
 
     #[must_use]
     pub const fn routing(&self) -> Option<&Routing> {
         match self {
             Self::Routed { routing, .. } | Self::Unroutable { routing, .. } => Some(routing),
-            Self::Refused { .. } | Self::Failed { .. } => None,
+            Self::Debatched { .. } | Self::Refused { .. } | Self::Failed { .. } => None,
         }
     }
 }
@@ -264,6 +273,32 @@ impl Tally {
             counter.fetch_add(1, Ordering::Relaxed);
         };
         count(&self.received);
+        if let Arrived::Debatched {
+            received_bytes,
+            children,
+            ..
+        } = &carried.arrived
+        {
+            self.received_messages
+                .fetch_add(children.len() as u64, Ordering::Relaxed);
+            self.received_bytes
+                .fetch_add(*received_bytes, Ordering::Relaxed);
+            if let Some(place) = place {
+                self.placed.record_traffic(place, *received_bytes);
+                self.placed.record(place, None);
+            }
+            for child in children {
+                if let Arrived::Routed { routing, .. } = child {
+                    count(&self.routed);
+                    if let Some(place) = place {
+                        self.placed.routes_for(place, routing);
+                    }
+                } else {
+                    count(&self.unroutable);
+                }
+            }
+            return;
+        }
         let bytes = match &carried.arrived {
             Arrived::Routed { received_bytes, .. } | Arrived::Unroutable { received_bytes, .. } => {
                 self.received_messages.fetch_add(1, Ordering::Relaxed);
@@ -274,7 +309,7 @@ impl Tally {
             _ => 0,
         };
         count(match carried.arrived {
-            Arrived::Routed { .. } => &self.routed,
+            Arrived::Routed { .. } | Arrived::Debatched { .. } => &self.routed,
             Arrived::Unroutable { .. } => &self.unroutable,
             Arrived::Refused { .. } => &self.refused,
             Arrived::Failed { .. } => &self.failed,

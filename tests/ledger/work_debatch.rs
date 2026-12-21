@@ -62,9 +62,21 @@ const SPLITS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   </bpmn:process>
 </bpmn:definitions>"#;
 
-fn splits() -> Running {
+fn splits(standard: bool) -> Running {
+    let source = if standard {
+        SPLITS.replace(
+            r#"<xmip:debatch module="Units" unit="Lines"/>"#,
+            r#"<xmip:debatch module="xmip" unit="Debatch">
+        <xmip:setting name="delimiter" value="|"/>
+        <xmip:setting name="max_records" value="12"/>
+        <xmip:setting name="max_record_bytes" value="12"/>
+        </xmip:debatch>"#,
+        )
+    } else {
+        SPLITS.to_owned()
+    };
     let program = Bpmn
-        .compile(SPLITS, &NoResources)
+        .compile(&source, &NoResources)
         .expect("the design compiles");
     let flow = Compiled::new(program).expect("the unit opens");
     let cluster = configure::fixture::test_cluster().scope();
@@ -73,7 +85,11 @@ fn splits() -> Running {
         Box::new(flow),
         &[],
         &[],
-        Arc::new(LinesUnits),
+        if standard {
+            Arc::new(xmip_core_runtime::work_step::StandardUnits)
+        } else {
+            Arc::new(LinesUnits)
+        },
     )
     .expect("it runs")
 }
@@ -102,11 +118,11 @@ fn routes() -> Vec<Subscription> {
 }
 
 /// `text` carried in and its Work Process's turns taken.
-fn carried_and_turned(storage: &Arc<dyn XmipStorage>, text: &str) {
+fn carried_and_turned(storage: &Arc<dyn XmipStorage>, text: &str, standard: bool) {
     on_working_node(
         storage,
         (CHUNK, &routes()),
-        (sending_nothing(), vec![splits()]),
+        (sending_nothing(), vec![splits(standard)]),
         |runtime, pickup, gate| {
             let carried = carry(runtime, pickup, gate, from_client("A", text));
             assert_eq!(
@@ -125,9 +141,19 @@ fn carried_and_turned(storage: &Arc<dyn XmipStorage>, text: &str) {
 }
 
 #[test]
+fn the_standard_debatch_runs_in_a_compiled_work_process() {
+    let storage = memory();
+    carried_and_turned(&storage, "one|two|three", true);
+    assert_eq!(
+        published_to(&storage, "Lines"),
+        vec![vec!["one"], vec!["two"], vec!["three"]]
+    );
+}
+
+#[test]
 fn a_message_is_split_a_record_a_message_each_published_in_the_order_of_its_records() {
     let storage = memory();
-    carried_and_turned(&storage, "one\ntwo\nthree\n");
+    carried_and_turned(&storage, "one\ntwo\nthree\n", false);
     assert_eq!(
         published_to(&storage, "Lines"),
         vec![vec!["one"], vec!["two"], vec!["three"]]
@@ -142,7 +168,7 @@ fn a_message_is_split_a_record_a_message_each_published_in_the_order_of_its_reco
 #[test]
 fn a_record_the_unit_refuses_throws_record_refused_which_the_design_catches() {
     let storage = memory();
-    carried_and_turned(&storage, "one\nbad!\nthree\n");
+    carried_and_turned(&storage, "one\nbad!\nthree\n", false);
     assert!(
         published_to(&storage, "Lines").is_empty(),
         "no part is published once a record is refused"

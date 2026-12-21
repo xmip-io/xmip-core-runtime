@@ -174,7 +174,9 @@ impl Carried {
     #[must_use]
     pub const fn cycle(&self) -> ReceiveCycle {
         match self.arrived {
-            Arrived::Routed { .. } | Arrived::Unroutable { .. } => ReceiveCycle::Completed,
+            Arrived::Routed { .. } | Arrived::Unroutable { .. } | Arrived::Debatched { .. } => {
+                ReceiveCycle::Completed
+            }
             Arrived::Refused { .. } => ReceiveCycle::Refused,
             Arrived::Failed { .. } => ReceiveCycle::Failed,
         }
@@ -207,7 +209,25 @@ pub fn carry(
     };
     let at = runtime.clock.unix_timestamp_nanos();
     runtime.send.crossed().attempted(&attempt, at);
-    let (arrived, published) = published(runtime, pickup, gate, arrive(runtime, gate, received));
+    let arrived = arrive(runtime, gate, received);
+    if let Arrived::Debatched {
+        staged, children, ..
+    } = &arrived
+    {
+        return match batch::publish(runtime, pickup, gate, staged, children) {
+            Ok((held, journeys)) => Carried {
+                arrived,
+                held,
+                journeys,
+            },
+            Err(reason) => Carried {
+                arrived: Arrived::Failed { reason },
+                held: 0,
+                journeys: Vec::new(),
+            },
+        };
+    }
+    let (arrived, published) = published(runtime, pickup, gate, arrived);
     let Some(Published {
         journeys,
         holding,
@@ -259,6 +279,38 @@ fn published(
     gate: &ReceiveGate,
     arrived: Arrived,
 ) -> (Arrived, Option<Published>) {
+    if matches!(arrived, Arrived::Refused { .. } | Arrived::Failed { .. }) {
+        return (arrived, None);
+    }
+    let publisher = publisher(runtime);
+    match plan(&publisher, pickup, gate, &arrived)
+        .and_then(|(write, planned)| ledger::commit(&publisher, write, planned))
+    {
+        Ok(written) => (arrived, Some(written)),
+        Err(reason) => (Arrived::Failed { reason }, None),
+    }
+}
+
+mod batch;
+
+fn publisher<'a>(runtime: &'a Runtime<'_>) -> ledger::Publisher<'a> {
+    ledger::Publisher {
+        storage: runtime.storage.as_ref(),
+        ids: runtime.ids,
+        clock: runtime.clock,
+        origin: runtime.origin,
+        send: runtime.send,
+        sends: runtime.sends,
+        cluster: runtime.work.cluster(),
+    }
+}
+
+fn plan(
+    publisher: &ledger::Publisher<'_>,
+    pickup: &Pickup,
+    gate: &ReceiveGate,
+    arrived: &Arrived,
+) -> Result<(persist::storage::Publication, Published), String> {
     // The Message is promoted once, at arrival: its sequences' keys and
     // its Publication's places read what arrival promoted.
     let ((work, facts, routing, promoted), unmatched) = match &arrived {
@@ -282,16 +334,7 @@ fn published(
                 facts: Some(facts),
             },
         ),
-        Arrived::Refused { .. } | Arrived::Failed { .. } => return (arrived, None),
-    };
-    let publisher = ledger::Publisher {
-        storage: runtime.storage.as_ref(),
-        ids: runtime.ids,
-        clock: runtime.clock,
-        origin: runtime.origin,
-        send: runtime.send,
-        sends: runtime.sends,
-        cluster: runtime.work.cluster(),
+        _ => return Err("only a validated Message can be published".into()),
     };
     let (message, location) = (&work.message, &gate.location);
     // Where its Stream came in, and its places in the sequences it holds
@@ -301,21 +344,14 @@ fn published(
         gate.port.as_str(),
         gate.points.as_slice(),
     );
-    let cluster = runtime.work.cluster();
-    let received = match sequence::received(cluster, points, (message, promoted)) {
-        Ok(received) => received,
-        Err(reason) => return (Arrived::Failed { reason }, None),
-    };
-    match ledger::publish(
-        &publisher,
+    let received = sequence::received(publisher.cluster, points, (message, promoted))?;
+    ledger::plan(
+        publisher,
         pickup,
         (location, received),
         (message, promoted),
         routing,
         &unmatched,
         || facts.record(),
-    ) {
-        Ok(written) => (arrived, Some(written)),
-        Err(reason) => (Arrived::Failed { reason }, None),
-    }
+    )
 }

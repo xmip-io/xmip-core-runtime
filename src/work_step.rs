@@ -90,7 +90,7 @@ pub use keys::{KeyWord, ResolvedSet, shown};
 #[cfg(feature = "dynamic-loading")]
 pub use opened::opened;
 pub use path::{MESSAGE_HOPS, SETTLING, hop};
-pub use running::{NO_UNIT, NoUnits, Running, Thrown, WorkUnits};
+pub use running::{NO_UNIT, NoUnits, Running, StandardUnits, Thrown, WorkUnits};
 pub use turning::Turned;
 
 /// How long a claim on a Message bound for a Work Process holds before it

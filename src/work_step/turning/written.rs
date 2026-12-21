@@ -54,6 +54,7 @@ impl Taking<'_> {
         } else {
             std::mem::take(&mut self.made)
         };
+        self.staged.append(&mut made.staged);
         self.published.append(&mut made.pickups);
         let mut hand_on = hand_on(&self.claim, &journey, made);
         // The turn is a step its Message took, kept as its hop on this node

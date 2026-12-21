@@ -55,6 +55,53 @@ pub const NO_UNIT: &str = "no-unit";
 #[derive(Debug)]
 pub struct NoUnits;
 
+/// Compiled technical units available to a Work Process on a node.
+#[derive(Debug)]
+pub struct StandardUnits;
+
+impl WorkUnits for StandardUnits {
+    fn call(
+        &self,
+        call: &Call,
+        message: &Message,
+        ids: &dyn IdGenerator,
+    ) -> Result<Vec<Message>, Thrown> {
+        NoUnits.call(call, message, ids)
+    }
+
+    fn splitter(&self, call: &Call) -> Result<Box<dyn Split>, Thrown> {
+        use expression::Value;
+        if call.module != configure::standard::MODULE
+            || call.unit != process::declaration::DEBATCH.name
+        {
+            return NoUnits.splitter(call);
+        }
+        let invalid = || Thrown {
+            code: crate::split::REFUSED.into(),
+            reason: "invalid Debatch delimiter or limits".into(),
+        };
+        let setting = |key: &str| call.settings.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+        let (
+            Some(Value::Text(separator)),
+            Some(Value::Integer(count)),
+            Some(Value::Integer(bytes)),
+        ) = (
+            setting("delimiter"),
+            setting("max_records"),
+            setting("max_record_bytes"),
+        )
+        else {
+            return Err(invalid());
+        };
+        if call.settings.len() != 3 {
+            return Err(invalid());
+        }
+        let records =
+            crate::split::Records::new(separator, *count, *bytes).map_err(|_bad| invalid())?;
+        Ok(Box::new(records.splitter()))
+    }
+}
+
 impl NoUnits {
     fn none(call: &Call) -> Thrown {
         Thrown {

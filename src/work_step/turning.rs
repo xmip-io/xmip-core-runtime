@@ -168,6 +168,7 @@ fn claimed(
         body: &held.hold.body,
         made: Made::default(),
         published: Vec::new(),
+        staged: Vec::new(),
         on: Vec::new(),
         why: "no step of its Instance waits for it",
         history: Vec::new(),
@@ -175,6 +176,9 @@ fn claimed(
     match taking.take(work) {
         Ok(Some(turn)) => match runtime.storage.turn(&turn) {
             Ok(true) => {
+                for stage in &taking.staged {
+                    stage.committed();
+                }
                 for holding in &taking.published {
                     pickup.published(holding);
                 }
@@ -203,6 +207,7 @@ struct Taking<'a> {
     made: Made,
     /// Pickup bookkeeping counted only after the turn's durable write.
     published: Vec<Holding>,
+    staged: Vec<crate::arrival::Staged>,
     /// What it waits on where its Instance does not take it, or its write
     /// finds the Instance moved: the Instance as it read it, and — where no
     /// key named one — each key it correlates by, held by no Instance.

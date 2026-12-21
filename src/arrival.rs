@@ -74,6 +74,8 @@ use crate::message_path::Runtime;
 use crate::outcome::{Arrived, Refused};
 use crate::receiving::ReceiveGate;
 
+mod debatch;
+pub use debatch::Staged;
 mod identity_context;
 mod kept;
 
@@ -238,10 +240,23 @@ pub fn arrive(runtime: &Runtime<'_>, gate: &ReceiveGate, mut received: ReceivedS
             Err(reason) => return unreadable(gate, &kept).unwrap_or(Arrived::Refused { reason }),
         };
 
+    if let Some(records) = gate.contracts.records() {
+        return debatch::receive(runtime, gate, records, &message, received_bytes, &facts);
+    }
     let message = match gate.contracts.process(runtime, message, gate.ceiling) {
         Ok(done) => done,
         Err(failed) => return unreadable(gate, &kept).unwrap_or(*failed),
     };
+    routed(runtime, gate, message, received_bytes, facts)
+}
+
+fn routed(
+    runtime: &Runtime<'_>,
+    gate: &ReceiveGate,
+    message: Message,
+    received_bytes: u64,
+    facts: IdentityFacts,
+) -> Arrived {
     let payload = &message.sections()[0].stream;
     let length = payload.length();
 
@@ -455,6 +470,8 @@ mod tests {
         }
     }
 
+    const CONTRACT_NODE: &str = "[service]\nname='n'\ncluster_name='c'\nnode_name='d'\n\
+        [[receive_locations]]\nname='party-x'\naddress='file:///orders'";
     const SECOND: i128 = 1_000_000_000;
     const NOW: i128 = 1_700_000_000 * SECOND;
 
@@ -785,6 +802,111 @@ mod tests {
     }
 
     #[test]
+    fn debatch_streams_above_the_ceiling_and_cleans_up_every_record_on_refusal() {
+        use crate::budget::{Ceiling, Lane};
+        let ids = Counter::default();
+        let proves = Always(mechanism::mutual_tls(), Verified::Proven);
+        let auth: [&dyn Authenticator; 1] = [&proves];
+        let parties = registry();
+        let allow: [&dyn Authorizer; 1] = [&Open];
+        let clock = Fixed(NOW);
+        let subscriptions = subscribed_to_party_x();
+        let sends = sends(Recording::ok());
+        let mut engine = runtime(
+            &ids,
+            &auth,
+            &parties,
+            &subscriptions,
+            &sends,
+            &allow,
+            &clock,
+        );
+        engine.chunk = 2;
+        let doc = configure::parse_toml(CONTRACT_NODE).expect("node");
+        let app = configure::parse_application(
+            r#"
+name="Shop"
+[[receive_ports]]
+name="Orders"
+debatch="Orders"
+contract="regex"
+contract_settings={reference="^OK$"}
+[[receive_locations]]
+name="party-x"
+receive_port="Orders"
+depth="context"
+[[debatches]]
+name="Orders"
+module="xmip"
+unit="Debatch"
+settings={delimiter="<>",max_records=100,max_record_bytes=4}
+"#,
+        )
+        .expect("design");
+        let mut gate = ReceiveGate {
+            lane: Lane::Large,
+            ceiling: Ceiling::of(4),
+            ..location()
+        };
+        gate.contracts = crate::receiving::Contracts::open(
+            &doc.receive_locations[0],
+            app.receive_levels("party-x")
+                .map(|levels| (levels, configure::step::Steps::of_application(&app))),
+            gate.lane,
+            &crate::linked::Linked {
+                contracts: &[&contract_regex::RegexContractFactory],
+                ..Default::default()
+            },
+        )
+        .expect("opened");
+        let run = |text: &str| {
+            arrive(
+                &engine,
+                &gate,
+                ReceivedStream::new(
+                    std::io::Cursor::new(text.as_bytes().to_vec()),
+                    "https://xmip.example/in/party-x",
+                )
+                .presenting(Presented::passed(
+                    mechanism::mutual_tls(),
+                    "CN=party-x.example",
+                )),
+            )
+        };
+        let bad = run("OK<>12345<>OK<>BAD");
+        let Arrived::Refused {
+            reason: Refused::Contract(detail),
+        } = bad
+        else {
+            panic!("{bad:?}")
+        };
+        assert!(
+            detail.contains("record 2") && detail.contains("record 4"),
+            "{detail}"
+        );
+        let kept = || {
+            (1..=ids.0.load(Ordering::Relaxed))
+                .filter(|&n| {
+                    engine
+                        .storage
+                        .read_stream(StreamId::new(u128::from(n)))
+                        .expect("read")
+                        .is_some()
+                })
+                .count()
+        };
+        assert_eq!(kept(), 1, "only the original Stream survives refusal");
+        let good = run(&"OK<>".repeat(100));
+        let Arrived::Debatched { children, .. } = &good else {
+            panic!("{good:?}")
+        };
+        assert_eq!(children.len(), 100);
+        assert_eq!(kept(), 102, "two originals and a hundred private children");
+        drop(good);
+        assert_eq!(kept(), 2, "abandoning a planned batch frees its children");
+    }
+
+    #[test]
     fn both_receive_contracts_must_pass_before_a_journey_can_begin() {
         let ids = Counter::default();
         let proves = Always(mechanism::mutual_tls(), Verified::Proven);
@@ -803,11 +925,7 @@ mod tests {
             &open,
             &clock,
         );
-        let doc = configure::parse_toml(
-            "[service]\nname='n'\ncluster_name='c'\nnode_name='d'\n\
-             [[receive_locations]]\nname='party-x'\naddress='file:///orders'",
-        )
-        .expect("node");
+        let doc = configure::parse_toml(CONTRACT_NODE).expect("node");
         let check = |external: &str, shared: &str| {
             let app = configure::parse_application(&format!(
                 r#"
