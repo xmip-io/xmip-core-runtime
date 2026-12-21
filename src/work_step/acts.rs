@@ -6,10 +6,12 @@
 //! The owner, 2026-10-22: *Transformation and Assignment wherever they
 //! occur, create a new message from a previous or created message.*
 
+mod combine;
+pub(super) use combine::combine;
 use std::collections::HashMap;
 
 use journey::{ChainCause, ChainLimit, Journey, JourneyMessageRef};
-use message::{Message, MessageCreationSource};
+use message::Message;
 use process::program::{Call, Work};
 use process::{Arrival, Event};
 use route::Subscriber;
@@ -17,10 +19,10 @@ use xcore::{JourneyId, MessageId};
 
 use super::keys::promoted;
 use super::running::{Running, Thrown};
-use crate::ledger::Opened;
+use crate::ledger::{Opened, journey_record, message_record};
 use crate::message_path::Runtime;
-use crate::pickup::{Holding, Pickup};
-use persist::storage::Hold;
+use crate::pickup::{Pickup, Totals};
+use persist::storage::{Hold, JourneyRecord, MessageRecord};
 
 /// What a turn has made so far: the Messages, by identifier, and which of
 /// them are new; the Journeys it opened and the places they take.
@@ -28,10 +30,35 @@ use persist::storage::Hold;
 pub(super) struct Made {
     pub(super) staged: Vec<crate::arrival::Staged>,
     messages: HashMap<u128, Member>,
-    pub(super) new: Vec<u128>,
-    pub(super) opened: Vec<Journey>,
+    new: Vec<u128>,
+    pub(super) records: Vec<MessageRecord>,
+    pub(super) plan: Plan,
+}
+
+/// Keep sibling plans apart until the flow accepts each Done event.
+#[derive(Default)]
+pub(super) struct Plan {
+    pub(super) opened: Vec<JourneyRecord>,
     pub(super) holds: Vec<Hold>,
-    pub(super) pickups: Vec<Holding>,
+    pub(super) pickups: Totals,
+}
+
+impl Plan {
+    pub(super) fn append(&mut self, mut other: Self) {
+        if self.opened.is_empty() && self.holds.is_empty() {
+            *self = other;
+        } else {
+            self.opened.append(&mut other.opened);
+            self.holds.append(&mut other.holds);
+            self.pickups.merge(other.pickups);
+        }
+    }
+}
+
+pub(super) struct Direct<'a> {
+    pub(super) pickup: &'a Pickup,
+    pub(super) source: (&'a Journey, &'a [u8]),
+    pub(super) plan: &'a mut Plan,
 }
 
 struct Member {
@@ -67,11 +94,26 @@ impl Made {
         id
     }
 
-    pub(super) fn take_message(&mut self, id: u128) -> Option<Message> {
-        self.messages.remove(&id).map(|member| member.message)
+    // Ordinary outputs can still be inputs to later acts. Encode them
+    // in creation order before inserting a run of direct child records.
+    pub(super) fn prepare_direct(&mut self) -> usize {
+        self.records.extend(
+            self.new
+                .drain(..)
+                .map(|id| message_record(&self.messages[&id].message)),
+        );
+        self.records.len()
     }
 
-    /// The Message `id`, made in this turn or read from the Ledger.
+    pub(super) fn finish_records(&mut self) -> Vec<MessageRecord> {
+        self.records.extend(self.new.drain(..).map(|id| {
+            let record = message_record(&self.messages[&id].message);
+            self.messages.remove(&id);
+            record
+        }));
+        std::mem::take(&mut self.records)
+    }
+
     pub(super) fn message(&mut self, runtime: &Runtime<'_>, id: u128) -> Result<Message, String> {
         if let Some(message) = self.messages.get(&id) {
             return Ok(message.message.clone());
@@ -93,18 +135,13 @@ pub(super) fn work(
     running: &Running,
     made: &mut Made,
     (node, work, on): (u32, &Work, u128),
-    direct: bool,
+    mut direct: Option<Direct<'_>>,
 ) -> Result<Event, String> {
     let message = made.message(runtime, on)?;
     let mut arrivals = Vec::new();
-    let mut accept = |message| {
+    let mut accept = |message: Message| {
         let id = made.add(message);
-        if direct {
-            // Validate promotion without building a list of unused Arrival values.
-            promoted(&running.gathering, &made.messages[&id].message)?;
-        } else {
-            arrivals.push(arrival(running, id, made)?);
-        }
+        arrivals.push(arrival(running, id, made)?);
         Ok::<(), String>(())
     };
     let outcome = match work {
@@ -122,7 +159,20 @@ pub(super) fn work(
             }
             Err(thrown) => Err(thrown),
         },
-        Work::Debatch(call) => match debatch(runtime, running, call, &message, accept)? {
+        Work::Debatch(call) => match debatch(runtime, running, call, &message, |child, stage| {
+            if let Some(output) = direct.as_mut() {
+                promoted(&running.gathering, &child)?;
+                let record = message_record(&child);
+                stage.charge(record.body.len())?;
+                plan(runtime, output.pickup, output.plan, output.source, &child)?;
+                made.records.push(record);
+            } else {
+                stage.charge(child.record().len())?;
+                let id = made.add(child);
+                arrivals.push(arrival(running, id, made)?);
+            }
+            Ok(())
+        })? {
             Ok(stage) => {
                 made.staged.push(stage);
                 Ok(())
@@ -155,7 +205,7 @@ fn debatch(
     running: &Running,
     call: &Call,
     message: &Message,
-    accept: impl FnMut(Message) -> Result<(), String>,
+    accept: impl FnMut(Message, &crate::arrival::Staged) -> Result<(), String>,
 ) -> Result<Result<crate::arrival::Staged, Thrown>, String> {
     let mut split = match running.units.splitter(call) {
         Ok(split) => split,
@@ -168,58 +218,6 @@ fn debatch(
         code: crate::split::REFUSED.to_string(),
         reason: failures.to_string(),
     }))
-}
-
-/// The Messages `messages` made one at `node`: their Sections in order,
-/// the first one's context.
-pub(super) fn combine(
-    runtime: &Runtime<'_>,
-    running: &Running,
-    made: &mut Made,
-    (node, mut messages): (u32, impl Iterator<Item = u128>),
-) -> Result<Event, String> {
-    let Some(head) = messages.next() else {
-        return Ok(Event::Done {
-            node,
-            made: Vec::new(),
-        });
-    };
-    let budget = runtime.budget;
-    let available = budget.batches.most().saturating_sub(budget.batches.held());
-    let window = budget.chunk.min(available);
-    let mut bytes = 0_u64;
-    let mut member = |id| {
-        // A Message created in this turn has no Ledger row yet.
-        if let Some(message) = made.messages.get(&id) {
-            return Ok(message.message.clone());
-        }
-        let message = stored(runtime, id)?;
-        // Empty records consume cache space too. Never insert an entry just to evict it.
-        let metadata = size_of::<Message>().saturating_add(size_of_val(message.sections()));
-        bytes = bytes
-            .saturating_add(message.length())
-            .saturating_add(metadata as u64);
-        if !budget.batch_persist.unwrap_or(bytes > window) {
-            made.remember(message.clone());
-        }
-        Ok::<_, String>(message)
-    };
-    let first = member(head)?;
-    let mut sections = first.sections().to_vec();
-    for id in messages {
-        sections.extend_from_slice(member(id)?.sections());
-    }
-    let batch = first.transformed(
-        MessageId::new(runtime.ids.next_u128()),
-        sections,
-        first.context().clone(),
-        MessageCreationSource::Batch,
-    );
-    let id = made.add(batch);
-    Ok(Event::Done {
-        node,
-        made: vec![arrival(running, id, made)?],
-    })
 }
 
 /// The Message `id` as a turn sees it: the values the flow reads of it.
@@ -260,7 +258,26 @@ pub(super) fn publish(
     message: u128,
 ) -> Result<(), String> {
     let published = made.message(runtime, message)?;
-    let promoted = promoted(runtime.gathering, &published)?;
+    plan(runtime, pickup, &mut made.plan, (from, body), &published)?;
+    let member = made
+        .messages
+        .get_mut(&message)
+        .ok_or("missing published Message")?;
+    if !member.queued_for_write {
+        member.queued_for_write = true;
+        made.new.push(message);
+    }
+    Ok(())
+}
+
+fn plan(
+    runtime: &Runtime<'_>,
+    pickup: &Pickup,
+    made: &mut Plan,
+    (from, body): (&Journey, &[u8]),
+    published: &Message,
+) -> Result<(), String> {
+    let promoted = promoted(runtime.gathering, published)?;
     let routing = runtime.route(&promoted, published.length());
     let held = JourneyMessageRef {
         message_id: published.message_id(),
@@ -307,16 +324,6 @@ pub(super) fn publish(
             }
         ));
     }
-    // Each child already has a slot. Searching every preceding ID here
-    // made a large Debatch quadratic.
-    let member = made
-        .messages
-        .get_mut(&message)
-        .ok_or("missing published Message")?;
-    if !member.queued_for_write {
-        member.queued_for_write = true;
-        made.new.push(message);
-    }
     crate::sequence::delivered(runtime.sends, &mut opened, runtime.ids);
     let cluster = runtime.work.cluster();
     let places = crate::sequence::places(cluster, runtime.sends, &mut opened, &promoted)?;
@@ -326,7 +333,7 @@ pub(super) fn publish(
         .measured(published.length());
     let departing = holding.departing(&opened);
     made.holds.extend(holding.take_holds());
-    made.pickups.push(holding);
+    made.pickups.add(&holding);
     for (journey, to) in departing {
         made.holds.push(Hold {
             queue: runtime.send.queue(to),
@@ -335,6 +342,6 @@ pub(super) fn publish(
         });
     }
     made.opened
-        .extend(opened.into_iter().map(|one| one.journey));
+        .extend(opened.into_iter().map(|one| journey_record(&one.journey)));
     Ok(())
 }

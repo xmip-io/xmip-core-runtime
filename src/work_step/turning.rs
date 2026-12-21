@@ -26,17 +26,18 @@ use std::panic::{self, AssertUnwindSafe};
 
 use journey::JourneyState;
 use persist::storage::{Claim, InstanceRecord, Position, Turn, Watched};
-use process::{Act, Event, Handling, Instance, Outcome, Refused, form};
+use process::{Event, Handling, Instance, Outcome, Refused, form};
 use xcore::told::told;
 
 use super::acts::{self, Made};
 use super::running::Running;
 use crate::generation::ReceivedWork;
 use crate::message_path::Runtime;
-use crate::pickup::{Holding, Pickup};
+use crate::pickup::{Pickup, Totals};
 use crate::send_step::under_claim::Under;
 use crate::sequence::{Placing, Queued, behind, waits_on};
 
+mod advance;
 mod claim;
 mod history;
 mod publications;
@@ -169,7 +170,7 @@ fn claimed(
         record,
         body: &held.hold.body,
         made: Made::default(),
-        published: Vec::new(),
+        published: Totals::default(),
         staged: Vec::new(),
         on: Vec::new(),
         why: "no step of its Instance waits for it",
@@ -196,9 +197,7 @@ fn claimed(
                     for stage in &taking.staged {
                         stage.committed();
                     }
-                    for holding in &taking.published {
-                        pickup.published(holding);
-                    }
+                    taking.published.publish(pickup);
                     step.seen(running, instance_id, finished, &instance);
                     Turned::Done
                 }
@@ -224,7 +223,7 @@ struct Taking<'a> {
     body: &'a [u8],
     made: Made,
     /// Pickup bookkeeping counted only after the turn's durable write.
-    published: Vec<Holding>,
+    published: Totals,
     staged: Vec<crate::arrival::Staged>,
     /// What it waits on where its Instance does not take it, or its write
     /// finds the Instance moved: the Instance as it read it, and — where no
@@ -378,103 +377,5 @@ impl Taking<'_> {
         }
         self.running
             .instance(self.runtime.storage.as_ref(), journey, keys)
-    }
-
-    fn publish(&mut self, work: &ReceivedWork, message: u128) -> Result<(), Refused> {
-        acts::publish(
-            self.runtime,
-            self.pickup,
-            &mut self.made,
-            (&work.journey, self.body),
-            message,
-        )
-        .map_err(Refused::Unfit)?;
-        self.history.push((Handling::Published, message));
-        Ok(())
-    }
-
-    /// `instance` advanced on `event` and every act carried out, until no
-    /// work is asked for: how it ended, where it did.
-    fn advance(
-        &mut self,
-        work: &ReceivedWork,
-        instance: &mut Instance,
-        checkpoint: &mut form::Checkpoint,
-        event: Event,
-        now: i128,
-    ) -> Result<Option<Outcome>, Refused> {
-        use publications::Children;
-        let mut events = std::collections::VecDeque::from([(event, Children::None)]);
-        let mut ended = None;
-        let mut carried = 0;
-        while let Some((event, children)) = events.pop_front() {
-            let acts = self
-                .running
-                .flow
-                .advance_checkpoint(instance, checkpoint, &event, now)?;
-            let mut expected = children.reported(&event);
-            if let Children::Direct(range) = children {
-                for index in range {
-                    self.publish(work, self.made.new[index])?;
-                }
-            }
-            for act in acts {
-                publications::charge(&mut carried, &mut expected, &act)?;
-                let mut output = Children::None;
-                let next = match act {
-                    Act::Work {
-                        node,
-                        work: asked,
-                        message,
-                    } => {
-                        let split = matches!(asked, process::program::Work::Debatch(_));
-                        let direct = split && self.running.flow.publishes_debatch(node);
-                        let start = self.made.new.len();
-                        let result = acts::work(
-                            self.runtime,
-                            self.running,
-                            &mut self.made,
-                            (node, &asked, message),
-                            direct,
-                        );
-                        if split && matches!(result, Ok(Event::Done { .. })) {
-                            output = if direct {
-                                Children::Direct(start..self.made.new.len())
-                            } else {
-                                Children::Reported
-                            };
-                        }
-                        result
-                    }
-                    Act::Combine { node, messages } => acts::combine(
-                        self.runtime,
-                        self.running,
-                        &mut self.made,
-                        (node, checkpoint.members().chain(messages)),
-                    ),
-                    Act::Publish { message } => {
-                        self.publish(work, message)?;
-                        continue;
-                    }
-                    Act::Ended(outcome) => {
-                        ended = Some(outcome);
-                        continue;
-                    }
-                };
-                let next = next.map_err(Refused::Unfit)?;
-                if let Children::Direct(range) = &output {
-                    for &id in &self.made.new[range.clone()] {
-                        self.history.push((Handling::Made, id));
-                    }
-                } else if let Event::Done { made, .. } = &next {
-                    let made = made.iter().map(|one| (Handling::Made, one.message));
-                    for event in made {
-                        self.history.push(event);
-                    }
-                }
-                events.push_back((next, output));
-            }
-        }
-        Ok(ended)
     }
 }

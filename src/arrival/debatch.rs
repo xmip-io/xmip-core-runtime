@@ -1,10 +1,11 @@
 //! Read one Stream incrementally. Small children can accompany the final write.
 //! Larger inputs use private Ledger Streams between framing and publication.
+mod framing;
 mod through;
 use context::IdentityFacts;
+use framing::{Framing, read, visit};
 use message::{Message, MessageSection};
 use persist::storage::{StreamChunk, XmipStorage};
-use std::io::Read;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -145,81 +146,6 @@ impl Drop for Staged {
     }
 }
 
-// Valid records already have an ordered descriptor for cleanup. Only
-// refusals need extra positions to reconstruct the complete input order.
-#[derive(Default)]
-struct Framing {
-    count: i64,
-    errors: std::collections::VecDeque<(i64, String)>,
-}
-
-fn read(
-    runtime: &Runtime<'_>,
-    parent: &Message,
-    splitter: &mut dyn Split,
-    stage: &mut Staged,
-    check_contracts: bool,
-) -> Result<Framing, String> {
-    let mut framing = Framing::default();
-    visit(runtime, parent, splitter, |record| {
-        stage.keep()?;
-        let Some(record) = record else { return Ok(()) };
-        framing.count = framing.count.checked_add(1).ok_or("too many records")?;
-        // Reserve space for the result, including positions in a failure report.
-        stage.charge(size_of::<Message>() + size_of::<Arrived>() + size_of::<u128>())?;
-        match record {
-            Record::Part(bytes) => {
-                if check_contracts || framing.errors.is_empty() {
-                    stage.charge(size_of::<Kept>())?;
-                    stage.save(StreamId::new(runtime.ids.next_u128()), bytes)?;
-                }
-            }
-            Record::Refused(why) => {
-                stage.charge(why.len().saturating_add(size_of::<(i64, String)>()))?;
-                framing.errors.push_back((framing.count, why));
-            }
-        }
-        Ok(())
-    })?;
-    Ok(framing)
-}
-
-fn visit(
-    runtime: &Runtime<'_>,
-    parent: &Message,
-    splitter: &mut dyn Split,
-    mut take: impl FnMut(Option<Record>) -> Result<(), String>,
-) -> Result<(), String> {
-    // Even a chunk containing only delimiters can emit one diagnostic per byte.
-    let window = runtime.chunk.max(1).div_ceil(size_of::<Record>());
-    let mut buffer = vec![0; window];
-    let mut ready = Vec::new();
-    for (number, section) in parent.sections().iter().enumerate() {
-        let mut input = section.stream.reader().map_err(|why| why.to_string())?;
-        loop {
-            take(None)?;
-            let n = input.read(&mut buffer).map_err(|why| why.to_string())?;
-            if n == 0 {
-                if number + 1 == parent.sections().len() {
-                    splitter.end(&mut ready);
-                    for record in ready.drain(..) {
-                        take(Some(record))?;
-                    }
-                }
-                break;
-            }
-            let mut chunk = &buffer[..n];
-            while !chunk.is_empty() {
-                split::advance(splitter, &mut chunk, &mut ready)?;
-                for record in ready.drain(..) {
-                    take(Some(record))?;
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 impl Staged {
     pub(crate) fn new(runtime: &Runtime<'_>, parent: &Message) -> Self {
         Self {
@@ -242,7 +168,7 @@ impl Staged {
         parent: &Message,
         splitter: &mut dyn Split,
         unit: Option<&str>,
-        mut accept: impl FnMut(Message) -> Result<(), String>,
+        mut accept: impl FnMut(Message, &Self) -> Result<(), String>,
     ) -> Result<Result<(), Outcomes>, String> {
         let available = self.budget.most().saturating_sub(self.budget.held());
         let window = runtime.budget.chunk.min(available / 2);
@@ -288,8 +214,7 @@ impl Staged {
             };
             let child = split::part(parent, section, runtime.ids, position, count);
             let Some(gate) = gate else {
-                self.charge(child.record().len())?;
-                accept(child)?;
+                accept(child, self)?;
                 continue;
             };
             let done = match gate.contracts.process(runtime, child, gate.ceiling) {
@@ -326,7 +251,7 @@ impl Staged {
             }
             // Drop the validator's whole-record cache before loading another.
             let restored = fresh(runtime, &done, self)?;
-            accept(restored)?;
+            accept(restored, self)?;
         }
         if outcomes.is_empty() {
             Ok(Ok(()))
@@ -386,7 +311,7 @@ pub(super) fn receive(
         parent,
         &mut splitter,
         None,
-        |message| {
+        |message, _| {
             messages.push(message);
             Ok(())
         },

@@ -38,7 +38,19 @@ impl Totals {
         }
     }
 
+    pub(crate) fn merge(&mut self, other: Self) {
+        for (index, (picked, bytes, held)) in other.0 {
+            let row = self.0.entry(index).or_default();
+            row.0 += picked;
+            row.1 = row.1.saturating_add(bytes);
+            row.2 += held;
+        }
+    }
+
     pub(crate) fn publish(self, pickup: &Pickup) {
+        if self.0.is_empty() {
+            return;
+        }
         let mut state = pickup.lock();
         let mut wake = false;
         for (index, (picked, bytes, held)) in self.0 {

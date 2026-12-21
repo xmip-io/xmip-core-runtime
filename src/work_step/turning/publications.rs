@@ -5,7 +5,7 @@ use process::{Act, Arrival, Event, Refused};
 
 pub(super) enum Children {
     None,
-    Direct(std::ops::Range<usize>),
+    Direct(std::ops::Range<usize>, Box<super::acts::Plan>),
     Reported,
 }
 

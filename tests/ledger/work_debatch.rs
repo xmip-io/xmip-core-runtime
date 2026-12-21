@@ -174,6 +174,67 @@ fn a_message_is_split_a_record_a_message_each_published_in_the_order_of_its_reco
 }
 
 #[test]
+fn an_unroutable_last_child_leaves_no_publishable_prefix() {
+    for persist in [false, true] {
+        let storage = memory();
+        let mut sender = sending_nothing();
+        sender.tuning.debatch_persist = Some(persist);
+        let mut subscriptions = routes();
+        subscriptions[1] = Subscription::new(
+            "lines",
+            Subscriber::SendPort("Lines".into()),
+            Expression::parse("Status = 'split' and debatch.position < 3").expect("filter"),
+        );
+        on_working_node(
+            &storage,
+            (CHUNK, &subscriptions),
+            (sender, vec![splits(true)]),
+            |runtime, pickup, gate| {
+                for (text, succeeds) in [("one|two|long", false), ("one|two", true)] {
+                    let carried = carry(runtime, pickup, gate, from_client("A", text));
+                    assert_eq!(
+                        carried.cycle(),
+                        ReceiveCycle::Completed,
+                        "{:?}",
+                        carried.arrived
+                    );
+                    let turns = turn_due(runtime, pickup);
+                    if succeeds {
+                        assert_matches!(turns.as_slice(), [Turned::Done]);
+                    } else {
+                        assert_matches!(
+                            turns.as_slice(),
+                            [Turned::Failed(why)] if why.contains("matched no Subscription")
+                        );
+                        assert_eq!(published_to(&storage, "Lines"), Vec::<Vec<String>>::new());
+                        // Dismiss the failed Journey to release ordered input.
+                        let failed = carried.journeys[0].journey_id().to_string();
+                        assert!(runtime.work.holds(&failed));
+                        runtime
+                            .work
+                            .act(&failed, action::Act::Dismiss, "operator")
+                            .expect("dismiss failed input");
+                    }
+                    let lines = pickup
+                        .standing()
+                        .into_iter()
+                        .find(|row| row.name == "lines")
+                        .expect("lines");
+                    assert_eq!(
+                        (lines.picked_up, lines.payload_bytes),
+                        if succeeds { (2, Some(6)) } else { (0, Some(0)) }
+                    );
+                }
+            },
+        );
+        assert_eq!(
+            published_to(&storage, "Lines"),
+            vec![vec!["one"], vec!["two"]]
+        );
+    }
+}
+
+#[test]
 fn one_debatch_larger_than_the_loop_guard_publishes_all_children() {
     let storage = memory();
     let text = "a\n".repeat(10_001);

@@ -28,7 +28,7 @@ use super::super::acts::Made;
 use super::super::running::Running;
 use super::{Taking, Turned};
 use crate::generation::ReceivedWork;
-use crate::ledger::{journey_record, message_record};
+use crate::ledger::journey_record;
 use crate::message_path::Runtime;
 use crate::sequence::let_go;
 
@@ -54,7 +54,7 @@ impl Taking<'_> {
             std::mem::take(&mut self.made)
         };
         self.staged.append(&mut made.staged);
-        self.published.append(&mut made.pickups);
+        self.published = std::mem::take(&mut made.plan.pickups);
         let mut hand_on = hand_on(&self.claim, &journey, made);
         // The turn is a step its Message took, kept as its hop on this node
         // (open problem 445).
@@ -172,14 +172,10 @@ pub(in crate::work_step) fn hand_on(claim: &Claim, journey: &Journey, mut made: 
     HandOn {
         claim: claim.clone(),
         result: journey_record(journey),
-        messages: std::mem::take(&mut made.new)
-            .into_iter()
-            .filter_map(|id| made.take_message(id))
-            .map(|message| message_record(&message))
-            .collect(),
-        next: made.opened.iter().map(journey_record).collect(),
+        messages: made.finish_records(),
+        next: made.plan.opened,
         leaves: Vec::new(),
-        queued: made.holds,
+        queued: made.plan.holds,
         requeued: Vec::new(),
         failed: None,
         cleared: Vec::new(),
