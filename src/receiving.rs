@@ -19,6 +19,7 @@ use xcore::told::told;
 use crate::message_path::{Carried, Runtime, carry};
 
 mod carrying;
+mod contracts;
 mod drain;
 mod gate;
 mod received;
@@ -27,6 +28,7 @@ mod telling;
 mod turn;
 mod watched;
 
+pub use contracts::Contracts;
 pub use gate::ReceiveGate;
 
 /// How long a Location an operator paused rests before it looks again

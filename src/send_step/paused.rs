@@ -16,6 +16,13 @@ impl SendStep {
     /// it on this node or the send stage whole is paused, its scope by kind
     /// and name (ADR-0027, amendment 2026-12-09).
     pub(crate) fn held(&self, to: &Subscriber) -> bool {
+        if self
+            .preference
+            .as_ref()
+            .is_some_and(|p| !p.sends(to.name()))
+        {
+            return true;
+        }
         let kind = match to {
             Subscriber::SendPort(_) => ArtifactKind::SendPort,
             Subscriber::SendGroup(_) => ArtifactKind::SendPortGroup,

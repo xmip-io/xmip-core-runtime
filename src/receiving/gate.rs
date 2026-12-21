@@ -21,6 +21,8 @@ pub struct ReceiveGate {
     pub identity: IdentityPolicy,
     /// Its Receive Port, where it has one.
     pub port: String,
+    /// Opened once, external first and shared second.
+    pub contracts: super::Contracts,
     /// The sequences its Streams hold a place in end to end: its own by
     /// default, one Stream at a time (`crate::sequence`).
     pub points: Vec<Point>,
@@ -87,6 +89,7 @@ impl ReceiveGate {
                     ..IdentityPolicy::default()
                 },
                 port: String::new(),
+                contracts: super::Contracts::default(),
                 points: vec![Point::receive_location(&configured.name)],
                 ceiling: Ceiling::node(&Tuning::default()),
                 lane: Lane::Small,
@@ -105,6 +108,7 @@ impl ReceiveGate {
             accept,
             identity: IdentityPolicy::default(),
             port: String::new(),
+            contracts: super::Contracts::default(),
             points: vec![Point::receive_location(location)],
             ceiling: Ceiling::node(&Tuning::default()),
             lane: Lane::Small,

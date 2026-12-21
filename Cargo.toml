@@ -74,6 +74,12 @@ observe = { workspace = true }
 # (ADR-0065, amendment 2026-11-13); a remote build links no hub.
 xcluster = { workspace = true, default-features = false }
 configure = { workspace = true, optional = true }
+contract = { workspace = true, optional = true }
+prepare = { workspace = true, optional = true }
+transform = { workspace = true, optional = true }
+promote = { workspace = true, optional = true }
+demote = { workspace = true, optional = true }
+path = { workspace = true, optional = true }
 # The firewall a cluster's file names beside it: the direction each attempt
 # a node counts crosses in (`crossed`), and the crossings the Firewall &
 # Proxy Report sets those counts beside (`report::composed`; ADR-0072,
@@ -170,6 +176,8 @@ windows-service = { version = "0.8", optional = true }
 nix = { version = "0.32", default-features = false, features = ["socket", "user", "inotify", "event", "poll", "fs"], optional = true }
 
 [dev-dependencies]
+standard_units = { workspace = true }
+contract_regex = { workspace = true }
 # This crate with its `test-support`, so the integration tests (tests/) take
 # the same fixtures its unit tests do. Without the default features, so a
 # remote build's tests stay a remote build (`--no-default-features
@@ -273,6 +281,12 @@ default = ["node"]
 # surface has, too.
 node = [
     "remote",
+    "dep:contract",
+    "dep:prepare",
+    "dep:transform",
+    "dep:promote",
+    "dep:demote",
+    "dep:path",
     "dep:abi",
     "dep:xaudit",
     "dep:provision",

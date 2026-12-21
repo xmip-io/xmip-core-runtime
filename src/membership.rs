@@ -38,6 +38,7 @@
 mod followed;
 mod member;
 pub mod numbering;
+pub(crate) mod preference;
 mod said;
 
 pub use followed::{Floor, Followed, Place};
@@ -74,11 +75,20 @@ impl Joined {
         (row, place, floor): (MemberRecord, Place, Floor),
         (bound, rest): (Duration, Duration),
     ) -> Result<Self, String> {
+        Self::with_preference(storage, (row, place, floor), (bound, rest), None)
+    }
+
+    pub(crate) fn with_preference(
+        storage: Arc<dyn XmipStorage>,
+        (row, place, floor): (MemberRecord, Place, Floor),
+        (bound, rest): (Duration, Duration),
+        preference: Option<Arc<preference::Preference>>,
+    ) -> Result<Self, String> {
         let followed = Arc::new(Followed::new(storage, (row, place, floor), (bound, rest)));
         let running = Arc::clone(&followed);
         let thread = std::thread::Builder::new()
             .name("xmip-membership".to_string())
-            .spawn(move || running.run())
+            .spawn(move || running.run(preference.as_deref()))
             .map_err(|error| format!("the membership's thread did not start: {error}"))?;
         Ok(Self {
             followed,

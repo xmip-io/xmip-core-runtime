@@ -267,12 +267,14 @@ fn published(
             facts,
             routing,
             promoted,
+            ..
         } => ((work, facts, routing, promoted), Unmatched::default()),
         Arrived::Unroutable {
             work,
             facts,
             routing,
             promoted,
+            ..
         } => (
             (work, facts, routing, promoted),
             Unmatched {

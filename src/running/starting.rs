@@ -78,6 +78,7 @@ impl Running {
         let own = crate::presenting::OwnCertificate::configured(operate.as_ref(), base);
         let bound = configure::binding::bound_nodes(&document.applications);
         let bindings = document.applications.clone();
+        let priorities = document.execution_priorities.clone();
         let observed_work_processes = document.observed_work_processes.clone();
         // Read once more as the storage plan below refuses words that are no
         // role: by then this is the node's declaration.
@@ -156,7 +157,19 @@ impl Running {
             }
             _ => Vec::new(),
         };
-        let (send, work) = steps(&tree, &scope, (&storage, &linked), (running, &clock));
+        let preference = crate::membership::preference::Preference::for_node(
+            &tree.service,
+            &bindings,
+            &priorities,
+            tree.tuning.send_scan.max(tree.tuning.work_scan),
+        );
+        let (send, work) = steps(
+            &tree,
+            &scope,
+            (&storage, &linked),
+            (running, &clock),
+            preference,
+        );
         let populations = super::lifecycle::Populations::new(
             observed_work_processes,
             &scope,
@@ -250,8 +263,7 @@ fn validated(
     linked: &mut Linked,
 ) -> Result<Validated, Refusal> {
     let declared = linked.declarations();
-    // ADR-0066, amendment 2026-10-22: a call to a compiled unit is read and
-    // validated, and running one is decided, not built.
+    // Refuse attachments outside the supported receive path before binding.
     let unrun = configure::step::unrun(&document, applications);
     if !unrun.is_empty() {
         return Err(Refusal::at(StartupPhase::ValidateStartup, unrun));
@@ -263,7 +275,7 @@ fn validated(
         gathering,
         parties,
         guards,
-    } = check(&tree, linked)
+    } = check(&tree, linked, applications)
         .map_err(|problems| Refusal::at(StartupPhase::ValidateStartup, problems))?;
     // Lent to this process while the node serves: a program in it is
     // resolved through them, never by a Party it names (the operate library's
@@ -339,14 +351,17 @@ fn steps(
     scope: &str,
     (storage, linked): (&Reached, &Linked),
     (running, clock): (Vec<crate::work_step::Running>, &Arc<dyn Clock>),
+    preference: Option<Arc<crate::membership::preference::Preference>>,
 ) -> (Arc<SendStep>, Arc<WorkStep>) {
     let cluster = publication::cluster_location(&tree.service.cluster_name);
-    let send = Arc::new(SendStep::new(
+    let mut send = SendStep::new(
         (&cluster, scope),
         Arc::clone(storage.storage()),
         &tree.tuning,
         (linked.audit.clone(), Arc::clone(clock)),
-    ));
+    );
+    send.preference = preference;
+    let send = Arc::new(send);
     SendStep::register(&send);
     let work = WorkStep::new(
         (&cluster, scope),

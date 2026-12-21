@@ -63,7 +63,14 @@ pub fn dispatch<'scope, 'env>(
         );
     });
     let mut next_scan = step.clock.monotonic_nanos();
-    while let Some(round) = step.next(next_scan) {
+    let active = |at: usize| {
+        runtime
+            .send
+            .preference
+            .as_ref()
+            .is_none_or(|p| p.processes(&step.running[at].name))
+    };
+    while let Some(round) = step.next(next_scan, &active) {
         for &at in &round.order {
             quantum(
                 &pool,
@@ -96,7 +103,7 @@ impl WorkStep {
     /// `until`, a reading of its clock, and the round to dispatch; `None`
     /// once closed. Where `until` has passed every reading is asked afresh:
     /// the scan of every queue.
-    fn next(&self, until: i128) -> Option<Round> {
+    fn next(&self, until: i128, active: &impl Fn(usize) -> bool) -> Option<Round> {
         let mut state = self.lock();
         loop {
             if state.closed {
@@ -108,7 +115,7 @@ impl WorkStep {
             // reading goes on: its resume asks it again
             // (`crate::scope_pause`).
             let goes_on = |(at, reading): (usize, &reading::Reading)| {
-                reading.goes_on() && !self.paused_at(at)
+                reading.goes_on() && active(at) && !self.paused_at(at)
             };
             if wakes <= now || state.readings.iter().enumerate().any(goes_on) {
                 break;
@@ -140,7 +147,7 @@ impl WorkStep {
         let first = state.first % count.max(1);
         let order = (0..count)
             .map(|n| (first + n) % count)
-            .filter(|at| state.readings[*at].goes_on() && !self.paused_at(*at))
+            .filter(|at| state.readings[*at].goes_on() && active(*at) && !self.paused_at(*at))
             .collect();
         state.first = (first + 1) % count.max(1);
         drop(state);
@@ -196,6 +203,14 @@ pub fn turn_due(runtime: &Runtime<'_>, pickup: &Pickup) -> Vec<Turned> {
     let step = runtime.work;
     let mut turned = Vec::new();
     for running in &step.running {
+        if runtime
+            .send
+            .preference
+            .as_ref()
+            .is_some_and(|p| !p.processes(&running.name))
+        {
+            continue;
+        }
         for held in reading::wholly(step, running.queue)
             .into_iter()
             .filter(|held| !held.failed)

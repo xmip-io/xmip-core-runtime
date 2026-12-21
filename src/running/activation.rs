@@ -142,7 +142,12 @@ impl Running {
         let configuration = self.configuration.clone();
         let floor: Floor =
             Box::new(move |latest| membership::numbering::floored(&configuration, latest));
-        match Joined::start(storage, (row, self.storage.placing(), floor), timings) {
+        match Joined::with_preference(
+            storage,
+            (row, self.storage.placing(), floor),
+            timings,
+            self.send.preference.clone(),
+        ) {
             Ok(joined) => self.membership = Some(joined),
             Err(problem) => self.tally.fail(&self.node, problem),
         }

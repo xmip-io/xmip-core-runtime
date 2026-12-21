@@ -30,6 +30,7 @@ mod node;
 mod own_share;
 mod paused;
 mod ready;
+mod receive_steps;
 mod sharing;
 
 use std::assert_matches;
@@ -91,6 +92,46 @@ fn a_location_is_held_to_its_technologys_declaration_as_the_node_starts() {
         problems.iter().any(|p| p.contains("\"color\"")),
         "{problems:?}"
     );
+}
+
+#[test]
+fn a_bound_location_and_port_each_gate_delivery_on_a_running_node() {
+    let folder = Folder::new("runtime-running-contracts");
+    let far = TcpTransport::loopback();
+    let (listener, far_address) = far.bind().expect("the far end binds");
+    let receive = unheld().to_string();
+    let design = node(&receive, &far_address)
+        .replace("depth = \"light\"", "depth = \"context\"")
+        .replace(
+            "[[xmip_applications.receive_locations]]",
+            "[[xmip_applications.receive_locations]]\ncontract = 'regex'\n\
+             contract_settings = { reference = 'order:[a-z]+' }",
+        )
+        .replace(
+            "[[xmip_applications.receive_ports]]",
+            "[[xmip_applications.receive_ports]]\ncontract = 'xmip-core-contract-regex'\n\
+             contract_settings = { reference = '[a-z]+:approved' }",
+        );
+    let path = written(&folder, &design);
+    let running = started(path_text(&path), || {
+        let mut built = linked(&path);
+        built.contracts = &[&contract_regex::RegexContractFactory];
+        built
+    })
+    .expect("both receive levels open");
+    let sender = TcpTransport::loopback();
+    deliver(&sender, &receive, b"invoice:approved");
+    deliver(&sender, &receive, b"order:pending");
+    deliver(&sender, &receive, b"order:approved");
+    let arrived = far
+        .accept_one(&listener)
+        .expect("delivery")
+        .taken()
+        .expect("content");
+    assert_eq!(arrived.bytes, b"order:approved");
+    let outcomes = running.stop();
+    assert_eq!(outcomes.refused, 2, "{outcomes:?}");
+    assert_eq!(outcomes.sent, 1, "{outcomes:?}");
 }
 
 #[test]
@@ -193,7 +234,7 @@ fn what_the_program_was_not_built_with_refuses_the_node_at_start() {
                 "address = \"tcp://127",
                 "contract = \"xmip-core-contract-json\"\naddress = \"tcp://127",
             ),
-            "holds no Stream to a contract at arrival yet",
+            "no linked Contract technology",
         ),
         (
             // The tests' program links no retry guard (ADR-0048, amendment

@@ -43,7 +43,11 @@ pub(crate) struct Checked {
 /// Party's identity names, every name a filter uses and every Send Port's
 /// `retry` is one this node was built with, and every accepted Party one the
 /// configuration declares.
-pub(crate) fn check(tree: &ExecutionTree, linked: &Linked) -> Result<Checked, Vec<String>> {
+pub(crate) fn check(
+    tree: &ExecutionTree,
+    linked: &Linked,
+    applications: &[configure::XmipApplication],
+) -> Result<Checked, Vec<String>> {
     let mut problems = linked.clashes();
 
     for (stage, location) in started(tree) {
@@ -62,10 +66,11 @@ pub(crate) fn check(tree: &ExecutionTree, linked: &Linked) -> Result<Checked, Ve
                 carried.join(", ")
             ));
         }
-        if let Some(contract) = &location.contract {
+        if stage == "Send Location"
+            && let Some(contract) = &location.contract
+        {
             problems.push(format!(
-                "the {stage} '{}' names the contract '{contract}', and this runtime holds no \
-                 Stream to a contract at arrival yet",
+                "the {stage} '{}' names the contract '{contract}', which cannot run on send yet",
                 location.name
             ));
         }
@@ -90,6 +95,9 @@ pub(crate) fn check(tree: &ExecutionTree, linked: &Linked) -> Result<Checked, Ve
                     gate.points = points;
                     gate.ceiling = ceiling;
                     gate.lane = tree.lane(Stage::Receive, &location.name);
+                    if let Err(why) = gate.open_contracts(location, tree, applications, linked) {
+                        problems.push(why);
+                    }
                     gates.push(gate);
                 }
                 Err(why) => problems.push(why),

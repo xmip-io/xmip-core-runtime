@@ -164,6 +164,11 @@ pub type RetryGuard = fn(u32, Duration) -> Box<dyn resilience::Guard>;
 /// starts.
 #[derive(Default)]
 pub struct Linked {
+    /// Contract technologies supplied by the program starting this node.
+    pub contracts: &'static [&'static dyn contract::ContractFactory],
+    /// Path units compiled by the program with its selected path languages.
+    pub promotion: Option<&'static node::unit::Unit<promote::Promotion>>,
+    pub demotion: Option<&'static node::unit::Unit<demote::PayloadDemotion>>,
     pub transports: Vec<LinkedTransport>,
     /// Route technologies, each the source a filter's prefix names
     /// (ADR-0046).

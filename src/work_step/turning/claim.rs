@@ -13,6 +13,17 @@ pub(super) fn take(
     queued: &Queued,
 ) -> Result<(Box<Taken>, i128), Turned> {
     let step = runtime.work;
+    if runtime
+        .send
+        .preference
+        .as_ref()
+        .is_some_and(|p| !p.processes(&running.name))
+    {
+        return Err(Turned::Waits {
+            why: "another executor is preferred".into(),
+            on: Vec::new(),
+        });
+    }
     let id = queued.journey;
     let asked = step.clock.monotonic_nanos();
     let claim = (id, step.node.as_str(), runtime.ids.next_u128());

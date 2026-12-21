@@ -58,8 +58,8 @@ pub(super) enum Untaken {
     /// Another holds it, it is not to be sent, or it moved: the reads of its
     /// queue go on past it.
     Passed,
-    /// Xmip Storage did not answer, or its claim panicked: its queue is read
-    /// again from it.
+    /// No claim answer, including a preference change before asking.
+    /// Resume the queue from this entry.
     Unanswered,
 }
 
@@ -162,8 +162,7 @@ impl super::SendStep {
 enum Taken {
     One(Box<Took>),
     Passed,
-    /// Xmip Storage did not answer: the rest of the queue waits for the
-    /// next scan.
+    /// No answer or the executor yielded before asking. Retry this entry.
     Unanswered,
 }
 
@@ -179,6 +178,13 @@ fn claimed_first(
     steps: &mut Steps,
 ) -> Taken {
     let step = runtime.send;
+    if step
+        .preference
+        .as_ref()
+        .is_some_and(|p| !p.sends(to.name()))
+    {
+        return Taken::Unanswered;
+    }
     let id = place.0;
     let token = runtime.ids.next_u128();
     let asked = step.clock.monotonic_nanos();

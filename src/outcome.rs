@@ -61,6 +61,8 @@ pub enum Refused {
     /// cannot be read: bytes where text is compared, or a prefix no loaded
     /// route technology provides (ADR-0046, amended 2026-09-24).
     Promotion(SourceError),
+    /// A named receive Contract refused this Message before publication.
+    Contract(String),
     /// Verified and permitted, and above its Receive Location's ceiling: a
     /// large Message at a Location that takes none, read no further than
     /// its ceiling and a byte (open problem 256), or one a step must hold
@@ -73,7 +75,7 @@ pub enum Refused {
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Identification(detail) => write!(f, "{detail}"),
+            Self::Identification(detail) | Self::Contract(detail) => write!(f, "{detail}"),
             Self::Authentication(refusal, _) => write!(f, "{refusal}"),
             Self::Authorization(decision) => write!(f, "{decision}"),
             Self::Promotion(error) => write!(f, "{error}"),
@@ -98,6 +100,7 @@ pub enum Arrived {
     /// keys of its Stream's sequences and the places its Publication takes
     /// read it too (`crate::sequence::received`, `crate::ledger::publish`).
     Routed {
+        received_bytes: u64,
         work: ReceivedWork,
         facts: IdentityFacts,
         routing: Routing,
@@ -113,6 +116,7 @@ pub enum Arrived {
     /// routing read, so the question can be answered later and the Message
     /// replayed once a Subscription is added or fixed.
     Unroutable {
+        received_bytes: u64,
         work: ReceivedWork,
         facts: IdentityFacts,
         routing: Routing,
@@ -260,12 +264,15 @@ impl Tally {
             counter.fetch_add(1, Ordering::Relaxed);
         };
         count(&self.received);
-        if let Arrived::Routed { work, .. } | Arrived::Unroutable { work, .. } = &carried.arrived {
-            // This arrival publishes one Message. Refused and failed Streams create none.
-            self.received_messages.fetch_add(1, Ordering::Relaxed);
-            let bytes = work.payload_bytes();
-            self.received_bytes.fetch_add(bytes, Ordering::Relaxed);
-        }
+        let bytes = match &carried.arrived {
+            Arrived::Routed { received_bytes, .. } | Arrived::Unroutable { received_bytes, .. } => {
+                self.received_messages.fetch_add(1, Ordering::Relaxed);
+                self.received_bytes
+                    .fetch_add(*received_bytes, Ordering::Relaxed);
+                *received_bytes
+            }
+            _ => 0,
+        };
         count(match carried.arrived {
             Arrived::Routed { .. } => &self.routed,
             Arrived::Unroutable { .. } => &self.unroutable,
@@ -274,12 +281,6 @@ impl Tally {
         });
         self.held.fetch_add(carried.held as u64, Ordering::Relaxed);
         if let Some(place) = place {
-            let bytes = match &carried.arrived {
-                Arrived::Routed { work, .. } | Arrived::Unroutable { work, .. } => {
-                    work.payload_bytes()
-                }
-                _ => 0,
-            };
             self.placed.record_traffic(place, bytes);
             let routed = match &carried.arrived {
                 Arrived::Routed { routing, .. } => Some(routing),

@@ -87,6 +87,7 @@ impl Receiving {
         let (at, mut properties) = match reason {
             Refused::Authentication(_, presented) => ("at authentication", claimed(presented)),
             Refused::Ceiling(_) => ("above its ceiling", BTreeMap::new()),
+            Refused::Contract(_) => ("at contract validation", BTreeMap::new()),
             _ => return,
         };
         properties.insert("location".to_string(), self.configured.name.clone());

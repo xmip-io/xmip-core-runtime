@@ -126,7 +126,7 @@ impl Followed {
 
     /// The row written, then the table followed, until [`Followed::end`];
     /// a start refused as superseded follows nothing.
-    pub(super) fn run(&self) {
+    pub(super) fn run(&self, preference: Option<&super::preference::Preference>) {
         while !self.waiter.is_stopped() {
             match self.storage.write_member(&self.placed()) {
                 Ok(()) => {
@@ -146,29 +146,52 @@ impl Followed {
         // Where the table stood when last read: nowhere yet, so the first
         // wait answers at once with where it stands, read next.
         let mut seen = 0;
+        let mut last = Instant::now();
         while !self.waiter.is_stopped() {
             let asked = Instant::now();
+            let mut bound = self.bound;
+            if let Some(policy) = preference {
+                if last.elapsed() >= policy.interval {
+                    if let Err(why) = self.storage.write_member(&self.placed()) {
+                        policy.unavailable();
+                        self.failed(&why.to_string());
+                        continue;
+                    }
+                    last = Instant::now();
+                }
+                bound = bound.min(policy.interval.saturating_sub(last.elapsed()));
+            }
             let waited = [Position {
                 watched: Watched::Membership,
                 at: seen,
             }];
-            match self
-                .storage
-                .wait_queues(&waited, (self.bound, 0), &self.waiter)
-            {
+            match self.storage.wait_queues(&waited, (bound, 0), &self.waiter) {
                 Ok(moved) => match moved.first() {
                     Some(moved) => match self.current_members() {
                         Ok(members) => {
                             seen = moved.position.at;
+                            if let Some(policy) = preference {
+                                policy.observe(&self.row(), &members, Instant::now());
+                            }
                             self.took(members);
                         }
-                        Err(problem) => self.failed(&problem.to_string()),
+                        Err(problem) => {
+                            if let Some(policy) = preference {
+                                policy.unavailable();
+                            }
+                            self.failed(&problem.to_string());
+                        }
                     },
                     // Held to its bound, or less by a Storage node that
                     // holds none so long: the rest of it rested.
-                    None => self.waiter.rest(self.bound.saturating_sub(asked.elapsed())),
+                    None => self.waiter.rest(bound.saturating_sub(asked.elapsed())),
                 },
-                Err(problem) => self.failed(&problem.to_string()),
+                Err(problem) => {
+                    if let Some(policy) = preference {
+                        policy.unavailable();
+                    }
+                    self.failed(&problem.to_string());
+                }
             }
         }
     }

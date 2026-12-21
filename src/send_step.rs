@@ -154,9 +154,9 @@ mod message_act;
 mod pass;
 mod paused;
 mod reading;
-mod retries;
 mod registered;
 mod renewal;
+mod retries;
 mod scan;
 mod sent;
 mod settles;
@@ -199,6 +199,7 @@ pub const SEND_SCAN: Duration = Duration::from_secs(1);
 /// A node's send step: what it sends, what it holds claimed, when each of
 /// its queues next has a retry due, and its figures per Send Port.
 pub struct SendStep {
+    pub(crate) preference: Option<Arc<crate::membership::preference::Preference>>,
     cluster: String,
     node: String,
     storage: Arc<dyn XmipStorage>,
@@ -264,6 +265,7 @@ impl SendStep {
     ) -> Self {
         Self {
             cluster: cluster.to_string(),
+            preference: None,
             node: node.to_string(),
             share: StreamShare::new(
                 Arc::clone(&storage),

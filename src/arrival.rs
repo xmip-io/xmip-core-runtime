@@ -22,6 +22,7 @@
 //!   -> authenticate       the message layer, against the same closed set
 //!   -> authorize          alignment settled here, never by preferring a layer
 //!   -> IdentityFacts      both layers recorded
+//!   -> Contracts          Receive Location, then its Receive Port
 //!   -> Promoted           the names the filters use, each compiled once
 //!   -> Journey            a Journey exists only now, not before
 //!   -> publish            every Subscription asked, declines kept
@@ -31,8 +32,8 @@
 //! Departure is the mirror half and lives in [`crate::departure`]. What both
 //! halves are wired up with is in [`crate::message_path`].
 //!
-//! Transformation is not here yet. What is here is the spine, and nothing in
-//! it is a placeholder: every step is the module that owns it.
+//! Receive steps are opened when the node starts. The Location's content
+//! steps precede its Port's. Only the resulting Message reaches routing.
 //!
 //! **A step that must hold the Message whole holds it only up to the
 //! Location's ceiling** (`ReceiveGate::ceiling`, the node's `[tuning]
@@ -195,9 +196,13 @@ pub fn arrive(runtime: &Runtime<'_>, gate: &ReceiveGate, mut received: ReceivedS
     // ceiling: above it, the Stream is never read whole (`unreadable`), and
     // a Location that takes no large Messages reads no further (`keep`).
     let stream_id = StreamId::new(runtime.ids.next_u128());
-    let (stream, length) = match keep(runtime, gate, (stream_id, &mut received.body)) {
+    let (original, received_bytes) = match keep(runtime, gate, (stream_id, &mut received.body)) {
         Ok(kept) => kept,
         Err(arrived) => return *arrived,
+    };
+    let stream = match gate.contracts.prepare(runtime, original, gate.ceiling) {
+        Ok(prepared) => prepared,
+        Err(failed) => return *failed,
     };
 
     // -- Message creation and default promotion ----------------------------
@@ -233,6 +238,13 @@ pub fn arrive(runtime: &Runtime<'_>, gate: &ReceiveGate, mut received: ReceivedS
             Err(reason) => return unreadable(gate, &kept).unwrap_or(Arrived::Refused { reason }),
         };
 
+    let message = match gate.contracts.process(runtime, message, gate.ceiling) {
+        Ok(done) => done,
+        Err(failed) => return unreadable(gate, &kept).unwrap_or(*failed),
+    };
+    let payload = &message.sections()[0].stream;
+    let length = payload.length();
+
     // Before the Journey, where ADR-0013 puts default promotion: a filter that
     // cannot be read refuses the Message rather than declining it. A large
     // Message, over the ceiling at a Location that takes them, is never read
@@ -240,10 +252,10 @@ pub fn arrive(runtime: &Runtime<'_>, gate: &ReceiveGate, mut received: ReceivedS
     let large_message = length > gate.ceiling.bytes();
     let promoted = match promoted(runtime, &message, large_message) {
         Ok(promoted) => promoted,
-        Err(reason) => return unreadable(gate, &kept).unwrap_or(Arrived::Refused { reason }),
+        Err(reason) => return unreadable(gate, payload).unwrap_or(Arrived::Refused { reason }),
     };
     // A gate that took a failed read for nothing still routes on nothing.
-    if let Some(failed) = unreadable(gate, &kept) {
+    if let Some(failed) = unreadable(gate, payload) {
         return failed;
     }
 
@@ -251,8 +263,8 @@ pub fn arrive(runtime: &Runtime<'_>, gate: &ReceiveGate, mut received: ReceivedS
     // refused, and a refused arrival has no line of execution to record.
     let journey =
         Journey::new(JourneyId::new(runtime.ids.next_u128())).holding(JourneyMessageRef {
-            message_id,
-            stream_id,
+            message_id: message.message_id(),
+            stream_id: payload.id(),
         });
 
     let work = ReceivedWork { journey, message };
@@ -260,12 +272,14 @@ pub fn arrive(runtime: &Runtime<'_>, gate: &ReceiveGate, mut received: ReceivedS
 
     match routing.dispatch() {
         Dispatch::Routed(_) => Arrived::Routed {
+            received_bytes,
             work,
             facts,
             routing,
             promoted,
         },
         Dispatch::Unroutable => Arrived::Unroutable {
+            received_bytes,
             work,
             facts,
             routing,
@@ -768,6 +782,77 @@ mod tests {
             Some(&xcore::ScalarValue::Text("order-1001.edi".into()))
         );
         assert_eq!(context.get(PEER_ADDRESS), None);
+    }
+
+    #[test]
+    fn both_receive_contracts_must_pass_before_a_journey_can_begin() {
+        let ids = Counter::default();
+        let proves = Always(mechanism::mutual_tls(), Verified::Proven);
+        let authenticators: [&dyn Authenticator; 1] = [&proves];
+        let parties = registry();
+        let open: [&dyn Authorizer; 1] = [&Open];
+        let clock = Fixed(NOW);
+        let subscriptions = subscribed_to_party_x();
+        let sends = sends(Recording::ok());
+        let runtime = runtime(
+            &ids,
+            &authenticators,
+            &parties,
+            &subscriptions,
+            &sends,
+            &open,
+            &clock,
+        );
+        let doc = configure::parse_toml(
+            "[service]\nname='n'\ncluster_name='c'\nnode_name='d'\n\
+             [[receive_locations]]\nname='party-x'\naddress='file:///orders'",
+        )
+        .expect("node");
+        let check = |external: &str, shared: &str| {
+            let app = configure::parse_application(&format!(
+                r#"
+name = "Shop"
+[[receive_ports]]
+name = "Orders"
+contract = "xmip-core-contract-regex"
+contract_settings = {{ reference = '{shared}' }}
+[[receive_locations]]
+name = "party-x"
+receive_port = "Orders"
+depth = "context"
+contract = "regex"
+contract_settings = {{ reference = '{external}' }}
+"#
+            ))
+            .expect("application");
+            let mut gate = location();
+            gate.contracts = crate::receiving::Contracts::open(
+                &doc.receive_locations[0],
+                app.receive_levels("party-x")
+                    .map(|levels| (levels, configure::step::Steps::of_application(&app))),
+                gate.lane,
+                &crate::linked::Linked {
+                    contracts: &[&contract_regex::RegexContractFactory],
+                    ..crate::linked::Linked::default()
+                },
+            )
+            .expect("opened");
+            arrive(&runtime, &gate, arriving())
+        };
+        for (external, shared, expected) in [
+            ("^bad$", "^bad$", "Receive Location 'party-x'"),
+            ("^<order/>$", "^bad$", "Receive Port 'Orders'"),
+        ] {
+            let Arrived::Refused {
+                reason: Refused::Contract(detail),
+            } = check(external, shared)
+            else {
+                panic!("expected Contract refusal")
+            };
+            assert!(detail.contains(expected), "{detail}");
+            assert!(!detail.contains("<order/>"));
+        }
+        assert_matches!(check("^<order/>$", "^<order/>$"), Arrived::Routed { .. });
     }
 
     #[test]
