@@ -73,11 +73,16 @@ settings = { delimiter = "|", max_records = 8, max_record_bytes = 128 }
 
 #[test]
 fn debatch_rejects_a_bad_tail_then_routes_each_valid_child_once() {
+    debatch_case("");
+    debatch_case("\n[tuning]\ndebatch_persist = true\n");
+}
+
+fn debatch_case(tuning: &str) {
     let folder = Folder::new("runtime-debatch");
     let far = TcpTransport::loopback();
     let (listener, target) = far.bind().expect("destination");
     let receive = unheld().to_string();
-    let design = batched(&receive, &target);
+    let design = batched(&receive, &target) + tuning;
     let path = written(&folder, &design);
     let running = started(path_text(&path), || program(&path)).expect("start");
     let sender = TcpTransport::loopback();

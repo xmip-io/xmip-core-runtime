@@ -148,6 +148,18 @@ impl StreamShare {
         }
     }
 
+    /// Each open starts at the first Section, including retries and failover.
+    pub(crate) fn sections<'a>(
+        &'a self,
+        sections: &'a [message::MessageSection],
+    ) -> impl Read + 'a {
+        Sections {
+            share: self,
+            remaining: sections.iter(),
+            current: None,
+        }
+    }
+
     /// How many Streams are being read now.
     #[must_use]
     pub fn reading(&self) -> usize {
@@ -156,6 +168,35 @@ impl StreamShare {
             .values()
             .filter(|shared| shared.strong_count() > 0)
             .count()
+    }
+}
+
+/// Keep at most one Ledger reader, including for repeated or empty Sections.
+struct Sections<'a> {
+    share: &'a StreamShare,
+    remaining: std::slice::Iter<'a, message::MessageSection>,
+    current: Option<Lent>,
+}
+
+impl Read for Sections<'_> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            if let Some(reader) = &mut self.current {
+                let read = reader.read(out)?;
+                if read != 0 {
+                    return Ok(read);
+                }
+                self.current = None;
+            }
+            let Some(section) = self.remaining.next() else {
+                return Ok(0);
+            };
+            let stream = &section.stream;
+            self.current = Some(self.share.reader(stream.id(), stream.length()));
+        }
     }
 }
 
@@ -415,6 +456,43 @@ mod tests {
     /// Whether it takes from the first opened of its Stream's reads now.
     fn on_first(lent: &Lent) -> bool {
         Arc::ptr_eq(&lent.shared.reads.locked()[0], &lent.read)
+    }
+
+    #[test]
+    fn sections_open_lazily_and_replay_empty_and_repeated_streams() {
+        let storage = Arc::clone(crate::ledger::in_memory());
+        let share = StreamShare::new(Arc::clone(&storage), STREAM_STALL, system());
+        let section = |id, chunks, size| {
+            let stream = StreamId::new(id);
+            let length = kept_stream(storage.as_ref(), stream, chunks, size);
+            let kept = crate::ledger::Kept {
+                stream,
+                length,
+                chunks,
+            };
+            message::MessageSection {
+                section_id: xcore::SectionId::new(id),
+                name: None,
+                stream: kept.stream(&storage, None),
+                contract: None,
+            }
+        };
+        let first = section(0x5_0101, 3, 17);
+        let empty = section(0x5_0102, 1, 0);
+        let sections = [empty.clone(), first.clone(), empty, first];
+        let mut reader = share.sections(&sections);
+        assert_eq!(reader.read(&mut []).expect("empty buffer"), 0);
+        assert_eq!(share.reading(), 0);
+        let mut bytes = [0; 102];
+        reader.read_exact(&mut bytes[..20]).expect("two chunks");
+        assert_eq!(share.reading(), 1);
+        reader
+            .read_exact(&mut bytes[20..])
+            .expect("remaining Sections");
+        assert!(patterned(&bytes[..51]));
+        assert_eq!(bytes[..51], bytes[51..]);
+        assert_eq!(reader.read(&mut bytes).expect("end"), 0);
+        assert_eq!(share.reading(), 0);
     }
 
     #[test]

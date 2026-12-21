@@ -142,7 +142,12 @@ impl Arrived {
     #[must_use]
     pub fn retains(&self) -> bool {
         match self {
-            Self::Debatched { children, .. } => children.iter().any(Self::retains),
+            Self::Debatched {
+                children, staged, ..
+            } => {
+                staged.summary.as_ref().is_some_and(|s| s.routed < s.count)
+                    || children.iter().any(Self::retains)
+            }
             _ => matches!(self, Self::Unroutable { .. }),
         }
     }
@@ -276,16 +281,32 @@ impl Tally {
         if let Arrived::Debatched {
             received_bytes,
             children,
-            ..
+            staged,
         } = &carried.arrived
         {
-            self.received_messages
-                .fetch_add(children.len() as u64, Ordering::Relaxed);
+            self.received_messages.fetch_add(
+                staged
+                    .summary
+                    .as_ref()
+                    .map_or(children.len() as u64, |s| s.count),
+                Ordering::Relaxed,
+            );
             self.received_bytes
                 .fetch_add(*received_bytes, Ordering::Relaxed);
             if let Some(place) = place {
                 self.placed.record_traffic(place, *received_bytes);
                 self.placed.record(place, None);
+            }
+            if let Some(summary) = &staged.summary {
+                self.routed.fetch_add(summary.routed, Ordering::Relaxed);
+                self.unroutable
+                    .fetch_add(summary.count - summary.routed, Ordering::Relaxed);
+                self.held.fetch_add(carried.held as u64, Ordering::Relaxed);
+                if let Some(place) = place {
+                    for (id, n) in &summary.routes {
+                        self.placed.route_count(place, id, *n);
+                    }
+                }
             }
             for child in children {
                 if let Arrived::Routed { routing, .. } = child {

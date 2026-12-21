@@ -226,7 +226,7 @@ pub(crate) fn plan(
         let kept = crate::sequence::Kept::write(Some(&received), &body());
         let holding = pickup
             .holding(&opened, || kept.clone())
-            .measured(message.sections()[0].stream.length());
+            .measured(message.length());
         let departing = holding.departing(&opened);
         let lined = (publisher.send).line_up(publisher.sends, &departing, publisher.ids);
         let mut waiting = holding.holds().to_vec();

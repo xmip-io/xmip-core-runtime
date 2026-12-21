@@ -22,10 +22,9 @@ pub struct ReceivedWork {
 }
 
 impl ReceivedWork {
-    /// The payload the transport carries: its first section, as departure
-    /// reads it, using metadata without loading any bytes.
+    /// All ordered Sections, measured from metadata without loading any bytes.
     pub(crate) fn payload_bytes(&self) -> u64 {
-        self.message.sections()[0].stream.length()
+        self.message.length()
     }
 }
 

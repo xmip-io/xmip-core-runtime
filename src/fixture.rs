@@ -98,6 +98,7 @@ pub struct FarEnd {
     keys: Arc<Mutex<Vec<String>>>,
     fences: Arc<Mutex<Vec<u64>>>,
     answer: Answer,
+    prefix: Option<usize>,
     prepared: Option<Arc<Mutex<Vec<Vec<u8>>>>>,
 }
 
@@ -119,6 +120,7 @@ impl FarEnd {
             keys: Arc::default(),
             fences: Arc::default(),
             answer,
+            prefix: None,
             prepared: None,
         };
         (far, taken)
@@ -129,6 +131,12 @@ impl FarEnd {
     /// far end sees it, in `prepared`, until its Message is kept
     /// (`transport::Outgoing::kept`), then taken — or abandoned, never
     /// taken, where it is not.
+    #[must_use]
+    pub const fn refusing_after(mut self, bytes: usize) -> Self {
+        self.prefix = Some(bytes);
+        self
+    }
+
     #[must_use]
     pub fn holding(mut self) -> (Self, Arc<Mutex<Vec<Vec<u8>>>>) {
         let prepared = Arc::new(Mutex::new(Vec::new()));
@@ -209,6 +217,9 @@ impl transport::Transport for FarEnd {
     }
 
     fn sending(&self) -> transport::Sending {
+        if self.prefix.is_some() {
+            return transport::Sending::Streamed("the peer breaks off after a prefix");
+        }
         transport::Sending::Gathered("a test's far end keeps every body it takes whole")
     }
 
@@ -223,6 +234,15 @@ impl transport::Transport for FarEnd {
             .locked()
             .push(outgoing.key().unwrap_or_default().to_string());
         self.fences.locked().push(outgoing.fence());
+        if let Some(prefix) = self.prefix {
+            outgoing.pieces(prefix, |piece| {
+                (self.answer)(piece)?;
+                Err(transport::TransportError {
+                    message: "peer disconnected".into(),
+                    retryable: false,
+                })
+            })?;
+        }
         let bytes: &[u8] = &outgoing.gather()?;
         (self.answer)(bytes)?;
         if let Some(prepared) = &self.prepared {

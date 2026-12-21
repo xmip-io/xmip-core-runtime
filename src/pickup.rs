@@ -63,6 +63,7 @@ mod replay;
 mod state;
 
 pub use holding::Holding;
+pub(crate) use holding::Totals;
 pub use released::Released;
 pub use replay::PUBLISHED;
 use state::{Entry, Standing, State};

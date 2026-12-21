@@ -249,8 +249,7 @@ fn depart_one(
     // 256): the whole Message where its transport gathers it — refused in
     // words above the node's ceiling, never held — a chunk or two where it
     // streams. A send with no room waits here for one.
-    let stream = &work.message.sections()[0].stream;
-    let (id, length) = (stream.id(), work.payload_bytes());
+    let length = work.payload_bytes();
     let gathered = sending.transport.sending().gathered();
     let lane = runtime.sends.lane(to);
     let held = match runtime.budget.hold_send(lane, length, gathered) {
@@ -301,7 +300,7 @@ fn depart_one(
     // the identifier (ADR-0024, amendments 2026-10-20 and 2026-10-21).
     let message = work.message.message_id().to_string();
     let outgoing = Outgoing::new(length, || {
-        Ok(Box::new(share.reader(id, length)) as Box<dyn Read + '_>)
+        Ok(Box::new(share.sections(work.message.sections())) as Box<dyn Read + '_>)
     })
     .keyed(&key)
     .fenced(fence)

@@ -1,5 +1,6 @@
 //! Read one Stream incrementally. Small children can accompany the final write.
 //! Larger inputs use private Ledger Streams between framing and publication.
+mod through;
 use context::IdentityFacts;
 use message::{Message, MessageSection};
 use persist::storage::{StreamChunk, XmipStorage};
@@ -8,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
+pub(super) use through::{streamed, through};
 use xcore::{MessageId, Outcomes, SectionId, StreamId};
 
 use crate::ledger::{Chunks, Kept};
@@ -20,6 +22,7 @@ use crate::split::{self, Record, Records, Split};
 pub struct Staged {
     pub(crate) parent: MessageId,
     storage: Arc<dyn XmipStorage>,
+    pub(crate) summary: Option<through::Summary>,
     streams: Vec<StreamId>,
     memory: Option<Vec<stream::Stream>>,
     finished: AtomicBool,
@@ -149,15 +152,42 @@ fn read(
     splitter: &mut dyn Split,
     stage: &mut Staged,
 ) -> Result<Vec<Result<Kept, String>>, String> {
+    let mut parts = Vec::new();
+    visit(runtime, parent, splitter, |record| {
+        stage.keep()?;
+        let Some(record) = record else { return Ok(()) };
+        let fixed = size_of::<Result<Kept, String>>()
+            + size_of::<StreamId>()
+            + size_of::<Message>()
+            + size_of::<Arrived>()
+            + size_of::<u128>();
+        stage.charge(fixed)?;
+        parts.push(match record {
+            Record::Part(bytes) => Ok(stage.save(StreamId::new(runtime.ids.next_u128()), bytes)?),
+            Record::Refused(why) => {
+                stage.charge(why.len())?;
+                Err(why)
+            }
+        });
+        Ok(())
+    })?;
+    Ok(parts)
+}
+
+fn visit(
+    runtime: &Runtime<'_>,
+    parent: &Message,
+    splitter: &mut dyn Split,
+    mut take: impl FnMut(Option<Record>) -> Result<(), String>,
+) -> Result<(), String> {
     // Even a chunk containing only delimiters can emit one diagnostic per byte.
     let window = runtime.chunk.max(1).div_ceil(size_of::<Record>());
     let mut buffer = vec![0; window];
     let mut ready = Vec::new();
-    let mut parts = Vec::new();
     for (number, section) in parent.sections().iter().enumerate() {
         let mut input = section.stream.reader().map_err(|why| why.to_string())?;
         loop {
-            stage.keep()?;
+            take(None)?;
             let n = input.read(&mut buffer).map_err(|why| why.to_string())?;
             if n == 0 {
                 if number + 1 == parent.sections().len() {
@@ -167,28 +197,14 @@ fn read(
                 splitter.feed(&buffer[..n], &mut ready);
             }
             for record in ready.drain(..) {
-                let fixed = size_of::<Result<Kept, String>>()
-                    + size_of::<StreamId>()
-                    + size_of::<Message>()
-                    + size_of::<Arrived>()
-                    + size_of::<u128>();
-                stage.charge(fixed)?;
-                parts.push(match record {
-                    Record::Part(bytes) => {
-                        Ok(stage.save(StreamId::new(runtime.ids.next_u128()), bytes)?)
-                    }
-                    Record::Refused(why) => {
-                        stage.charge(why.len())?;
-                        Err(why)
-                    }
-                });
+                take(Some(record))?;
             }
             if n == 0 {
                 break;
             }
         }
     }
-    Ok(parts)
+    Ok(())
 }
 
 impl Staged {
@@ -196,6 +212,7 @@ impl Staged {
         Self {
             parent: parent.message_id(),
             storage: Arc::clone(runtime.storage),
+            summary: None,
             streams: Vec::new(),
             memory: None,
             finished: AtomicBool::new(false),

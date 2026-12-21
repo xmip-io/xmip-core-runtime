@@ -84,23 +84,19 @@ impl Placed {
     }
 
     pub(super) fn routes_for(&self, place: usize, routing: &Routing) {
-        let width = self.subscriptions.len();
         for evaluation in routing.evaluations.iter().filter(|one| one.matched()) {
-            let Some(index) = self
-                .subscriptions
-                .iter()
-                .position(|id| *id == evaluation.subscription_id)
-            else {
-                continue;
-            };
-            if let Some(route) = self.routes.get(place * width + index) {
-                route.fetch_add(1, Ordering::Relaxed);
-            }
+            self.route_count(place, &evaluation.subscription_id, 1);
         }
     }
 
-    /// What was counted: each Location's Streams, and each (Location,
-    /// Subscription) that routed any, with how many.
+    pub(super) fn route_count(&self, place: usize, id: &str, count: u64) {
+        if let Some(index) = self.subscriptions.iter().position(|name| name == id)
+            && let Some(route) = self.routes.get(place * self.subscriptions.len() + index)
+        {
+            route.fetch_add(count, Ordering::Relaxed);
+        }
+    }
+
     pub(super) fn counts(&self) -> PlacedCounts {
         let read = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
         let locations = self

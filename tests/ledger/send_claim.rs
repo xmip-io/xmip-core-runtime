@@ -110,6 +110,65 @@ fn sent_through(storage: &dyn XmipStorage, id: JourneyId) -> Vec<(String, String
 }
 
 #[test]
+fn a_batch_restarts_at_the_first_section_after_a_partial_delivery() {
+    use super::work_design::{carried, routing, working};
+    use xmip_core_runtime::work_step::{Turned, turn_due};
+
+    use xcore::lock::Locked;
+    for partial in [true, false] {
+        let storage = super::sending::memory();
+        working(&storage, |runtime, pickup, gate| {
+            for number in 0..4 {
+                carried(runtime, pickup, gate, "A", number);
+                assert!(
+                    turn_due(runtime, pickup)
+                        .iter()
+                        .all(|turn| matches!(turn, Turned::Done))
+                );
+            }
+        });
+        // A separate node can only recover the Batch from the Ledger.
+        let (first, received) = FarEnd::answering(Box::new(move |bytes| {
+            if partial {
+                assert_eq!(bytes, b"A 1A ");
+            }
+            Ok(())
+        }));
+        let (second, backup) = FarEnd::answering(taking());
+        let keys = first.keys();
+        let other = second.keys();
+        let first = if partial {
+            first.refusing_after(5)
+        } else {
+            first
+        };
+        routing(
+            &storage,
+            (false, failing_over(first, second)),
+            |runtime, _, _| {
+                let id = super::sending::waiting(runtime)[0];
+                dispatching(runtime, |told| told.wait_for(id, "completed"));
+                let location = if partial { "Second" } else { "First" };
+                assert_eq!(
+                    sent_through(storage.as_ref(), id),
+                    [("Out".to_string(), location.to_string())]
+                );
+            },
+        );
+        if partial {
+            assert_eq!(took(&received), Vec::<String>::new());
+            assert_eq!(took(&backup), ["A 1A 2A 3"]);
+            let tried = keys.locked().clone();
+            assert_eq!(tried.len(), 1);
+            assert_eq!(tried, *other.locked());
+        } else {
+            assert_eq!(took(&received), ["A 1A 2A 3"]);
+            assert!(other.locked().is_empty());
+        }
+    }
+}
+
+#[test]
 fn a_claim_lost_while_the_message_is_read_starts_no_send() {
     let clock = Arc::new(Pinned::default());
     let failing = Failing::over(telling(&clock));

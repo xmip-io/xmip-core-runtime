@@ -20,6 +20,44 @@ pub struct Holding {
     payload_bytes: Option<u64>,
 }
 
+/// Per-subscription totals for a streamed batch, independent of child count.
+#[derive(Default)]
+pub(crate) struct Totals(std::collections::BTreeMap<usize, (u64, u64, u64)>);
+
+impl Totals {
+    pub(crate) fn add(&mut self, holding: &Holding) {
+        for &index in &holding.picked {
+            let row = self.0.entry(index).or_default();
+            row.0 += 1;
+            row.1 = row
+                .1
+                .saturating_add(holding.payload_bytes.unwrap_or_default());
+        }
+        for &(index, _) in &holding.held {
+            self.0.entry(index).or_default().2 += 1;
+        }
+    }
+
+    pub(crate) fn publish(self, pickup: &Pickup) {
+        let mut state = pickup.lock();
+        let mut wake = false;
+        for (index, (picked, bytes, held)) in self.0 {
+            let entry = &mut state.entries[index];
+            entry.picked_up += picked;
+            entry.payload_bytes = entry.payload_bytes.map(|n| n.saturating_add(bytes));
+            entry.held += held;
+            if held > 0 && !entry.standing.paused {
+                entry.pending = true;
+                wake = true;
+            }
+        }
+        drop(state);
+        if wake {
+            pickup.wake.notify_all();
+        }
+    }
+}
+
 impl Holding {
     /// Attribute actual Message payload length without reading or buffering its body.
     #[must_use]

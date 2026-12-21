@@ -106,7 +106,16 @@ use kept::{keep, unreadable};
 /// comment, because the transport gate is handed an [`Arrival`] and only the
 /// message gate is handed a [`Message`].
 #[must_use]
-pub fn arrive(runtime: &Runtime<'_>, gate: &ReceiveGate, mut received: ReceivedStream) -> Arrived {
+pub fn arrive(runtime: &Runtime<'_>, gate: &ReceiveGate, received: ReceivedStream) -> Arrived {
+    arriving(runtime, gate, received, None)
+}
+
+pub(crate) fn arriving(
+    runtime: &Runtime<'_>,
+    gate: &ReceiveGate,
+    mut received: ReceivedStream,
+    pickup: Option<&crate::pickup::Pickup>,
+) -> Arrived {
     let now = runtime.clock.unix_timestamp_nanos();
 
     // -- Transport identification ------------------------------------------
@@ -241,6 +250,19 @@ pub fn arrive(runtime: &Runtime<'_>, gate: &ReceiveGate, mut received: ReceivedS
         };
 
     if let Some(records) = gate.contracts.records() {
+        if let Some(pickup) = pickup
+            && debatch::streamed(runtime, gate, &message)
+        {
+            return debatch::through(
+                runtime,
+                pickup,
+                gate,
+                records,
+                &message,
+                received_bytes,
+                &facts,
+            );
+        }
         return debatch::receive(runtime, gate, records, &message, received_bytes, &facts);
     }
     let message = match gate.contracts.process(runtime, message, gate.ceiling) {

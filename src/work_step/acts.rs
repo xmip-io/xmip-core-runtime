@@ -261,7 +261,7 @@ pub(super) fn publish(
     made.holds.extend(places);
     let mut holding = pickup
         .holding(&opened, || body.to_vec())
-        .measured(published.sections()[0].stream.length());
+        .measured(published.length());
     let departing = holding.departing(&opened);
     made.holds.extend(holding.take_holds());
     made.pickups.push(holding);

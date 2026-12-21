@@ -23,7 +23,7 @@ use xaudit::origin::Origin;
 use xcore::{Clock, IdGenerator};
 use xfirewall::Direction;
 
-use crate::arrival::arrive;
+use crate::arrival::arriving;
 use crate::budget::NodeBudget;
 use crate::crossed;
 use crate::dead_message::Unmatched;
@@ -209,11 +209,18 @@ pub fn carry(
     };
     let at = runtime.clock.unix_timestamp_nanos();
     runtime.send.crossed().attempted(&attempt, at);
-    let arrived = arrive(runtime, gate, received);
+    let arrived = arriving(runtime, gate, received, Some(pickup));
     if let Arrived::Debatched {
         staged, children, ..
     } = &arrived
     {
+        if let Some(summary) = &staged.summary {
+            return Carried {
+                held: summary.held,
+                arrived,
+                journeys: Vec::new(),
+            };
+        }
         return match batch::publish(runtime, pickup, gate, staged, children) {
             Ok((held, journeys)) => Carried {
                 arrived,
@@ -293,7 +300,7 @@ fn published(
 
 mod batch;
 
-fn publisher<'a>(runtime: &'a Runtime<'_>) -> ledger::Publisher<'a> {
+pub(crate) fn publisher<'a>(runtime: &'a Runtime<'_>) -> ledger::Publisher<'a> {
     ledger::Publisher {
         storage: runtime.storage.as_ref(),
         ids: runtime.ids,
@@ -305,7 +312,7 @@ fn publisher<'a>(runtime: &'a Runtime<'_>) -> ledger::Publisher<'a> {
     }
 }
 
-fn plan(
+pub(crate) fn plan(
     publisher: &ledger::Publisher<'_>,
     pickup: &Pickup,
     gate: &ReceiveGate,
