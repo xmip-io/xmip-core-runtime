@@ -28,7 +28,7 @@
 //!
 //! **The pool's threads bound what the node holds.** Every Message it
 //! claims — at a Publication, a resumed Subscription's move, a scan — is
-//! admitted to a place in the Send pool first ([`admission`]); what has
+//! admitted to a place in the Send pool first (`admission`); what has
 //! none stays durable and unclaimed in its queue, read again the moment a
 //! place frees.
 //!
@@ -80,7 +80,7 @@
 //! and to be sent (2026-10-17). Claims of work in flight are renewed while
 //! it runs.
 //!
-//! **A claim found lost is not sent on** ([`renewal`]). A renewal that
+//! **A claim found lost is not sent on** (`renewal`). A renewal that
 //! finds the claim another's stops every further attempt from this node;
 //! one Xmip Storage does not answer leaves the claim unconfirmed — its Send
 //! Port Done, a flat-out error — and attempts go on only while a lease from the last
@@ -91,7 +91,7 @@
 //! **A Send Port naming a Correlation keeps its order** per key, and a
 //! Message of a Stream that holds its Receive Location's sequence waits for
 //! it: a Message that does not head its sequences is passed, its claim given
-//! back, and taken up once what it waits on moves ([`behind`]); one that
+//! back, and taken up once what it waits on moves (`behind`); one that
 //! failed blocks its sequence, or is set aside, as its set's `on_failure`
 //! says (`crate::sequence`; `runtime-model.md` section 3, *A claim is not
 //! ordering*).
@@ -99,7 +99,7 @@
 //! **The send side keeps up** (decided 2026-11-15; ADR-0018, amendment
 //! 2026-11-15): the next of a sequence behind a send under way on this node
 //! waits beside it under its claim, and is passed again on the same thread
-//! the moment that send's hand-on is answered ([`beside`]); and every
+//! the moment that send's hand-on is answered (`beside`); and every
 //! send's first byte waits until its predecessor's hand-on is durable,
 //! wherever that was sent (the owner, 2026-11-15: *Wait for the disk*;
 //! `crate::sequence::may_go`).
@@ -113,7 +113,7 @@
 //! hand-on that fails it enters it in its queue's index of failed Messages
 //! in the Ledger and the act takes it out, so how many wait is Xmip
 //! Storage's count, and the node keeps a bounded window of the oldest
-//! ([`figures`]).
+//! (`figures`).
 
 use std::collections::HashMap;
 use std::fmt;

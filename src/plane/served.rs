@@ -3,8 +3,8 @@
 //! the role the node's configuration grants that very caller
 //! (`plane::grant`), and each call answered in turn — the publication,
 //! a wait for its next revision, the cluster's publication a monitoring
-//! node gathered and a wait for its next ([`read`]), and an operator's act,
-//! admitted by the caller's role and audited taken or refused ([`acts`];
+//! node gathered and a wait for its next (`read`), and an operator's act,
+//! admitted by the caller's role and audited taken or refused (`acts`;
 //! ADR-0009, amendments 2026-10-06 and 2026-11-07; ADR-0062).
 
 mod acts;

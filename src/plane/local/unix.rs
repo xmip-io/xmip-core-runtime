@@ -232,7 +232,7 @@ fn named(uid: u32) -> String {
 }
 
 /// The account this process runs as, by the kernel's word, named as a
-/// local endpoint names one connecting ([`Stream::caller`]); never what
+/// local endpoint names one connecting (`Stream::caller`); never what
 /// the environment says.
 ///
 /// # Errors

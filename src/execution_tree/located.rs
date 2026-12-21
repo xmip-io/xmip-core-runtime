@@ -53,7 +53,7 @@ impl ExecutionTree {
     /// The lane the Location `name` of `stage` takes (open problem 256):
     /// the large lane for a Receive Location that takes large Messages, it
     /// and its Receive Port switched on, and for a Send Location a Send
-    /// Port switched on leaves by ([`leaves_by`]); the small lane otherwise.
+    /// Port switched on leaves by (`leaves_by`); the small lane otherwise.
     #[must_use]
     pub fn lane(&self, stage: Stage, name: &str) -> Lane {
         Lane::of(match stage {
@@ -68,7 +68,7 @@ impl ExecutionTree {
 
     /// The Port the Location `name` of `stage` belongs to, as configured: a
     /// Receive Location's Receive Port ([`ExecutionTree::received_at`]), a
-    /// Send Location's Send Port, the first it leaves by ([`leaves_by`]);
+    /// Send Location's Send Port, the first it leaves by (`leaves_by`);
     /// none for a Location of no Port and for the process stage. An
     /// Instance's URI names it (ADR-0066, amendment 2026-12-09).
     #[must_use]

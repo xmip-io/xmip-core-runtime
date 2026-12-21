@@ -253,7 +253,7 @@ impl Heads {
 
     /// `page`, read for the sequence `queue` from where it was cut, before
     /// `frontier`, where the step's own read stands: its Messages there kept,
-    /// up to [`KEPT`] and the one heading it past them, and the sequence cut
+    /// up to `KEPT` and the one heading it past them, and the sequence cut
     /// again at the first not kept, else where the next page starts, `next`,
     /// or no more once the page reached `frontier` or the end.
     pub fn refilled(&mut self, queue: u128, page: &[Queued], (next, frontier): (Option<u64>, u64)) {

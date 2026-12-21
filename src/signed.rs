@@ -7,8 +7,8 @@
 //! trusts a slice by, and what it last ran, are held where whoever writes
 //! the configuration folder does not write: its pin and its active
 //! configuration, private files the node itself writes in the default data
-//! directory beside the configuration folder ([`admission`]). Signing is
-//! here; trusting is [`admission`]'s.
+//! directory beside the configuration folder (`admission`). Signing is
+//! here; trusting is `admission`'s.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -174,7 +174,7 @@ pub fn sliced_signed(
 
 /// Where the cluster `name`'s authority is kept on this machine where no
 /// folder is named for it: `authority/<name>` in this account's own Xmip
-/// folder ([`own_folder`]), a private directory the authority makes, so a
+/// folder (`own_folder`), a private directory the authority makes, so a
 /// machine signs every slice of a cluster with its own (ADR-0031,
 /// amendments 2026-11-06 and 2026-11-25).
 ///

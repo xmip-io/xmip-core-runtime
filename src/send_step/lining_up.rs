@@ -189,7 +189,7 @@ impl SendStep {
     }
 
     /// `departure`, claimed by this node under a place the Send pool
-    /// admitted for it ([`SendStep::admit`]), handed to the pool.
+    /// admitted for it (`SendStep::admit`), handed to the pool.
     pub fn hand(&self, mut departure: Departure) {
         self.own(departure.work.journey.journey_id(), Owned::of(&departure));
         departure.steps.ready();

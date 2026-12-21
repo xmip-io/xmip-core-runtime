@@ -136,7 +136,7 @@ impl Monitoring {
     }
 
     /// Stop gathering: every wait woken, the gatherer let go, each thread
-    /// waited for at most [`ENDS`] and one in a gatherer's start left to
+    /// waited for at most `ENDS` and one in a gatherer's start left to
     /// end alone. Once is enough.
     pub fn stop(&self) {
         let shared = &self.shared;

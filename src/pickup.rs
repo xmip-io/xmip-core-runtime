@@ -142,7 +142,7 @@ impl Pickup {
     /// The pickup of the node at `node`: [`Pickup::open`]'s where
     /// `configured` names the Subscriptions it routes by, and
     /// [`Pickup::routing_none`]'s where it routes by none; a queue read
-    /// again waits [`AGAIN`] on `clock`, the node's (ADR-0068, amendment
+    /// again waits `AGAIN` on `clock`, the node's (ADR-0068, amendment
     /// 2026-11-15); a Replay routes a Message over `ceiling`, the node's,
     /// only to a destination that takes large Messages.
     ///

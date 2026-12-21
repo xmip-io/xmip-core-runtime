@@ -13,7 +13,7 @@
 //! (`operate::reports`; amendment 2026-12-09). The runtime hands in the
 //! two things the capability cannot know (ADR-0068). When each Quest last
 //! probed is read back from the audit its probe was recorded in, through
-//! the audit capability's one reader and query ([`AuditProbes`]); no second
+//! the audit capability's one reader and query (`AuditProbes`); no second
 //! store keeps it. What a Report reads and a Quest probes is composed in
 //! `composed`: a node's configuration read from a path — a node's own, or
 //! a cluster's `cluster.xmip` sliced for one node — each Location's wire

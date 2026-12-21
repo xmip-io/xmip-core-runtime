@@ -131,7 +131,7 @@ pub(crate) fn opened(
 /// for every Subscription `routing` matched over `promoted`, what arrival
 /// promoted of it — the places its Journeys take read from it too, so the
 /// Message is promoted once — and every Send Port it reaches
-/// ([`opened`]), those of them
+/// (`opened`), those of them
 /// `pickup` says a Subscription holds, the rest each in the queue of where
 /// it leads, to be sent — claimed by this node where it sends it
 /// ([`SendStep::line_up`]) — each with what `body` says is kept beside it,

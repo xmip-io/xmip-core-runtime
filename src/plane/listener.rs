@@ -10,7 +10,7 @@
 //! is who acts, and a connection over loopback is no exception. On the
 //! local endpoint the operating system admits only the node's account, the
 //! machine's administrators and whom `[operate] admit` names, and proves
-//! who connected ([`local`](crate::plane::local)). Either way who acts is what
+//! who connected ([`local`]). Either way who acts is what
 //! the connection proved, never a name the caller says. A connection is
 //! one thread, no async runtime: requests are answered in turn, so a
 //! surface following the node holds a connection of its own for its wait;

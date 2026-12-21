@@ -117,7 +117,7 @@ pub(crate) fn connect(path: &Path, patience: Duration) -> Result<Stream, String>
 
 /// The account this process runs as, `DOMAIN\user`, by its own token's
 /// word (`net::pipe::running_as`), as a local endpoint names one
-/// connecting ([`Stream::caller`]); never what the environment says.
+/// connecting (`Stream::caller`); never what the environment says.
 ///
 /// # Errors
 ///
