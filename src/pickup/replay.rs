@@ -195,12 +195,13 @@ impl Pickup {
             .iter()
             .map(|j| j.journey_id().to_string())
             .collect();
-        let properties = BTreeMap::from([
+        let mut properties = BTreeMap::from([
             ("node".to_string(), self.node.clone()),
             ("message".to_string(), id.to_string()),
             ("by".to_string(), who.to_string()),
             ("journeys".to_string(), opened.join(",")),
         ]);
+        self.replay_versions(journeys, &mut properties);
         let record = AuditRecord {
             audit_id: AuditId::new(ids.next_u128()),
             origin: crate::running::origin(self.audit.as_ref(), &self.node),
@@ -213,6 +214,26 @@ impl Pickup {
             properties,
         };
         crate::ledger::audit_entry(record)
+    }
+
+    fn replay_versions(&self, journeys: &[Journey], properties: &mut BTreeMap<String, String>) {
+        let mut names = String::new();
+        let mut versions = String::new();
+        for (index, journey) in journeys.iter().enumerate() {
+            if index != 0 {
+                names.push(',');
+                versions.push(',');
+            }
+            if let Some(cause) = journey.cause() {
+                names.push_str(&cause.subscription_id);
+                if let Some(version) = self.subscription_version(&cause.subscription_id) {
+                    versions.push_str(version);
+                }
+            }
+        }
+        properties.insert("subscriptions".into(), names);
+        properties.insert("subscription_versions".into(), versions);
+        properties.insert("subscription_set_version".into(), self.versions.set.clone());
     }
 
     fn audited_replay(&self, id: MessageId, who: &str, opened: usize, said: &str) {

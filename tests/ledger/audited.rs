@@ -64,6 +64,10 @@ fn an_audited_publish_carries_its_message_and_its_stream_s_bytes() {
     let storage = memory();
     let content = b"order 1, spelled out in its audit".to_vec();
     let kept = published(&storage, &content, 8);
+    let entry = xaudit::audit_entry::parse(&kept.body).entries.remove(0);
+    assert_eq!(entry.properties["subscriptions"], "onward");
+    assert!(entry.properties["subscription_versions"].starts_with("sha256:"));
+    assert!(entry.categories().names().any(|name| name == "Routing"));
 
     let audited = kept.audited.as_ref().expect("an act on a Message");
     let message = Message::from_record(&audited.message, |stream| {

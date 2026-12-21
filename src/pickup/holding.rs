@@ -47,6 +47,15 @@ impl Totals {
         }
     }
 
+    pub(crate) fn committed_turn(self, pickup: &Pickup, instance: u128) {
+        if pickup.audit.is_some() {
+            for (&index, &(picked, _, held)) in &self.0 {
+                pickup.routed(index, instance, picked, held);
+            }
+        }
+        self.publish(pickup);
+    }
+
     pub(crate) fn publish(self, pickup: &Pickup) {
         if self.0.is_empty() {
             return;
@@ -186,5 +195,48 @@ impl Pickup {
         if woken {
             self.wake.notify_all();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::configured_subscription::ConfiguredSubscription;
+    use crate::fixture::subscription;
+    use audit_file::FileSink;
+    use xaudit::program_audit::ProgramAudit;
+
+    #[test]
+    fn only_a_committed_turn_reports_one_version_per_matched_rule() {
+        let at = file::temporary::Folder::new("runtime-versioned-turn");
+        let audit = ProgramAudit::new("versioned turn", Some(FileSink::new(&*at)));
+        let rules = vec![ConfiguredSubscription::unfiled(subscription("orders"))];
+        let storage = std::sync::Arc::clone(crate::ledger::in_memory());
+        let pickup = Pickup::open("turn-test", rules, storage, Some(audit)).expect("opened");
+        let holding = Holding {
+            picked: vec![0, 0],
+            ..Holding::default()
+        };
+        let mut abandoned = Totals::default();
+        abandoned.add(&holding);
+        drop(abandoned);
+        let mut committed = Totals::default();
+        committed.add(&holding);
+        committed.add(&holding);
+        committed.committed_turn(&pickup, 42);
+        xaudit::keeper::settle();
+        let data = std::fs::read(at.join(xaudit::audit_store::FILE_NAME)).expect("audit");
+        let mut routed = xaudit::audit_entry::parse(&data)
+            .entries
+            .into_iter()
+            .filter(|entry| entry.action == "subscription.routed");
+        let fields = routed.next().expect("committed rule").properties;
+        assert_eq!(fields["instance"], "42");
+        assert_eq!(fields["picked_up"], "4");
+        assert_eq!(
+            fields["subscription_version"],
+            pickup.subscription_version("orders").expect("rule")
+        );
+        assert!(routed.next().is_none());
     }
 }

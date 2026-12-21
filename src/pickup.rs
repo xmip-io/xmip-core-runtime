@@ -61,6 +61,9 @@ mod holding;
 mod released;
 mod replay;
 mod state;
+mod versions;
+
+pub(crate) use versions::Versions;
 
 pub use holding::Holding;
 pub(crate) use holding::Totals;
@@ -79,6 +82,7 @@ pub struct Pickup {
     routes: bool,
     storage: Arc<dyn XmipStorage>,
     audit: Option<ProgramAudit>,
+    pub(crate) versions: Versions,
     state: Mutex<State>,
     wake: Wake,
     /// What a queue that could not be read waits [`AGAIN`] on (ADR-0068,
@@ -184,6 +188,7 @@ impl Pickup {
         routes: bool,
     ) -> Result<Arc<Self>, String> {
         let now = now_unix_nanos();
+        let versions = Versions::of(&configured);
         let mut entries = Vec::new();
         for configured in configured {
             let name = configured.name();
@@ -221,11 +226,13 @@ impl Pickup {
             routes,
             storage,
             audit,
+            versions,
             state: Mutex::new(State { entries }),
             wake: Wake::new(),
             clock,
             ceiling,
         });
+        pickup.loaded();
         REGISTERED.register(&pickup);
         Ok(pickup)
     }
@@ -468,6 +475,17 @@ mod tests {
 
         xaudit::keeper::settle();
         let text = std::fs::read_to_string(at.join(xaudit::audit_store::FILE_NAME)).expect("kept");
+        let version = pickup.subscription_version("orders").expect("loaded");
+        let records = xaudit::audit_entry::parse(text.as_bytes()).entries;
+        let tracked: Vec<_> = records
+            .iter()
+            .filter(|entry| entry.properties.contains_key("subscription_version"))
+            .collect();
+        assert_eq!(tracked.len(), 3);
+        for entry in tracked {
+            assert_eq!(entry.properties["subscription_version"], version);
+            assert_eq!(entry.properties["subscription"], "orders");
+        }
         assert!(text.contains("action = \"subscription.pause\""), "{text}");
         assert!(text.contains("action = \"subscription.resume\""), "{text}");
         assert!(text.contains("\"by\" = \"alice\""), "{text}");

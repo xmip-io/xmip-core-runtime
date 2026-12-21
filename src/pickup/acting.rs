@@ -122,12 +122,16 @@ impl Pickup {
         let Some(audit) = &self.audit else {
             return;
         };
-        let properties = BTreeMap::from([
+        let mut properties = BTreeMap::from([
             ("node".to_string(), self.node.clone()),
             ("subscription".to_string(), name.to_string()),
             ("by".to_string(), who.to_string()),
             ("held".to_string(), held.to_string()),
         ]);
+        if let Some(version) = self.subscription_version(name) {
+            properties.insert("subscription_version".into(), version.to_owned());
+            properties.insert("subscription_set_version".into(), self.versions.set.clone());
+        }
         let phase = ExecutionPhase::Execute;
         told(
             audit.record(action, phase, Severity::Information, Some(said), properties),

@@ -184,6 +184,15 @@ fn a_replay_once_a_subscription_matches_opens_its_journeys_and_takes_the_entry_o
     let last = storage.query(&last).expect("asked")[0];
     let kept = persist::fixture::kept_as_written(storage.as_ref(), AuditId::new(last));
     let kept = kept.expect("kept");
+    let properties = xaudit::audit_entry::parse(&kept.body)
+        .entries
+        .remove(0)
+        .properties;
+    assert_eq!(properties["subscriptions"], "onward");
+    assert_eq!(
+        properties["subscription_versions"],
+        after.subscription_version("onward").expect("loaded rule")
+    );
     let replayed = storage.read_message(messages[0]).expect("read");
     let carried = kept.audited.expect("an act on a Message");
     assert_eq!(Some(carried.message), replayed.map(|record| record.body));

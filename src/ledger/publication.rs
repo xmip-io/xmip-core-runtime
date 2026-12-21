@@ -16,7 +16,7 @@ use xaudit::origin::Origin;
 use xcore::{AuditId, Clock, ExecutionPhase, IdGenerator, JourneyId, Severity};
 
 use crate::dead_message::{self, Unmatched};
-use crate::pickup::{Holding, Pickup};
+use crate::pickup::{Holding, Pickup, Versions};
 use crate::send_step::{LinedUp, SendStep};
 use crate::sending::Sends;
 
@@ -237,7 +237,7 @@ pub(crate) fn plan(
     waiting.extend(send_places);
     let record = super::message_record(message);
     let said = (publisher.ids, publisher.clock, publisher.origin);
-    let mut audit = audited(said, location, message, &opened);
+    let mut audit = audited(said, location, message, &opened, &pickup.versions);
     // The Message spelled out in its audit record, and its Stream's bytes
     // kept beside it by the audit keeper (ADR-0070).
     audit.audited = Some(super::audited(message, &record.body));
@@ -299,6 +299,7 @@ fn audited(
     location: &str,
     message: &Message,
     opened: &[Opened],
+    versions: &Versions,
 ) -> AuditEntry {
     let record = AuditRecord {
         audit_id: AuditId::new(ids.next_u128()),
@@ -313,6 +314,7 @@ fn audited(
             location,
             message,
             opened,
+            versions,
         },
     };
     super::audit_entry(record)
@@ -328,6 +330,7 @@ struct Said<'a> {
     location: &'a str,
     message: &'a Message,
     opened: &'a [Opened],
+    versions: &'a Versions,
 }
 
 impl<'a> Properties for Said<'a> {
@@ -349,6 +352,14 @@ impl<'a> Properties for Said<'a> {
             let cause = one.journey.cause();
             cause.map(|cause| cause.subscription_id.as_str())
         };
+        if !self.versions.set.is_empty() {
+            said("subscription_set_version", &self.versions.set);
+            if !self.opened.is_empty() {
+                let versions = self.versions;
+                let version = |one: &Opened| Some(versions.get(&one.subscription).unwrap_or(""));
+                said("subscription_versions", &Listed(self.opened, version));
+            }
+        }
         said("subscriptions", &Listed(self.opened, subscription));
     }
 }
@@ -412,7 +423,7 @@ mod tests {
 
     /// The body of the audit record of a Publication of an eight-byte
     /// Message at `Orders` that opened `journeys`, made at [`here`].
-    fn body(journeys: &[Opened]) -> String {
+    fn body(journeys: &[Opened], versions: &Versions) -> String {
         let origin = Origin {
             program: "xmip-service".to_string(),
             host: "edge-01".to_string(),
@@ -436,7 +447,7 @@ mod tests {
             &At(1_790_000_000_123_456_789) as &dyn Clock,
             &origin,
         );
-        let entry = audited(said, "Orders", &message, journeys);
+        let entry = audited(said, "Orders", &message, journeys, versions);
         String::from_utf8(entry.body).expect("TOML")
     }
 
@@ -450,8 +461,44 @@ mod tests {
             opened(7, ChainCause::subscription("billing")),
             opened(8, ChainCause::process("audit", "Approval")),
         ];
-        assert_eq!(body(&journeys), ROUTED.replace(HERE, &here()));
-        assert_eq!(body(&[]), UNMATCHED.replace(HERE, &here()));
+        assert_eq!(
+            body(&journeys, &Versions::default()),
+            ROUTED.replace(HERE, &here())
+        );
+        assert_eq!(
+            body(&[], &Versions::default()),
+            UNMATCHED.replace(HERE, &here())
+        );
+    }
+
+    #[test]
+    fn versions_follow_the_journeys_including_group_fanout_and_misses() {
+        use crate::configured_subscription::ConfiguredSubscription;
+        use crate::fixture::subscription;
+        let rules =
+            ["billing", "audit"].map(|id| ConfiguredSubscription::unfiled(subscription(id)));
+        let versions = Versions::of(&rules);
+        let journeys = [
+            opened(7, ChainCause::subscription("audit")),
+            opened(8, ChainCause::subscription("billing")),
+            opened(9, ChainCause::subscription("billing")),
+        ];
+        let read = |items: &[Opened]| {
+            xaudit::audit_entry::parse(body(items, &versions).as_bytes())
+                .entries
+                .remove(0)
+                .properties
+        };
+        let routed = read(&journeys);
+        let billing = versions.get("billing").expect("rule");
+        let audit = versions.get("audit").expect("rule");
+        assert_eq!(
+            routed["subscription_versions"],
+            format!("{audit},{billing},{billing}")
+        );
+        let missed = read(&[]);
+        assert_eq!(missed["subscription_set_version"], versions.set);
+        assert!(!missed.contains_key("subscription_versions"));
     }
 
     /// Where the held records say [`here`].

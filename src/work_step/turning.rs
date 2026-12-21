@@ -196,7 +196,7 @@ fn claimed(
                     for stage in &taking.staged {
                         stage.committed();
                     }
-                    taking.published.publish(pickup);
+                    taking.published.committed_turn(pickup, instance_id);
                     step.seen(running, instance_id, finished, &instance);
                     Turned::Done
                 }
