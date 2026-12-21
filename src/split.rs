@@ -70,9 +70,30 @@ pub trait Split: Send {
     /// `records`, in order.
     fn feed(&mut self, chunk: &[u8], records: &mut Vec<Record>);
 
+    /// Consume a nonempty prefix, yielding after one record where supported.
+    /// Existing units implementing only feed receive the same bounded input.
+    fn feed_prefix(&mut self, chunk: &[u8], records: &mut Vec<Record>) -> usize {
+        self.feed(chunk, records);
+        chunk.len()
+    }
+
     /// The bytes ended: what remains added to `records` — a last record,
     /// or a refusal of an incomplete one.
     fn end(&mut self, records: &mut Vec<Record>);
+}
+
+/// Reject a unit that stalls or skips past the supplied bytes.
+pub(crate) fn advance(
+    split: &mut dyn Split,
+    chunk: &mut &[u8],
+    records: &mut Vec<Record>,
+) -> Result<(), String> {
+    let used = split.feed_prefix(chunk, records);
+    if used == 0 || used > chunk.len() {
+        return Err("Debatch unit reported an invalid input position".into());
+    }
+    *chunk = &chunk[used..];
+    Ok(())
 }
 
 /// The splitting of one Message's bytes: each record written into the
@@ -125,9 +146,12 @@ impl<'a> Splitting<'a> {
     ///
     /// # Errors
     /// A record's Stream Xmip Storage did not take.
-    pub fn feed(&mut self, chunk: &[u8]) -> Result<(), String> {
-        self.split.feed(chunk, &mut self.records);
-        self.write()
+    pub fn feed(&mut self, mut chunk: &[u8]) -> Result<(), String> {
+        while !chunk.is_empty() {
+            advance(self.split, &mut chunk, &mut self.records)?;
+            self.write()?;
+        }
+        Ok(())
     }
 
     /// The bytes ended: every record written as its Section, in the order

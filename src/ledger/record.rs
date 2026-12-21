@@ -101,10 +101,18 @@ pub(crate) fn message_record(message: &Message) -> MessageRecord {
 /// it — and every Stream its Sections are over, in their order, each once,
 /// whose bytes the audit keeper keeps beside the audit record.
 pub(crate) fn audited(message: &Message, body: &[u8]) -> Audited {
-    let mut streams: Vec<StreamId> = Vec::with_capacity(message.sections().len());
-    for section in message.sections() {
+    let sections = message.sections();
+    let mut streams: Vec<StreamId> = Vec::with_capacity(sections.len());
+    // Avoid a hash table on the common short path, preserve first-use order on both.
+    let mut seen = std::collections::HashSet::new();
+    for section in sections {
         let stream = section.stream.id();
-        if !streams.contains(&stream) {
+        let fresh = if sections.len() <= 8 {
+            !streams.contains(&stream)
+        } else {
+            seen.insert(stream)
+        };
+        if fresh {
             streams.push(stream);
         }
     }
@@ -288,14 +296,15 @@ mod tests {
                 contract: None,
             });
         }
-        // A third Section over the first Stream: it is copied once.
-        let shared = sections[0].stream.clone();
-        sections.push(MessageSection {
-            section_id: SectionId::new(3),
-            name: None,
-            stream: shared,
-            contract: None,
-        });
+        // Also exercise the large-Batch path. Keep each Stream once in first-use order.
+        for id in 3..=128 {
+            sections.push(MessageSection {
+                section_id: SectionId::new(id),
+                stream: sections[0].stream.clone(),
+                name: None,
+                contract: None,
+            });
+        }
         let message = Message::received(
             MessageId::new(71),
             sections,

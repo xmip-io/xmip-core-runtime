@@ -47,11 +47,15 @@ impl Made {
         if let Some(message) = self.messages.get(&id) {
             return Ok(message.clone());
         }
-        let message = crate::ledger::read_message(runtime.storage, MessageId::new(id))?
-            .ok_or_else(|| format!("the Ledger holds no Message {id}"))?;
+        let message = stored(runtime, id)?;
         self.messages.insert(id, message.clone());
         Ok(message)
     }
+}
+
+fn stored(runtime: &Runtime<'_>, id: u128) -> Result<Message, String> {
+    crate::ledger::read_message(runtime.storage, MessageId::new(id))?
+        .ok_or_else(|| format!("the Ledger holds no Message {id}"))
 }
 
 /// `work` done at `node` on the Message `on`: the event the flow takes next.
@@ -142,11 +146,17 @@ pub(super) fn combine(
     let mut bytes = 0_u64;
     let mut member = |id| {
         // A Message created in this turn has no Ledger row yet.
-        let cached = made.messages.contains_key(&id);
-        let message = made.message(runtime, id)?;
-        bytes = bytes.saturating_add(message.length());
-        if !cached && budget.batch_persist.unwrap_or(bytes > window) {
-            made.messages.remove(&id);
+        if let Some(message) = made.messages.get(&id) {
+            return Ok(message.clone());
+        }
+        let message = stored(runtime, id)?;
+        // Empty records consume cache space too. Never insert an entry just to evict it.
+        let metadata = size_of::<Message>().saturating_add(size_of_val(message.sections()));
+        bytes = bytes
+            .saturating_add(message.length())
+            .saturating_add(metadata as u64);
+        if !budget.batch_persist.unwrap_or(bytes > window) {
+            made.messages.insert(id, message.clone());
         }
         Ok::<_, String>(message)
     };

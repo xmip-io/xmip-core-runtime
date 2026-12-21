@@ -161,7 +161,7 @@ pub(crate) fn through(
     // The durable decision survives a lost connection here. Storage maintenance
     // resumes from its committed cursor even if this caller never returns.
     while let Some(true) = xcore::told::told(
-        runtime.storage.release_children(),
+        runtime.storage.release_through(stage.parent),
         "committed children forwarded",
     ) {}
     totals.publish(pickup);

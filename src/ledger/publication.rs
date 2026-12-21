@@ -341,7 +341,7 @@ impl<'a> Properties for Said<'a> {
         said("disposition", &disposition);
         let journey = |one: &'a Opened| Some(one.journey.journey_id());
         said("journeys", &Listed(self.opened, journey));
-        said("length", &stream.len());
+        said("length", &self.message.length());
         said("location", &self.location);
         said("message", &self.message.message_id());
         said("stream", &stream.id());

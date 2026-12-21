@@ -192,15 +192,18 @@ fn visit(
             if n == 0 {
                 if number + 1 == parent.sections().len() {
                     splitter.end(&mut ready);
+                    for record in ready.drain(..) {
+                        take(Some(record))?;
+                    }
                 }
-            } else {
-                splitter.feed(&buffer[..n], &mut ready);
-            }
-            for record in ready.drain(..) {
-                take(Some(record))?;
-            }
-            if n == 0 {
                 break;
+            }
+            let mut chunk = &buffer[..n];
+            while !chunk.is_empty() {
+                split::advance(splitter, &mut chunk, &mut ready)?;
+                for record in ready.drain(..) {
+                    take(Some(record))?;
+                }
             }
         }
     }

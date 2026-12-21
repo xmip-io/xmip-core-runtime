@@ -92,8 +92,15 @@ impl Delimited {
 }
 
 impl Split for Delimited {
-    fn feed(&mut self, chunk: &[u8], records: &mut Vec<Record>) {
-        for &byte in chunk {
+    fn feed(&mut self, mut chunk: &[u8], records: &mut Vec<Record>) {
+        while !chunk.is_empty() {
+            let used = self.feed_prefix(chunk, records);
+            chunk = &chunk[used..];
+        }
+    }
+
+    fn feed_prefix(&mut self, chunk: &[u8], records: &mut Vec<Record>) -> usize {
+        for (index, &byte) in chunk.iter().enumerate() {
             if self.stopped {
                 break;
             }
@@ -110,8 +117,10 @@ impl Split for Delimited {
             }
             if self.matched == delimiter.len() {
                 self.finish(records);
+                return index + 1;
             }
         }
+        chunk.len()
     }
 
     fn end(&mut self, records: &mut Vec<Record>) {
@@ -125,6 +134,23 @@ impl Split for Delimited {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_dense_chunk_yields_one_record_at_a_time() {
+        let bytes = b"A||".repeat(4096);
+        let mut input = bytes.as_slice();
+        let mut split = Records::new("||", 4096, 1).expect("settings").splitter();
+        let mut records = Vec::new();
+        for _ in 0..4096 {
+            crate::split::advance(&mut split, &mut input, &mut records).expect("progress");
+            assert_eq!(records, [Record::Part(vec![b'A'])]);
+            records.clear();
+        }
+        assert_eq!(input, b"");
+        split.end(&mut records);
+        assert_eq!(records, Vec::<Record>::new());
+    }
+
     #[test]
     fn boundaries_and_limits_are_independent_of_chunk_size() {
         let bytes = b"AabaBabaaba12345abaZab";

@@ -45,6 +45,8 @@ use xcore::StreamId;
 mod audit_chain;
 mod publication;
 mod record;
+mod sink;
+pub(crate) use sink::Sink;
 
 pub use audit_chain::verify_audit_chain;
 pub use publication::{Opened, Published, Publisher, publish};

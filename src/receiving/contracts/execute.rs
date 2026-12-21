@@ -1,7 +1,7 @@
 //! Receive steps on bounded Messages. Only the final rewritten Stream
 //! needs a Ledger write. No configured calls means no buffer or extra I/O.
 
-use std::io::{self, Cursor, Write};
+use std::io::{self, Read, Write};
 
 use message::{Message, MessageCreationSource, MessageSection};
 use stream::Stream;
@@ -117,6 +117,23 @@ impl Check {
     }
 }
 
+// A broken Ledger read is an operational failure, even when the unit
+// translates an I/O error into a generic preparation refusal.
+struct Input<'a> {
+    reader: Box<dyn Read + Send + 'a>,
+    failure: Option<String>,
+}
+
+impl Read for Input<'_> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.reader.read(bytes).inspect_err(|why| {
+            if why.kind() != io::ErrorKind::Interrupted {
+                self.failure = Some(why.to_string());
+            }
+        })
+    }
+}
+
 impl Contracts {
     pub(crate) fn prepare(
         &self,
@@ -128,20 +145,32 @@ impl Contracts {
             let Action::Prepare(unit) = check.action.as_ref() else {
                 break;
             };
-            let bytes = source.load().map_err(|why| {
-                Box::new(Arrived::Failed {
-                    reason: why.to_string(),
-                })
-            })?;
-            let mut input = Cursor::new(bytes);
-            let mut output = Output::new(ceiling);
-            unit.prepare(&mut input, &mut output).map_err(|_private| {
-                Box::new(Arrived::Refused {
+            let failed = |reason| Box::new(Arrived::Failed { reason });
+            let mut input = Input {
+                reader: source.reader().map_err(|why| failed(why.to_string()))?,
+                failure: None,
+            };
+            let mut output = crate::ledger::Sink::new(
+                runtime.storage.as_ref(),
+                StreamId::new(runtime.ids.next_u128()),
+                runtime.chunk,
+                ceiling.bytes(),
+            );
+            let prepared = unit.prepare(&mut input, &mut output);
+            if let Some(reason) = input.failure.take().or_else(|| output.failure.take()) {
+                return Err(failed(reason));
+            }
+            drop(input);
+            if prepared.is_err() || output.exceeded {
+                return Err(Box::new(Arrived::Refused {
                     reason: check.refused(),
-                })
-            })?;
-            source = Stream::new(StreamId::new(runtime.ids.next_u128()), output.bytes, None);
-            keep(runtime, &source)?;
+                }));
+            }
+            source = output
+                .finish()
+                .map_err(failed)?
+                .stream(runtime.storage, None)
+                .whole_within(ceiling.bytes());
         }
         Ok(source)
     }
