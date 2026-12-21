@@ -57,6 +57,46 @@ fn a_clients_messages_make_one_instance_and_its_batch_holds_them_in_the_order_re
 }
 
 #[test]
+fn the_live_batch_summary_matches_each_accepted_ledger_turn() {
+    let storage = memory();
+    working(&storage, |runtime, pickup, gate| {
+        let live = || {
+            runtime
+                .work
+                .published()
+                .into_iter()
+                .find(|group| group.work_process == "Batches")
+                .expect("Batches")
+                .instances
+        };
+        // Prime the live window before any arrival so a first scan cannot mask a missed update.
+        assert_eq!(live().len(), 0);
+        for number in 0..4 {
+            carried(runtime, pickup, gate, "A", number);
+            let turns = turn_due(runtime, pickup);
+            assert!(matches!(turns.as_slice(), [Turned::Done]), "{turns:?}");
+            let shown = live();
+            let stored = runtime
+                .work
+                .instances("Batches", 1)
+                .expect("stored")
+                .instances;
+            let ([actual], [expected]) = (shown.as_slice(), stored.as_slice()) else {
+                panic!("expected one live and one stored Batch")
+            };
+            assert_eq!(actual.instance, expected.instance);
+            assert_eq!(actual.state, expected.state);
+            assert_eq!(actual.history, expected.history);
+            assert_eq!(actual.correlations, expected.correlations);
+            assert_eq!(
+                actual.expected_completion_unix_nanos,
+                expected.expected_completion_unix_nanos
+            );
+        }
+    });
+}
+
+#[test]
 fn a_scan_reads_its_queue_to_the_end_not_only_its_first_page() {
     let storage = memory();
     working(&storage, |runtime, pickup, gate| {

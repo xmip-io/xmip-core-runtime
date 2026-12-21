@@ -239,7 +239,9 @@ impl WorkStep {
             keys: Vec::new(),
             unkeyed,
         };
-        self.storage.turn(&turn).map_err(|e| e.to_string())
+        self.storage
+            .commit_turn(Box::new(turn), None)
+            .map_err(|e| e.to_string())
     }
 
     /// An act on a Message of `running` written: its queue read again, and

@@ -12,6 +12,24 @@ use xcore::{JourneyId, MessageId};
 #[must_use]
 pub fn of(running: &Running, record: &InstanceRecord) -> Option<WorkProcessInstance> {
     let instance: Instance = form::read(&record.body).ok()?;
+    Some(from_state(
+        running,
+        &instance,
+        record.instance,
+        record.ended,
+        record.updated_unix_nanos,
+    ))
+}
+
+/// A freshly committed turn already has its decoded state. Its batch
+/// members are not part of the operator's Instance summary.
+pub(super) fn from_state(
+    running: &Running,
+    instance: &Instance,
+    id: u128,
+    ended: bool,
+    updated: u64,
+) -> WorkProcessInstance {
     let state = instance.state();
     let (waits_for, until) = match &state {
         State::Waiting { message, until } => {
@@ -34,29 +52,27 @@ pub fn of(running: &Running, record: &InstanceRecord) -> Option<WorkProcessInsta
         .map_or_default(|journey| JourneyId::new(journey).to_string());
     // Failed and ended: an operator dismissed the Message that failed it.
     let word = match &state {
-        State::Failed { .. } if record.ended => DISMISSED,
+        State::Failed { .. } if ended => DISMISSED,
         _ => state.word(),
     };
     // Include the finishing turn's work: the stored state stopped when Storage
     // wrote it, which may be after the Message that started that turn.
     let stopped = match &state {
-        State::Completed | State::Failed { .. } => {
-            Some(saturated(i128::from(record.updated_unix_nanos)))
-        }
+        State::Completed | State::Failed { .. } => Some(saturated(i128::from(updated))),
         State::Running | State::Waiting { .. } => None,
     };
-    Some(WorkProcessInstance {
+    WorkProcessInstance {
         expected_completion_unix_nanos: instance
             .ended
             .is_none()
             .then(|| {
                 running
                     .flow
-                    .expected_completion(&instance, i128::from(record.updated_unix_nanos))
+                    .expected_completion(instance, i128::from(updated))
             })
             .flatten()
             .and_then(|at| i64::try_from(at).ok()),
-        instance: JourneyId::new(record.instance).to_string(),
+        instance: JourneyId::new(id).to_string(),
         state: word.to_string(),
         waits_for: waits_for.to_string(),
         until_unix_nanos: until,
@@ -85,10 +101,10 @@ pub fn of(running: &Running, record: &InstanceRecord) -> Option<WorkProcessInsta
             .collect(),
         earlier: instance.earlier,
         path: Vec::new(),
-        updated_unix_nanos: i64::try_from(record.updated_unix_nanos).unwrap_or(i64::MAX),
+        updated_unix_nanos: i64::try_from(updated).unwrap_or(i64::MAX),
         started_unix_nanos: saturated(instance.started_unix_nanos),
         stopped_unix_nanos: stopped,
-    })
+    }
 }
 
 /// A time in nanoseconds as a published record carries it.

@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 
 use observe::work_process_instance::InstanceKind;
 use observe::{WorkProcessInstance, WorkProcessInstances};
-use persist::storage::{Ask, InstanceWrite, Query};
+use persist::storage::{Ask, Query};
 use xcore::clock::nanos;
 use xcore::lock::Locked;
 
@@ -184,35 +184,31 @@ impl WorkStep {
         published
     }
 
-    /// The Instances `writes` wrote in a turn of `running` on this node,
-    /// kept as the node publishes them, the oldest let go of past
-    /// [`INSTANCE_WINDOW`]; one that failed reads its queue's failed
-    /// Messages again.
-    pub(super) fn seen(&self, running: &Running, writes: &[InstanceWrite]) {
+    /// Publish this node's Instance only when Storage accepted its turn.
+    pub(super) fn seen(
+        &self,
+        running: &Running,
+        id: u128,
+        ended: bool,
+        instance: &process::Instance,
+    ) {
         let Some(at) = self.place_of(running) else {
             return;
         };
-        let now = i64::try_from(self.clock.unix_timestamp_nanos()).unwrap_or(i64::MAX);
+        let mut described = described::from_state(running, instance, id, ended, 0);
+        described.updated_unix_nanos =
+            i64::try_from(self.clock.unix_timestamp_nanos()).unwrap_or(i64::MAX);
         let mut windows = self.windows.locked();
         let window = &mut windows[at];
-        for write in writes {
-            let Some(mut described) = described(running, &write.record) else {
-                continue;
-            };
-            if described.updated_unix_nanos == 0 {
-                described.updated_unix_nanos = now;
-            }
-            if described.state == "failed" {
-                window.failed = None;
-            }
-            // Its path is kept as last read and read again at the next
-            // publication: the turn moved it.
-            if let Some(known) = window.seen.get(&described.instance) {
-                described.path.clone_from(&known.path);
-            }
-            window.paths = None;
-            window.seen.insert(described.instance.clone(), described);
+        if described.state == "failed" {
+            window.failed = None;
         }
+        // Keep the last observed path until the next publication.
+        if let Some(known) = window.seen.get(&described.instance) {
+            described.path.clone_from(&known.path);
+        }
+        window.paths = None;
+        window.seen.insert(described.instance.clone(), described);
         while window.seen.len() > INSTANCE_WINDOW {
             let oldest = window
                 .seen

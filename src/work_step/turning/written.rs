@@ -43,7 +43,7 @@ impl Taking<'_> {
         (checkpoint, mut instance): (form::Checkpoint, Instance),
         ended: Option<&Outcome>,
         now: i128,
-    ) -> Turn {
+    ) -> super::Prepared {
         let queue = self.running.queue;
         let mut journey: Journey = work.journey;
         journey.current_work_process = Some(self.running.name.clone());
@@ -113,7 +113,7 @@ impl Taking<'_> {
         } else {
             (owned, Vec::new())
         };
-        Turn {
+        let turn = Box::new(Turn {
             hand_on,
             instances: vec![InstanceWrite {
                 life: Some(crate::work_step::lifecycle::of(
@@ -134,6 +134,12 @@ impl Taking<'_> {
             }],
             keys,
             unkeyed,
+        });
+        super::Prepared {
+            turn,
+            id: instance_id,
+            finished,
+            instance,
         }
     }
 

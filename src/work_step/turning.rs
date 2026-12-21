@@ -176,7 +176,12 @@ fn claimed(
         history: history::History::default(),
     };
     match taking.take(work) {
-        Ok(Some(turn)) => {
+        Ok(Some(Prepared {
+            turn,
+            instance,
+            id: instance_id,
+            finished,
+        })) => {
             let mut records = Vec::new();
             for stage in &taking.staged {
                 match stage.keep().and_then(|()| stage.inline()) {
@@ -184,11 +189,8 @@ fn claimed(
                     Err(why) => return Turned::Unwritten(why),
                 }
             }
-            let saved = if records.is_empty() {
-                runtime.storage.turn(&turn)
-            } else {
-                runtime.storage.turn_inline(&turn, records)
-            };
+            let inline = (!records.is_empty()).then_some(records);
+            let saved = runtime.storage.commit_turn(turn, inline);
             match saved {
                 Ok(true) => {
                     for stage in &taking.staged {
@@ -197,7 +199,7 @@ fn claimed(
                     for holding in &taking.published {
                         pickup.published(holding);
                     }
-                    step.seen(running, &turn.instances);
+                    step.seen(running, instance_id, finished, &instance);
                     Turned::Done
                 }
                 Ok(false) => release(
@@ -235,7 +237,14 @@ struct Taking<'a> {
     history: history::History,
 }
 
-type Taken = Result<Option<Turn>, (Box<ReceivedWork>, String)>;
+struct Prepared {
+    turn: Box<Turn>,
+    id: u128,
+    finished: bool,
+    instance: Instance,
+}
+
+type Taken = Result<Option<Prepared>, (Box<ReceivedWork>, String)>;
 
 impl Taking<'_> {
     /// The turn `work` takes, ready to write; `None` where its Instance
