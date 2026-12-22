@@ -1,0 +1,97 @@
+//! Optional Windows / Linux run. The SSH supervisor holds a private test
+//! folder across worker deaths. All Storage connections still use mutual TLS.
+use super::{Authority, ChildProcess, Pair, STARTED, TcpListener, configure, directory, say};
+use std::io::BufRead;
+use std::path::Path;
+use std::process::Command;
+
+pub(super) fn connect<'a>(
+    root: &'a Path,
+    authority: Authority,
+    witness: &str,
+    remote: usize,
+) -> Pair<'a> {
+    let host = std::env::var("XMIP_TEST_LINUX").expect("SSH destination");
+    let executable = std::env::var("XMIP_TEST_LEDGER").expect("Linux ledger test executable");
+    assert!(
+        executable.starts_with('/')
+            && executable
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"/_.-".contains(&b))
+    );
+    let mut local = ChildProcess::start("blackout-store", &root.join((1 - remote).to_string()));
+    local.send("127.0.0.1:0");
+    let here = local.heard("bound ", STARTED);
+    let listener = TcpListener::bind("127.0.0.1:0").expect("remote tunnel");
+    let there = listener.local_addr().expect("port").to_string();
+    let mut ssh = Command::new("ssh");
+    ssh.args([
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ExitOnForwardFailure=yes",
+        "-o",
+        "StrictHostKeyChecking=yes",
+    ]);
+    if let Some(key) = std::env::var_os("XMIP_TEST_IDENTITY") {
+        ssh.arg("-i").arg(key);
+    }
+    for endpoint in [here.as_str(), witness] {
+        ssh.arg("-R").arg(format!("{endpoint}:{endpoint}"));
+    }
+    ssh.arg("-L")
+        .arg(format!("{there}:{there}"))
+        .arg("--")
+        .arg(host)
+        .arg("XMIP_LEDGER_CHILD=blackout-host XMIP_LEDGER_PLACE=unused")
+        .arg(executable)
+        .args(["child", "--exact", "--nocapture", "--test-threads=1"]);
+    drop(listener);
+    let mut peer = ChildProcess::piped(&mut ssh);
+    assert_eq!(peer.heard("peer-os ", STARTED), "linux");
+    peer.send(&there);
+    assert_eq!(peer.heard("bound ", STARTED), there);
+    let (listed, mut stores) = if remote == 0 {
+        ([there, here], [peer, local])
+    } else {
+        ([here, there], [local, peer])
+    };
+    let mut endpoints = listed.to_vec();
+    endpoints.push(witness.to_owned());
+    for store in &mut stores {
+        configure(store, &endpoints, &authority, "storage");
+    }
+    Pair {
+        root,
+        authority,
+        listed,
+        stores,
+    }
+}
+
+/// Run on Linux in the same revision of the test program. Losing the SSH
+/// channel drops the worker and the test folder, including its private keys.
+pub(crate) fn host() {
+    let root = directory("cross-os-witness");
+    say(&format!("peer-os {}", std::env::consts::OS));
+    let mut store: Option<ChildProcess> = None;
+    for command in std::io::stdin().lock().lines() {
+        let command = command.expect("test supervisor");
+        if command == "crash" {
+            let child: ChildProcess = store.take().expect("running worker");
+            child.killed();
+            say("crashed linux");
+        } else if let Some(child) = &mut store {
+            child.send(&command);
+            if command == "status" {
+                say(&format!("state {}", child.heard("state ", STARTED)));
+            }
+        } else {
+            let mut child = ChildProcess::start("blackout-store", &root);
+            child.send(&command);
+            say(&format!("bound {}", child.heard("bound ", STARTED)));
+            store = Some(child);
+        }
+    }
+}

@@ -247,6 +247,7 @@ fn child() {
     };
     let place = PathBuf::from(place);
     match what.as_str() {
+        "blackout-host" => return blackout::mixed::host(),
         "blackout-store" => return blackout::storage(&place),
         "blackout-worker" => return blackout::worker(Route::Sequenced),
         "blackout-direct" => return blackout::worker(Route::Single),

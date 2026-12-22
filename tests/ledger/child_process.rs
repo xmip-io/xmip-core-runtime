@@ -35,10 +35,16 @@ pub(crate) struct ChildProcess {
 impl ChildProcess {
     /// This test program started again as a child doing `what` in `place`.
     pub(crate) fn start(what: &str, place: &Path) -> Self {
-        let mut process = Command::new(std::env::current_exe().expect("this program"))
+        let mut command = Command::new(std::env::current_exe().expect("this program"));
+        command
             .args(["child", "--exact", "--nocapture", "--test-threads=1"])
             .env(CHILD, what)
-            .env(PLACE, place)
+            .env(PLACE, place);
+        Self::piped(&mut command)
+    }
+
+    pub(super) fn piped(command: &mut Command) -> Self {
+        let mut process = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

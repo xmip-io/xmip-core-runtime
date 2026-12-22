@@ -89,6 +89,14 @@ impl Planned {
                         )
                         .map_err(|problem| did_not_open(problem.to_string()))?;
                         node.configure_cadence(tuning.cadence());
+                        if let Some(witness) = &serving.witness {
+                            node.require_witness(
+                                witness.address.as_str(),
+                                u128::from(witness.set.get()),
+                                &serving.identity,
+                            )
+                            .map_err(|problem| refused(problem.to_string()))?;
+                        }
                         let server =
                             StorageServer::several(&node, bound, &serving.identity, &serving.nodes)
                                 .map_err(|problem| refused(problem.to_string()))?;

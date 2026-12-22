@@ -1,0 +1,145 @@
+//! A dead writer, with an independent witness on the authenticated Storage plane.
+use super::super::{dead_message_queue::unmatched, test_node};
+use super::{
+    Authority, ChildProcess, Pair, Route, STARTED, StorageServer, TcpListener, client, configure,
+    direct_recovery, directory,
+};
+use std::time::{Duration, Instant};
+
+#[test]
+fn the_witness_admits_only_the_survivor_and_writes_need_both_disks() {
+    if std::env::var_os("XMIP_TEST_LINUX").is_some() {
+        for remote in [1, 0] {
+            exercise(Some(remote));
+        }
+    } else {
+        exercise(None);
+    }
+}
+
+fn exercise(remote: Option<usize>) {
+    let place = directory("witnessed");
+    let authority = Authority::new();
+    let witness = StorageServer::start(
+        test_node(&place.join("witness")),
+        TcpListener::bind("127.0.0.1:0").expect("witness listener"),
+        &authority.identity("storage"),
+        &["storage".into()],
+    )
+    .expect("independent witness");
+    let address = witness.address().to_string();
+    let mut pair = match remote {
+        Some(peer) => super::mixed::connect(&place, authority, &address, peer),
+        None => Pair::configured(&place, [0, 1], authority, Some(address.clone())),
+    };
+    let primary = pair.settled();
+    let survivor = 1 - primary;
+    let sender = pair.spawn("blackout-direct");
+    let expected = direct_recovery::interrupted_at(sender, Route::Single, false);
+    // No settle, drain or orderly handover between acknowledgement and death.
+    if remote.is_some() {
+        assert_eq!(primary, 0, "exercise both initial writer placements");
+    }
+    if remote == Some(primary) {
+        pair.stores[primary].send("crash");
+        assert_eq!(pair.stores[primary].heard("crashed ", STARTED), "linux");
+    } else {
+        let replacement = ChildProcess::start("blackout-store", &place.join(primary.to_string()));
+        std::mem::replace(&mut pair.stores[primary], replacement).killed();
+    }
+    let start = Instant::now();
+    loop {
+        pair.stores[survivor].send("status");
+        let state = pair.stores[survivor].heard("state ", STARTED);
+        if state.starts_with("primary ") {
+            break;
+        }
+        assert!(start.elapsed() < STARTED, "no takeover: {state}");
+        std::thread::sleep(STARTED / 500);
+    }
+    eprintln!(
+        "primary {primary}, Linux peer {remote:?}, takeover {:?}",
+        start.elapsed()
+    );
+    let only = client(
+        std::slice::from_ref(&pair.listed[survivor]),
+        &pair.authority.identity("node"),
+    );
+    let id = xcore::JourneyId::new(700);
+    assert!(
+        only.claim(id, "isolated", 3, Duration::from_secs(60))
+            .is_err(),
+        "one remaining disk cannot acknowledge a write"
+    );
+    let child = &mut pair.stores[primary];
+    child.send(&pair.listed[primary]);
+    assert_eq!(child.heard("bound ", STARTED), pair.listed[primary]);
+    let mut endpoints = pair.listed.to_vec();
+    endpoints.push(address);
+    configure(child, &endpoints, &pair.authority, "storage");
+    assert_eq!(pair.settled(), survivor, "the old writer must follow");
+    assert!(
+        only.claim(id, "restored", 4, Duration::from_secs(60))
+            .expect("claim")
+            .is_some()
+    );
+    direct_recovery::finish(|| pair.connect(), Route::Single, false, expected);
+    assert_eq!(unmatched(&pair.connect(), 1).len(), 1);
+    pair.blackout();
+    witness.stop();
+}
+
+#[test]
+fn losing_the_witness_fences_the_writer_until_arbitration_returns() {
+    let place = directory("without-witness");
+    let authority = Authority::new();
+    let identity = authority.identity("storage");
+    let serve = |listener| {
+        StorageServer::start(
+            test_node(&place.join("witness")),
+            listener,
+            &identity,
+            &["storage".into()],
+        )
+        .expect("witness")
+    };
+    let witness = serve(TcpListener::bind("127.0.0.1:0").expect("witness listener"));
+    let address = witness.address();
+    let mut pair = Pair::configured(&place, [0, 1], authority, Some(address.to_string()));
+    pair.settled();
+    let store = pair.connect();
+    let dead = unmatched(&store, 1);
+    witness.stop();
+    let start = Instant::now();
+    loop {
+        let states = pair.stores.each_mut().map(|child| {
+            child.send("status");
+            child.heard("state ", STARTED)
+        });
+        if states.iter().all(|s| !s.starts_with("primary ")) {
+            break;
+        }
+        assert!(
+            start.elapsed() < STARTED,
+            "unfenced after losing witness: {states:?}"
+        );
+        std::thread::sleep(STARTED / 500);
+    }
+    assert!(
+        store
+            .claim(xcore::JourneyId::new(701), "no-witness", 1, STARTED)
+            .is_err()
+    );
+    let restarted = serve(TcpListener::bind(address).expect("same witness"));
+    pair.settled();
+    let reconnected = pair.connect();
+    assert!(
+        reconnected
+            .claim(xcore::JourneyId::new(701), "reconnected", 2, STARTED)
+            .expect("recovered grant")
+            .is_some()
+    );
+    assert!(reconnected.read_message(dead[0]).expect("read").is_some());
+    pair.blackout();
+    restarted.stop();
+}

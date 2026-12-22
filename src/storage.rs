@@ -132,6 +132,7 @@ impl std::fmt::Debug for Planned {
 /// amendment 2026-12-06).
 pub struct Serving {
     pub listen: String,
+    pub witness: Option<configure::storage::WitnessConfiguration>,
     pub identity: tls::Identity,
     pub listed: Vec<String>,
     pub nodes: Vec<String>,
@@ -280,6 +281,7 @@ pub fn plan(
         }
         (Some(address), _) => Some(Serving {
             listen: address.clone(),
+            witness: document.storage.witness.clone(),
             identity: presented().map_err(refused_all)?,
             listed,
             nodes: document.service.cluster_nodes(),

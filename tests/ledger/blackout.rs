@@ -1,7 +1,9 @@
 //! Blackout on loopback. Each Storage node has its own process, disk
 //! databases, platform key store and TLS identity. Only the test supervisor
 //! survives. Never ask a primary for a graceful handover.
+pub(super) mod mixed;
 mod reconcile;
+mod witnessed;
 
 use persist::Engine;
 use persist::storage::standby::Timings;
@@ -61,7 +63,8 @@ pub(super) fn storage(place: &Path) {
         "bound {}",
         listener.local_addr().expect("address")
     ));
-    let listed = addresses();
+    let mut listed = addresses();
+    let witness = (listed.len() == 3).then(|| listed.remove(2));
     let identity = identity();
     std::fs::create_dir_all(place).expect("node directory");
     let engines: [Arc<dyn Engine>; 3] = [
@@ -87,6 +90,10 @@ pub(super) fn storage(place: &Path) {
         timings,
     )
     .expect("storage");
+    if let Some(address) = witness {
+        node.require_witness(&address, 17, &identity)
+            .expect("witness");
+    }
     let allowed = ["storage".into(), "node".into()];
     let _server = StorageServer::several(&node, listener, &identity, &allowed).expect("server");
     node.start(Duration::from_secs(5)).expect("started");
@@ -131,15 +138,25 @@ impl<'a> Pair<'a> {
     }
 
     fn from_disks(root: &'a Path, disks: [usize; 2]) -> Self {
-        let authority = Authority::new();
+        Self::configured(root, disks, Authority::new(), None)
+    }
+
+    fn configured(
+        root: &'a Path,
+        disks: [usize; 2],
+        authority: Authority,
+        witness: Option<String>,
+    ) -> Self {
         let mut stores =
             disks.map(|i| ChildProcess::start("blackout-store", &root.join(i.to_string())));
         let listed = stores.each_mut().map(|child| {
             child.send("127.0.0.1:0");
             child.heard("bound ", STARTED)
         });
+        let mut endpoints = listed.to_vec();
+        endpoints.extend(witness);
         for child in &mut stores {
-            configure(child, &listed, &authority, "storage");
+            configure(child, &endpoints, &authority, "storage");
         }
         Self {
             root,
