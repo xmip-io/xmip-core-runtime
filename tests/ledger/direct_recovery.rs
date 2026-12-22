@@ -37,7 +37,7 @@ impl Route {
         }
     }
 
-    fn sending(self, at: String, first: FarEnd, second: FarEnd) -> Sender {
+    pub(super) fn sending(self, at: String, first: FarEnd, second: FarEnd) -> Sender {
         if self == Self::Single {
             return sender(at, first, out(|_| {}));
         }

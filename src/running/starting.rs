@@ -132,8 +132,8 @@ impl Running {
         let handed = (gates, (guards, process), guard, data.as_path());
         let (receiving, sends) = opened(&tree, &linked, handed, (&storage, own), &clock)?;
         let scope = publication::location(&tree.service.cluster_name, &tree.service.node_name);
-        let routes = routes(&receiving, &tree);
-        let configured = routes.then(|| {
+        let deployment = super::deployment::started(&scope, &tree, &bindings);
+        let configured = routes(&receiving, &tree).then(|| {
             ConfiguredSubscription::of(&applications, &files)
                 .into_iter()
                 .map(|one| one.with_bindings(&bindings))
@@ -206,6 +206,7 @@ impl Running {
         Ok(Self {
             budget,
             node_capabilities,
+            deployment,
             short_name: tree.service.short_name,
             cluster: tree.service.cluster_name,
             publisher_started_ns: u64::try_from(clock.unix_timestamp_nanos()).unwrap_or_default(),

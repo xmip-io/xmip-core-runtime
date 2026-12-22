@@ -67,7 +67,7 @@ fn taken_up(storage: &Arc<dyn XmipStorage>, subscriptions: &[Subscription]) -> A
 
 /// Carry `count` invoices nothing matches through the receive path: the
 /// Messages they became.
-fn unmatched(storage: &Arc<dyn XmipStorage>, count: u32) -> Vec<MessageId> {
+pub(super) fn unmatched(storage: &Arc<dyn XmipStorage>, count: u32) -> Vec<MessageId> {
     on_runtime_with(storage, CHUNK, &[elsewhere()], |runtime, pickup, gate| {
         (0..count)
             .map(|number| {

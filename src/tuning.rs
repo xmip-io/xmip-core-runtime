@@ -43,8 +43,8 @@
 //! exhausted_share = 90                        # observe's pressure::EXHAUSTED_SHARE
 //! storage_timeout = "5s"                      # persist's client::TIMEOUT
 //! storage_pass_over = "5s"                    # persist's client::PASS_OVER
-//! storage_beat = "100ms"                      # persist's standby::BEAT
-//! storage_silence = "1s"                      # persist's standby::SILENCE
+//! storage_beat = "100ms"                      # optional, otherwise measured
+//! storage_silence = "1s"                      # optional, otherwise measured
 //! storage_kept = 67108864                     # persist's standby::KEPT
 //! storage_wait = "1m"                         # persist's storage::HOLD
 //! storage_unwaited = 16384                    # persist's storage::UNWAITED
@@ -136,8 +136,8 @@ pub struct Tuning {
     pub exhausted_share: usize,
     pub storage_timeout: Duration,
     pub storage_pass_over: Duration,
-    pub storage_beat: Duration,
-    pub storage_silence: Duration,
+    pub storage_beat: Option<Duration>,
+    pub storage_silence: Option<Duration>,
     pub storage_kept: usize,
     pub storage_wait: Duration,
     pub storage_unwaited: usize,
@@ -183,15 +183,15 @@ impl Tuning {
     /// Every key the declaration refuses, and every duration not above
     /// nothing or above [`LONGEST`], one sentence each.
     pub fn read(table: &LocationSettings) -> Result<Self, Vec<String>> {
-        let read = TUNING
-            .read(Applies::Both, &favor::favored(table.given()))
-            .map_err(|refused| {
-                refused
-                    .0
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-            })?;
+        let given = favor::favored(table.given());
+        let supplied = |key: &str| given.iter().any(|(name, _)| name == key);
+        let read = TUNING.read(Applies::Both, &given).map_err(|refused| {
+            refused
+                .0
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        })?;
         let count = |name| usize::try_from(read.integer(name)).unwrap_or(1);
         let mut problems = Vec::new();
         let mut duration = |name| {
@@ -238,8 +238,8 @@ impl Tuning {
             exhausted_share: count("exhausted_share"),
             storage_timeout: duration("storage_timeout"),
             storage_pass_over: duration("storage_pass_over"),
-            storage_beat: duration("storage_beat"),
-            storage_silence: duration("storage_silence"),
+            storage_beat: supplied("storage_beat").then(|| duration("storage_beat")),
+            storage_silence: supplied("storage_silence").then(|| duration("storage_silence")),
             storage_kept: count("storage_kept"),
             storage_wait: duration("storage_wait"),
             storage_unwaited: count("storage_unwaited"),
@@ -408,7 +408,7 @@ mod tests {
                 tuning.storage_silence,
                 tuning.storage_kept
             ),
-            (standby::BEAT, standby::SILENCE, standby::KEPT)
+            (None, None, standby::KEPT)
         );
         assert_eq!(tuning.storage_wait, persist::storage::HOLD);
         assert_eq!(tuning.storage_unwaited, persist::storage::UNWAITED);
@@ -717,5 +717,28 @@ mod tests {
             let said = node(&refused, second).expect_err(out).join("\n");
             assert!(said.contains("storage_writer_kept"), "{out}: {said}");
         }
+    }
+
+    #[test]
+    fn storage_overrides_are_independent_even_at_the_old_defaults() {
+        let ms = Duration::from_millis;
+        let intervals = |settings| {
+            let value = read(settings).expect("valid tuning").storage();
+            (value.beat, value.silence)
+        };
+        assert_eq!(intervals("storage_timeout = \"2s\""), (ms(40), ms(400)));
+        assert_eq!(
+            intervals("storage_timeout = \"2s\"\nstorage_beat = \"100ms\""),
+            (ms(100), ms(1000))
+        );
+        assert_eq!(
+            intervals("storage_timeout = \"2s\"\nstorage_silence = \"1s\""),
+            (ms(40), ms(1000))
+        );
+        assert_eq!(
+            intervals("storage_beat = \"50ms\"\nstorage_silence = \"700ms\""),
+            (ms(50), ms(700))
+        );
+        assert!(read("storage_beat = \"0ms\"").is_err());
     }
 }

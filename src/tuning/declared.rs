@@ -8,7 +8,7 @@ use xcluster::timing;
 use xcore::settings::Settings;
 
 use super::favor::FAVORS;
-use super::row::{choice, count, duration, optional};
+use super::row::{choice, count, duration, measured, optional};
 use crate::act_watch::OPERATE_ACT;
 use crate::budget::{
     LARGE_CHUNKS_PER_THREAD, LARGE_THREADS, NODE_RECEIVE_THREADS_PER_HARDWARE_THREAD,
@@ -220,15 +220,13 @@ pub const TUNING: &Settings = &Settings {
             client::PASS_OVER,
             "How long a Storage node that did not answer is asked only after the rest.",
         ),
-        duration(
+        measured(
             "storage_beat",
-            standby::BEAT,
-            "How often a primary Storage node says it is there to an idle standby.",
+            "Override the idle heartbeat interval calculated from Storage peer round trips.",
         ),
-        duration(
+        measured(
             "storage_silence",
-            standby::SILENCE,
-            "How long a Storage node waits to hear from another, how often a primary asks the \
+            "Override the measured wait for a Storage peer, how often a primary asks the \
              others what they are, and the least time between two rounds of asking them again \
              for a node's certificate none presented.",
         ),

@@ -24,6 +24,17 @@ pub(super) const fn duration(
     }
 }
 
+/// A duration calculated from peer measurements unless explicitly set.
+pub(super) const fn measured(name: &'static str, meaning: &'static str) -> Setting {
+    Setting {
+        name,
+        kind: Kind::Duration,
+        presence: Presence::Optional,
+        meaning,
+        applies: Applies::Both,
+    }
+}
+
 /// A count either direction reads, from `minimum` to `maximum`, its default
 /// the constant beside the code it bounds.
 pub(super) const fn count(

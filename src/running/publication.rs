@@ -163,7 +163,7 @@ impl Running {
         let now = now_unix_nanos();
         let node = self.location();
         let failures = self.tally.failures();
-        let mut snapshot = Snapshot::new();
+        let mut snapshot = self.deployed(now);
         let mut record = |scope: String, health: Health, evidence: String| {
             let (health, evidence) = self.pause.over(&scope, (health, evidence));
             snapshot.record_health(HealthRecord {

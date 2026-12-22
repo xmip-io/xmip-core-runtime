@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::Instant;
 
 use message::Message;
 use persist::storage::XmipStorage;
@@ -12,9 +13,11 @@ use xmip_core_runtime::split::Split;
 use xmip_core_runtime::work_step::{Thrown, Turned, WORK_LEASE, WorkUnits, turn_due};
 
 use super::child_process::{ChildProcess, held_until_killed};
+use super::sending::until;
 use super::work_design::{compiled, published_to, running_as, sending_nothing};
 use super::work_in_parts::{carried, in_parts, running, working, working_as};
 use super::work_instances::{history, the_instance, value};
+use super::work_turning::turning;
 use super::{STARTED, directory, say, test_node, test_node_at};
 
 struct Interrupted;
@@ -110,7 +113,12 @@ fn the_due_timer_survives_a_crash_and_the_failure_remains_until_an_operator_acts
     let restarted = test_node(&place);
     working(&restarted, running("PT0S", &broken), |on| {
         assert_eq!(history(&the_instance(on.0)), ["started"]);
-        assert_eq!(turn_due(on.0, on.1).len(), 1);
+        turning(on.0, on.1, || {
+            until(
+                || the_instance(on.0).state == "failed",
+                "restored deadline fires",
+            );
+        });
         let overdue = the_instance(on.0);
         assert_eq!(overdue.failed_by, id);
         assert_eq!(overdue.code, "overdue");
@@ -169,17 +177,20 @@ fn a_replacement_worker_finishes_an_interrupted_correlated_order_once() {
         );
 
         // The interrupted delivery is already queued. Do not send it again.
-        let turns = turn_due(runtime, pickup);
-        assert!(matches!(turns.as_slice(), [Turned::Done]), "{turns:?}");
-        let after = the_instance(runtime);
-        assert_eq!(after.instance, id);
-        assert_eq!(value(&after, "Delivered"), Some("1"));
-        assert_eq!(history(&after), ["started", "arrived", "made"]);
-        carried((runtime, pickup, gate), "A-1001", 2);
-        assert!(matches!(
-            turn_due(runtime, pickup).as_slice(),
-            [Turned::Done]
-        ));
+        turning(runtime, pickup, || {
+            until(
+                || value(&the_instance(runtime), "Delivered") == Some("1"),
+                "startup dispatch reclaims the interrupted delivery",
+            );
+            let after = the_instance(runtime);
+            assert_eq!(after.instance, id);
+            assert_eq!(history(&after), ["started", "arrived", "made"]);
+            carried((runtime, pickup, gate), "A-1001", 2);
+            until(
+                || the_instance(runtime).state == "completed",
+                "the recovered instance accepts its next delivery",
+            );
+        });
         let done = the_instance(runtime);
         assert_eq!(done.instance, id);
         assert_eq!(done.state, "completed");
@@ -213,4 +224,43 @@ fn a_replacement_worker_finishes_an_interrupted_correlated_order_once() {
         },
     );
     assert_eq!(published_to(&restarted, "Out").len(), 1);
+}
+
+/// Start while the dead worker still owns its claim. No clock jump, fresh
+/// delivery, Resume or manual turn is allowed to wake the replacement.
+#[test]
+fn an_early_restart_reclaims_the_work_when_the_real_lease_expires() {
+    let place = directory("work-early-restart");
+    let child = ChildProcess::start("work-interrupted", &place);
+    let id = child.heard("instance ", STARTED);
+    child.heard("inside-check", STARTED);
+    child.killed();
+
+    let storage = test_node(&place);
+    let mut sender = sending_nothing();
+    sender.node = executor(1);
+    let flow = running("PT1H", &Arc::new(AtomicBool::new(false)));
+    working_as(&storage, flow, sender, |(runtime, pickup, _)| {
+        turning(runtime, pickup, || {
+            until(|| runtime.work.scans() > 0, "first startup scan");
+            let waiting = the_instance(runtime);
+            assert_eq!(waiting.instance, id);
+            assert_eq!(value(&waiting, "Delivered"), Some("0"));
+            let deadline = Instant::now() + WORK_LEASE + super::sending::PATIENCE;
+            loop {
+                let current = the_instance(runtime);
+                assert_eq!(current.instance, id);
+                if value(&current, "Delivered") == Some("1") {
+                    assert_eq!(history(&current), ["started", "arrived", "made"]);
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "stalled after lease: {:?}",
+                    history(&current)
+                );
+                std::thread::sleep(WORK_LEASE / 100);
+            }
+        });
+    });
 }

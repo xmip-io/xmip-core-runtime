@@ -51,6 +51,7 @@ use crate::storage::Reached;
 
 pub mod activation;
 pub(crate) mod certificate_standing;
+mod deployment;
 mod gathering;
 mod lifecycle;
 mod operate;
@@ -96,6 +97,7 @@ pub struct Running {
     /// (ADR-0045; ADR-0056, amendment 2026-11-24).
     node_capabilities: Vec<String>,
     capabilities: CapabilityRegistry,
+    deployment: observe::publication::Deployment,
     host_services: Vec<HostService>,
     /// Each Location it started: its stage, where it is published beneath
     /// its node by kind and name (`ExecutionTree::scoped`), its

@@ -300,6 +300,12 @@ impl Installation for Composed {
         self.crossings_data().firewall.as_ref()
     }
 
+    fn deployments(&self) -> &[observe::publication::Deployment] {
+        self.published
+            .as_ref()
+            .map_or(&[], |data| data.deployments.as_slice())
+    }
+
     fn attempted(&self) -> Option<&[observe::Crossing]> {
         self.published
             .as_ref()

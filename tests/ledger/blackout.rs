@@ -1,6 +1,8 @@
 //! Blackout on loopback. Each Storage node has its own process, disk
 //! databases, platform key store and TLS identity. Only the test supervisor
 //! survives. Never ask a primary for a graceful handover.
+mod reconcile;
+
 use persist::Engine;
 use persist::storage::standby::Timings;
 use persist::storage::{
@@ -89,7 +91,13 @@ pub(super) fn storage(place: &Path) {
     let _server = StorageServer::several(&node, listener, &identity, &allowed).expect("server");
     node.start(Duration::from_secs(5)).expect("started");
     for request in std::io::stdin().lines() {
-        assert_eq!(request.expect("pipe"), "status");
+        let command = request.expect("pipe");
+        if command == "handover" {
+            node.stop();
+            say("stopped orderly");
+            continue;
+        }
+        assert_eq!(command, "status");
         let s = node.standing();
         let role = if s.primary {
             "primary"
@@ -282,8 +290,9 @@ fn waiting_instance(storage: &Arc<dyn XmipStorage>) -> observe::WorkProcessInsta
 
 #[test]
 fn a_waiting_instance_and_a_direct_stream_survive_the_same_blackout() {
+    use super::sending::until;
     use super::work_design::{carried, published, working};
-    use xmip_core_runtime::work_step::{Turned, turn_due};
+    use super::work_turning::turning;
     let place = directory("blackout-waiting");
     let mut pair = Pair::open(&place);
     pair.settled();
@@ -291,6 +300,13 @@ fn a_waiting_instance_and_a_direct_stream_survive_the_same_blackout() {
     work.heard("waiting", STARTED);
     let before = waiting_instance(&pair.connect());
     assert_eq!(before.state, "waiting");
+    // All remaining input is acknowledged before the outage. No arrival
+    // on the restarted node can accidentally wake a stalled dispatcher.
+    working(&pair.connect(), |runtime, pickup, gate| {
+        for n in 2..4 {
+            carried(runtime, pickup, gate, "A", n);
+        }
+    });
     let sender = pair.spawn("blackout-direct");
     let expected = direct_recovery::pending(&sender, Route::Single, false);
     pair.settled();
@@ -307,12 +323,23 @@ fn a_waiting_instance_and_a_direct_stream_survive_the_same_blackout() {
     assert_eq!(after.state, before.state);
     assert_eq!(after.correlations, before.correlations);
     assert_eq!(after.history, before.history);
-    working(&storage, |runtime, pickup, gate| {
-        for n in 2..4 {
-            carried(runtime, pickup, gate, "A", n);
-            let turns = turn_due(runtime, pickup);
-            assert!(matches!(turns.as_slice(), [Turned::Done]), "{turns:?}");
-        }
+    working(&storage, |runtime, pickup, _| {
+        turning(runtime, pickup, || {
+            until(
+                || {
+                    runtime
+                        .work
+                        .instances("Batches", 1)
+                        .expect("instances")
+                        .instances
+                        .iter()
+                        .any(|entry| {
+                            entry.instance == before.instance && entry.state == "completed"
+                        })
+                },
+                "startup dispatch finishes the persisted Batch without another arrival",
+            );
+        });
     });
     let done = waiting_instance(&storage);
     assert_eq!(done.instance, before.instance);

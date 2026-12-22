@@ -88,6 +88,7 @@ impl Planned {
                             timings,
                         )
                         .map_err(|problem| did_not_open(problem.to_string()))?;
+                        node.configure_cadence(tuning.cadence());
                         let server =
                             StorageServer::several(&node, bound, &serving.identity, &serving.nodes)
                                 .map_err(|problem| refused(problem.to_string()))?;

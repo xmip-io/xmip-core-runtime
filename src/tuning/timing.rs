@@ -1,6 +1,6 @@
 //! Translate configuration into sync, network and Storage timing policies.
 use super::Tuning;
-use persist::storage::standby::Timings;
+use persist::storage::standby::{Cadence, Timings};
 use xcluster::Timing;
 
 impl Tuning {
@@ -33,15 +33,24 @@ impl Tuning {
         }
     }
 
+    /// Storage peer intervals explicitly set in the node or cluster.
+    pub(crate) const fn cadence(&self) -> Cadence {
+        Cadence {
+            beat: self.storage_beat,
+            silence: self.storage_silence,
+        }
+    }
+
     /// What bounds a node's dealings with Storage nodes, and a Storage
     /// node's with the others, what it keeps of their waits and of the
     /// records it writes as their primary among them
     /// (`persist::storage::standby`).
     #[must_use]
-    pub const fn storage(&self) -> Timings {
+    pub fn storage(&self) -> Timings {
+        let (beat, silence) = self.cadence().initial(self.storage_timeout);
         Timings {
-            beat: self.storage_beat,
-            silence: self.storage_silence,
+            beat,
+            silence,
             timeout: self.storage_timeout,
             pass_over: self.storage_pass_over,
             kept: self.storage_kept,
