@@ -153,6 +153,7 @@ mod send_group;
 mod send_killed;
 mod send_raced;
 mod send_reads;
+mod send_receipt;
 mod send_streamed;
 mod send_waiting;
 mod sending;

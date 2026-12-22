@@ -109,8 +109,12 @@ pub(super) fn verify(storage: Arc<dyn XmipStorage>, failover: impl FnOnce()) {
             let mut actual = records.locked();
             actual.sort_unstable();
             expected.sort_unstable();
+            assert!(
+                expected.windows(2).all(|pair| pair[0].0 != pair[1].0),
+                "reused Journey ID"
+            );
             let attempts = actual.len();
-            actual.dedup();
+            let repeats = actual.windows(2).filter(|pair| pair[0] == pair[1]).count();
             let extra = actual
                 .iter()
                 .filter(|row| expected.binary_search(row).is_err())
@@ -121,11 +125,12 @@ pub(super) fn verify(storage: Arc<dyn XmipStorage>, failover: impl FnOnce()) {
                 .count();
             eprintln!(
                 "{attempts} sends, {} repeat keys, {extra} unexpected, {lost} missing",
-                attempts - actual.len()
+                repeats
             );
             assert_eq!(lost, 0, "missing acknowledged Journeys");
             assert_eq!(extra, 0, "unexpected Journey or payload");
-            assert_eq!(actual.len(), ids.len(), "reused Journey ID");
+            assert_eq!(repeats, 0, "confirmed Stream sent again");
+            assert_eq!(*actual, expected);
             eprintln!("{} receipts reconciled", ids.len());
         });
         active.recv_timeout(STARTED).expect("sustained input");

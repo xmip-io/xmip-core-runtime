@@ -61,8 +61,8 @@ pub enum Ended {
     /// given back, and it waits in its queue until the Stream ahead of it
     /// has ended and a scan takes it up.
     Behind,
-    /// Xmip Storage did not take the hand-on, in words: the claim lapses,
-    /// and the Message is sent again — at least once, never lost.
+    /// Storage did not confirm the hand-on. On reclaim this live sender
+    /// retries only completion where the destination confirmed the Stream.
     Unwritten(String),
 }
 
@@ -101,6 +101,7 @@ pub fn send(runtime: &Runtime<'_>, departure: &mut Departure) -> Ended {
         Err(why) => return Ended::Unwritten(why),
     };
     step.heads_here(departure, next);
+    let version = super::receipt::Version::of(departure);
     let Departure {
         work,
         facts,
@@ -134,11 +135,23 @@ pub fn send(runtime: &Runtime<'_>, departure: &mut Departure) -> Ended {
         })
     };
     let sending = Instant::now();
-    let retry = progress.tries != 0;
-    let departed = depart_to(runtime, work, facts, to, (progress, &owned, &kept));
-    if retry {
-        step.retried(to.name(), &departed);
-    }
+    let confirmed = step.receipt(id, version);
+    let replay = confirmed.is_some();
+    let departed = if let Some((accepted, outcomes)) = confirmed {
+        if kept().is_err() || !owned() {
+            return Ended::Untried;
+        }
+        *progress = accepted;
+        progress.fence = claim.fence;
+        outcomes
+    } else {
+        let retry = progress.tries != 0;
+        let outcomes = depart_to(runtime, work, facts, to, (progress, &owned, &kept));
+        if retry {
+            step.retried(to.name(), &outcomes);
+        }
+        outcomes
+    };
     let durable_took = waited.get();
     if let Some(took) = durable_took {
         steps.set(Step::Durable, took);
@@ -151,6 +164,7 @@ pub fn send(runtime: &Runtime<'_>, departure: &mut Departure) -> Ended {
     );
     let sent = departed.iter().any(Departed::sent);
     if step.is_lost(id) {
+        step.remember(id, version, progress, &departed);
         return Ended::Lost(departed);
     }
     if departed.is_empty() && progress.waiting() {
@@ -180,6 +194,11 @@ pub fn send(runtime: &Runtime<'_>, departure: &mut Departure) -> Ended {
     let handed = written(runtime, departure, state, outcome, kept);
     drop(entered);
     departure.steps.set(Step::HandOn, handing.elapsed());
+    if !matches!(handed, Ok(Some(_))) {
+        step.remember(id, version, &departure.progress, &departed);
+    } else if replay {
+        step.forget(id, version);
+    }
     match handed {
         // Sent, its far end has it, and handed on: Xmip's own share of its
         // Message is read now (`Departure::measured`).

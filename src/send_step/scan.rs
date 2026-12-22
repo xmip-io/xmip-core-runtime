@@ -71,6 +71,7 @@ pub(super) fn scan(
     if !read {
         return found;
     }
+    runtime.send.reconcile_receipt();
     let mut waits = Due::of(to.name());
     // Its read, from now, and from as a wake's wait was asked where it reads
     // the page that wake brought: what this node settles after that it

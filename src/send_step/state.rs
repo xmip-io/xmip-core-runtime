@@ -21,6 +21,7 @@ pub(super) struct Ahead {
 
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) receipts: super::receipt::Receipts,
     /// Claimed and ready to send.
     pub(super) handed: VecDeque<Departure>,
     /// By queue, when its earliest retry is due and how many wait for one,

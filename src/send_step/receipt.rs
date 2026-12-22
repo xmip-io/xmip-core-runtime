@@ -1,0 +1,121 @@
+//! A live sender can repeat the Ledger write without repeating an accepted
+//! Stream. The receipt is local evidence only. A replacement sender still
+//! needs the destination to deduplicate by Journey ID (ADR-0018).
+
+use std::collections::BTreeMap;
+use std::ops::Bound::{Excluded, Unbounded};
+
+use journey::Journey;
+use xcore::{ExecutionId, JourneyId, MessageId};
+
+use super::{Departure, SendStep};
+use crate::departure::{Departed, Progress};
+
+/// A Resume or a new Message on the same Journey must never inherit a receipt.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Version {
+    message: MessageId,
+    last: Option<ExecutionId>,
+    queue: u128,
+}
+
+impl Version {
+    pub(super) fn of(departure: &Departure) -> Self {
+        Self {
+            message: departure.work.message.message_id(),
+            last: last(&departure.work.journey),
+            queue: departure.queue,
+        }
+    }
+}
+
+fn last(journey: &Journey) -> Option<ExecutionId> {
+    journey.entries().last().map(|entry| entry.execution_id)
+}
+
+struct Receipt {
+    version: Version,
+    progress: Progress,
+    departed: Vec<Departed>,
+}
+
+#[derive(Default)]
+pub(super) struct Receipts {
+    pending: BTreeMap<JourneyId, Receipt>,
+    checked: Option<JourneyId>,
+}
+
+impl Receipts {
+    fn next(&mut self) -> Option<(JourneyId, Version)> {
+        let start = self.checked.map_or(Unbounded, Excluded);
+        let (&id, receipt) = self
+            .pending
+            .range((start, Unbounded))
+            .next()
+            .or_else(|| self.pending.first_key_value())?;
+        self.checked = Some(id);
+        Some((id, receipt.version))
+    }
+}
+
+impl SendStep {
+    pub(super) fn receipt(
+        &self,
+        id: JourneyId,
+        version: Version,
+    ) -> Option<(Progress, Vec<Departed>)> {
+        let state = self.lock();
+        let receipt = state.receipts.pending.get(&id)?;
+        (receipt.version == version).then(|| (receipt.progress.clone(), receipt.departed.clone()))
+    }
+
+    pub(super) fn remember(
+        &self,
+        id: JourneyId,
+        version: Version,
+        progress: &Progress,
+        departed: &[Departed],
+    ) {
+        if progress.sent {
+            let receipt = Receipt {
+                version,
+                progress: progress.clone(),
+                departed: departed.to_vec(),
+            };
+            self.lock().receipts.pending.insert(id, receipt);
+        }
+    }
+
+    pub(super) fn forget(&self, id: JourneyId, version: Version) {
+        let mut state = self.lock();
+        let pending = &mut state.receipts.pending;
+        if pending
+            .get(&id)
+            .is_some_and(|receipt| receipt.version == version)
+        {
+            pending.remove(&id);
+        }
+    }
+
+    /// A lost reply can hide a committed completion. Another node can also
+    /// finish it. Check one outstanding receipt per queue read, outside the
+    /// lock, so neither case accumulates receipts for already retired work.
+    pub(super) fn reconcile_receipt(&self) {
+        let next = self.lock().receipts.next();
+        let Some((id, version)) = next else {
+            return;
+        };
+        let Ok(record) = self.storage.read_journey(id) else {
+            return;
+        };
+        if let Some(record) = record {
+            let Ok(journey) = Journey::from_record(&record.body) else {
+                return;
+            };
+            if last(&journey) == version.last {
+                return;
+            }
+        }
+        self.forget(id, version);
+    }
+}

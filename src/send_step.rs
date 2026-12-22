@@ -154,6 +154,7 @@ mod message_act;
 mod pass;
 mod paused;
 mod reading;
+mod receipt;
 mod registered;
 mod renewal;
 mod retries;
