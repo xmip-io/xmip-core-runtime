@@ -37,6 +37,13 @@ impl Planned {
         let refused = |problem: String| Refusal::at(StartupPhase::AcceptWork, vec![problem]);
         let timings = tuning.storage();
         let (storage, behind, serving) = match self {
+            Self::Arbitrating { local, application } => {
+                let local = local.open(linked, tuning)?;
+                let reached = application.open(linked, tuning)?;
+                *reached.serving.lock().expect("new listener") =
+                    local.serving.lock().expect("new listener").take();
+                return Ok(reached);
+            }
             Self::Given(storage) => (storage, Behind::Given, None),
             Self::Reaching { listed, identity } => {
                 let client =

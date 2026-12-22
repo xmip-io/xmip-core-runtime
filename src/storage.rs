@@ -44,6 +44,7 @@
 //! probe a node's configuration by (`crate::report`; ADR-0072, amendment
 //! 2026-11-10).
 
+mod arbitration;
 mod opened;
 mod reached;
 
@@ -87,6 +88,11 @@ pub const ADMINISTRATION: &str = "xmip-core-persist-sqlite";
 /// What a node will reach Xmip Storage through, once phase 3 has held it
 /// to what the program linked.
 pub enum Planned {
+    /// A local arbitration database and a separate client for application traffic.
+    Arbitrating {
+        local: Box<Self>,
+        application: Box<Self>,
+    },
     /// The program's own.
     Given(Arc<dyn XmipStorage>),
     /// The node's own Storage node, each data domain's database at its
@@ -109,6 +115,7 @@ pub enum Planned {
 impl std::fmt::Debug for Planned {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Arbitrating { .. } => f.debug_struct("Arbitrating").finish_non_exhaustive(),
             Self::Given(_) => f.debug_tuple("Given").finish_non_exhaustive(),
             Self::Kept {
                 places, serving, ..
@@ -177,7 +184,11 @@ pub type Kept = [(&'static str, Result<Keeping, String>); 3];
 /// lists no Storage node, in words naming both.
 pub fn keeping(document: &XmipConfigurationDocument) -> Result<Kept, String> {
     let roles = NodeRole::declared(document.roles.as_deref().unwrap_or(""))?;
-    let stores = roles.contains(&NodeRole::Storage);
+    let witness = roles.contains(&NodeRole::Witness);
+    if witness && (roles.contains(&NodeRole::Storage) || document.storage.listen.is_none()) {
+        return Err("a witness requires a listener independent of the Storage replicas".into());
+    }
+    let stores = (witness && roles.len() == 1) || roles.contains(&NodeRole::Storage);
     if !stores && document.storage.nodes.is_empty() {
         return Err(
             "this node does not declare the storage role and [storage] nodes lists no \
@@ -268,6 +279,17 @@ pub fn plan(
     let refused_all = |problems| Refusal::at(StartupPhase::ValidateStartup, problems);
     if kept.iter().all(|(_, kept)| *kept == Ok(Keeping::Listed)) {
         let identity = presented().map_err(refused_all)?;
+        let roles = NodeRole::declared(document.roles.as_deref().unwrap_or("")).map_err(refused)?;
+        if roles.contains(&NodeRole::Witness) {
+            return arbitration::plan(
+                document,
+                file,
+                linked,
+                listed,
+                identity,
+                presented().map_err(refused_all)?,
+            );
+        }
         return Ok(Planned::Reaching { listed, identity });
     }
     let serving = match (&document.storage.listen, listed.is_empty()) {
@@ -803,6 +825,56 @@ mod tests {
             let second = open(1);
             (first.join().expect("the first Storage node opened"), second)
         })
+    }
+
+    #[test]
+    fn the_witness_listener_keeps_grants_apart_from_application_traffic() {
+        let authority = crate::fixture::Authority::new();
+        let directory = authority.directory.to_path_buf();
+        certified(&authority, 3);
+        let listed = [net::fixture::unheld().to_string()];
+        let at = net::fixture::unheld().to_string();
+        let (data, path) = reaching_node(&directory, (0, "storage"), &listed, Some(&listed[0]));
+        let store = opened(&data, &path);
+        let (mixed, path) = reaching_node(&directory, (1, "receiving,witness"), &listed, Some(&at));
+        let mixed = opened(&mixed, &path);
+        assert_eq!(mixed.serving().expect("grant listener").to_string(), at);
+        let (reader, path) = reaching_node(&directory, (2, "sending"), &[at], None);
+        let claims = opened(&reader, &path);
+        let record = persist::storage::JourneyRecord {
+            journey: xcore::JourneyId::new(7),
+            body: b"only on application storage".to_vec(),
+            facts: persist::storage::JourneyFacts::default(),
+        };
+        mixed.storage().write_journey(&record).expect("application");
+        assert!(
+            store
+                .storage()
+                .read_journey(record.journey)
+                .expect("read")
+                .is_some()
+        );
+        assert!(
+            claims
+                .storage()
+                .read_journey(record.journey)
+                .expect("read")
+                .is_none()
+        );
+        store.stop();
+        assert!(
+            claims
+                .storage()
+                .claim(
+                    record.journey,
+                    "owner",
+                    1,
+                    std::time::Duration::from_secs(5)
+                )
+                .expect("grant while application Storage is offline")
+                .is_some()
+        );
+        mixed.stop();
     }
 
     #[test]

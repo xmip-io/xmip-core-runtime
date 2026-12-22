@@ -97,10 +97,14 @@ pub struct FarEnd {
     taken: Arc<Mutex<Vec<Vec<u8>>>>,
     keys: Arc<Mutex<Vec<String>>>,
     fences: Arc<Mutex<Vec<u64>>>,
+    receipt: Option<Receipt>,
     answer: Answer,
     prefix: Option<usize>,
     prepared: Option<Arc<Mutex<Vec<Vec<u8>>>>>,
 }
+
+/// Observe each Stream with its own deduplication key even for concurrent sends.
+pub type Receipt = Box<dyn Fn(&str, &[u8]) + Send + Sync>;
 
 impl fmt::Debug for FarEnd {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -119,6 +123,7 @@ impl FarEnd {
             taken: Arc::clone(&taken),
             keys: Arc::default(),
             fences: Arc::default(),
+            receipt: None,
             answer,
             prefix: None,
             prepared: None,
@@ -142,6 +147,13 @@ impl FarEnd {
         let prepared = Arc::new(Mutex::new(Vec::new()));
         self.prepared = Some(Arc::clone(&prepared));
         (self, prepared)
+    }
+
+    /// Record the key and payload together at the receiving boundary.
+    #[must_use]
+    pub fn recording(mut self, receipt: Receipt) -> Self {
+        self.receipt = Some(receipt);
+        self
     }
 
     /// The deduplication key of every send it was asked, taken or not, in
@@ -245,6 +257,9 @@ impl transport::Transport for FarEnd {
         }
         let bytes: &[u8] = &outgoing.gather()?;
         (self.answer)(bytes)?;
+        if let Some(record) = &self.receipt {
+            record(outgoing.key().unwrap_or_default(), bytes);
+        }
         if let Some(prepared) = &self.prepared {
             // Written where no reader sees it, let out once kept: its last step.
             prepared.locked().push(bytes.to_vec());

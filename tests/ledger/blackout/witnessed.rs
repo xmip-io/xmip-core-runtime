@@ -12,14 +12,25 @@ fn the_witness_admits_only_the_survivor_and_writes_need_both_disks() {
         super::physical::exercise(&mode);
     } else if std::env::var_os("XMIP_TEST_LINUX").is_some() {
         for remote in [1, 0] {
-            exercise(Some(remote));
+            exercise(Some(remote), false);
         }
     } else {
-        exercise(None);
+        exercise(None, false);
     }
 }
 
-fn exercise(remote: Option<usize>) {
+#[test]
+fn sustained_traffic_survives_writer_loss() {
+    if std::env::var_os("XMIP_TEST_LINUX").is_some() {
+        for remote in [0, 1] {
+            exercise(Some(remote), true);
+        }
+    } else {
+        exercise(None, true);
+    }
+}
+
+fn exercise(remote: Option<usize>, traffic: bool) {
     let place = directory("witnessed");
     let authority = Authority::new();
     let witness = StorageServer::start(
@@ -36,8 +47,25 @@ fn exercise(remote: Option<usize>) {
     };
     let primary = pair.settled();
     let survivor = 1 - primary;
-    let sender = pair.spawn("blackout-direct");
-    let expected = direct_recovery::interrupted_at(sender, Route::Single, false);
+    if traffic {
+        super::sustained::verify(pair.connect(), || {
+            failover(&mut pair, remote, primary, &address);
+        });
+    } else {
+        let sender = pair.spawn("blackout-direct");
+        let expected = direct_recovery::interrupted_at(sender, Route::Single, false);
+        failover(&mut pair, remote, primary, &address);
+        assert_eq!(pair.settled(), survivor);
+        direct_recovery::finish(|| pair.connect(), Route::Single, false, expected);
+    }
+    assert_eq!(pair.settled(), survivor, "the old writer must follow");
+    assert_eq!(unmatched(&pair.connect(), 1).len(), 1);
+    pair.blackout();
+    witness.stop();
+}
+
+fn failover(pair: &mut Pair<'_>, remote: Option<usize>, primary: usize, address: &str) {
+    let survivor = 1 - primary;
     // No settle, drain or orderly handover between acknowledgement and death.
     if remote.is_some() {
         assert_eq!(primary, 0, "exercise both initial writer placements");
@@ -46,7 +74,8 @@ fn exercise(remote: Option<usize>) {
         pair.stores[primary].send("crash");
         assert_eq!(pair.stores[primary].heard("crashed ", STARTED), "linux");
     } else {
-        let replacement = ChildProcess::start("blackout-store", &place.join(primary.to_string()));
+        let replacement =
+            ChildProcess::start("blackout-store", &pair.root.join(primary.to_string()));
         std::mem::replace(&mut pair.stores[primary], replacement).killed();
     }
     let start = Instant::now();
@@ -77,18 +106,16 @@ fn exercise(remote: Option<usize>) {
     child.send(&pair.listed[primary]);
     assert_eq!(child.heard("bound ", STARTED), pair.listed[primary]);
     let mut endpoints = pair.listed.to_vec();
-    endpoints.push(address);
+    endpoints.push(address.to_owned());
     configure(child, &endpoints, &pair.authority, "storage");
-    assert_eq!(pair.settled(), survivor, "the old writer must follow");
-    assert!(
-        only.claim(id, "restored", 4, Duration::from_secs(60))
-            .expect("claim")
-            .is_some()
-    );
-    direct_recovery::finish(|| pair.connect(), Route::Single, false, expected);
-    assert_eq!(unmatched(&pair.connect(), 1).len(), 1);
-    pair.blackout();
-    witness.stop();
+    let start = Instant::now();
+    loop {
+        if let Ok(claim) = only.claim(id, "restored", 4, Duration::from_secs(60)) {
+            assert!(claim.is_some());
+            break;
+        }
+        assert!(start.elapsed() < STARTED, "writes did not resume");
+    }
 }
 
 #[test]
