@@ -122,7 +122,12 @@ fn carried_and_turned(storage: &Arc<dyn XmipStorage>, text: &str, standard: bool
     turned_with(storage, text, standard, None);
 }
 
-fn turned_with(storage: &Arc<dyn XmipStorage>, text: &str, standard: bool, mode: Option<bool>) {
+pub(super) fn turned_with(
+    storage: &Arc<dyn XmipStorage>,
+    text: &str,
+    standard: bool,
+    mode: Option<bool>,
+) {
     let mut sender = sending_nothing();
     sender.tuning.debatch_persist = mode;
     on_working_node(

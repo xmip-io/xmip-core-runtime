@@ -250,6 +250,7 @@ fn child() {
         "blackout-store" => return blackout::storage(&place),
         "blackout-worker" => return blackout::worker(Route::Sequenced),
         "blackout-direct" => return blackout::worker(Route::Single),
+        "blackout-debatch" => return blackout::debatch(),
         "blackout-work" => return blackout::waiting(),
         _ => child_process::ending_with_its_test(),
     }

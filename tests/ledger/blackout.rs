@@ -219,6 +219,53 @@ pub(super) fn waiting() {
     super::work_process::work_until_killed(&storage);
 }
 
+pub(super) fn debatch() {
+    let storage = client(&addresses(), &identity());
+    super::child_process::ending_with_its_test();
+    super::work_debatch::turned_with(&storage, "one|two|three", true, Some(true));
+    say("published");
+    super::child_process::held_until_killed()
+}
+
+fn children(storage: &Arc<dyn XmipStorage>) -> Vec<xcore::JourneyId> {
+    let cluster = configure::fixture::test_cluster().scope();
+    let port = route::Subscriber::SendPort("Lines".into());
+    let queue = xmip_core_runtime::sending::queue(&cluster, &port);
+    storage
+        .read_held(queue, 0, 100)
+        .expect("read pending children")
+        .held
+        .into_iter()
+        .map(|entry| entry.hold.journey)
+        .collect()
+}
+
+#[test]
+fn persisted_debatch_keeps_each_pending_journey_in_order_across_a_blackout() {
+    use super::work_design::published_to;
+    let place = directory("blackout-debatch");
+    let mut pair = Pair::open(&place);
+    pair.settled();
+    let worker = pair.spawn("blackout-debatch");
+    worker.heard("published", STARTED);
+    let before = children(&pair.connect());
+    assert_eq!(before.len(), 3);
+    pair.settled();
+    pair.blackout();
+    worker.killed();
+
+    let mut recovered = Pair::open(&place);
+    recovered.settled();
+    let storage = recovered.connect();
+    assert_eq!(children(&storage), before);
+    assert_eq!(
+        published_to(&storage, "Lines"),
+        vec![vec!["one"], vec!["two"], vec!["three"]]
+    );
+    drop(storage);
+    recovered.blackout();
+}
+
 fn waiting_instance(storage: &Arc<dyn XmipStorage>) -> observe::WorkProcessInstance {
     super::work_design::working(storage, |runtime, _, _| {
         let list = runtime
