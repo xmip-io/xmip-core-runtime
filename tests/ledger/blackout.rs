@@ -2,6 +2,7 @@
 //! databases, platform key store and TLS identity. Only the test supervisor
 //! survives. Never ask a primary for a graceful handover.
 pub(super) mod mixed;
+pub(super) mod physical;
 mod reconcile;
 mod witnessed;
 

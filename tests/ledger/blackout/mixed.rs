@@ -75,6 +75,10 @@ pub(super) fn connect<'a>(
 pub(crate) fn host() {
     let root = directory("cross-os-witness");
     say(&format!("peer-os {}", std::env::consts::OS));
+    supervise(&root);
+}
+
+pub(super) fn supervise(root: &Path) {
     let mut store: Option<ChildProcess> = None;
     for command in std::io::stdin().lock().lines() {
         let command = command.expect("test supervisor");
@@ -88,7 +92,7 @@ pub(crate) fn host() {
                 say(&format!("state {}", child.heard("state ", STARTED)));
             }
         } else {
-            let mut child = ChildProcess::start("blackout-store", &root);
+            let mut child = ChildProcess::start("blackout-store", root);
             child.send(&command);
             say(&format!("bound {}", child.heard("bound ", STARTED)));
             store = Some(child);

@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 
 #[test]
 fn the_witness_admits_only_the_survivor_and_writes_need_both_disks() {
-    if std::env::var_os("XMIP_TEST_LINUX").is_some() {
+    if let Ok(mode) = std::env::var("XMIP_TEST_HOST_LOSS") {
+        super::physical::exercise(&mode);
+    } else if std::env::var_os("XMIP_TEST_LINUX").is_some() {
         for remote in [1, 0] {
             exercise(Some(remote));
         }
