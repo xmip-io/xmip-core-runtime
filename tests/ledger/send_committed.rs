@@ -67,10 +67,41 @@ fn rows(place: &Path) -> Vec<Vec<u8>> {
 
 #[test]
 fn sender_killed_after_destination_commit_leaves_one_stream() {
-    let place = directory("destination-commit");
+    recover("destination-commit", false);
+}
+
+#[test]
+fn supplier_already_processed_the_order_before_the_sender_restarts() {
+    recover("supplier-commit", true);
+}
+
+// Deliberately allow duplicate orders here so a second delivery fails the test.
+fn process_orders(place: &Path) -> Vec<Vec<u8>> {
+    let db = queue(place).open().expect("supplier");
+    db.execute_batch(
+        "BEGIN IMMEDIATE;
+         CREATE TABLE IF NOT EXISTS orders (payload BLOB NOT NULL);
+         INSERT INTO orders SELECT payload FROM xmip_transport WHERE claimed = 0;
+         UPDATE xmip_transport SET claimed = 1 WHERE claimed = 0;
+         COMMIT;",
+    )
+    .expect("accept pending orders");
+    db.prepare("SELECT payload FROM orders ORDER BY rowid")
+        .expect("orders")
+        .query_map([], |row| row.get(0))
+        .expect("read orders")
+        .collect::<Result<_, _>>()
+        .expect("order payloads")
+}
+
+fn recover(name: &str, processed: bool) {
+    let place = directory(name);
     let child = ChildProcess::start("accepted", &place);
     let (_, id) = acknowledged(&child.heard("received ", STARTED));
     child.heard("accepted ", STARTED);
+    if processed {
+        assert_eq!(process_orders(&place), [b"order 1".to_vec()]);
+    }
     child.killed();
     assert_eq!(rows(&place), [b"order 1".to_vec()]);
     let storage = test_node(&place);
@@ -87,4 +118,7 @@ fn sender_killed_after_destination_commit_leaves_one_stream() {
     );
     assert_eq!(journey(storage.as_ref(), id).state, JourneyState::Completed);
     assert_eq!(rows(&place), [b"order 1".to_vec()]);
+    if processed {
+        assert_eq!(process_orders(&place), [b"order 1".to_vec()]);
+    }
 }

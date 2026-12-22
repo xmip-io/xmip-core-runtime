@@ -346,6 +346,7 @@ impl Running {
             placed: Some(&placed),
             peers: &peers,
             bound: &self.bound,
+            members: &self.nodes,
             copied: &copied,
             transports: &transports,
             external: &external,

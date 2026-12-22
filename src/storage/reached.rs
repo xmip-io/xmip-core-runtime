@@ -58,7 +58,10 @@ impl Reached {
 
     /// The listener pressure of a node serving Storage.
     pub(crate) fn peak_share(&self) -> f64 {
-        self.serving.locked().as_ref().map_or(0.0, StorageServer::peak_share)
+        self.serving
+            .locked()
+            .as_ref()
+            .map_or(0.0, StorageServer::peak_share)
     }
 
     /// Where it serves Xmip Storage to the others, where it does.
@@ -72,15 +75,11 @@ impl Reached {
     /// on, by the node its certificate was issued for (`StorageServer::peers`):
     /// none where it serves no Storage node.
     #[must_use]
-    pub fn peers(&self) -> Vec<(String, u64, u64)> {
-        let serving = self.serving.locked();
-        serving.as_ref().map_or_else(Vec::new, |server| {
-            server
-                .peers()
-                .into_iter()
-                .map(|peer| (peer.node, peer.published, peer.taken))
-                .collect()
-        })
+    pub fn peers(&self) -> Vec<persist::storage::Peer> {
+        self.serving
+            .locked()
+            .as_ref()
+            .map_or_else(Vec::new, |server| server.peers())
     }
 
     /// Each standby its own Storage node hands its writes to, while it is

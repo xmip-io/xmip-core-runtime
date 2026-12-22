@@ -61,7 +61,8 @@ pub fn projected(configuration: &Path, text: &str, observed: &str) -> Result<Pub
             Some(firewall),
         )?;
     }
-    let places = configure::cluster::storage_places(&source)?;
+    let storage = configure::redundancy::storage(&source)?;
+    let places = &storage.nodes;
     let capabilities = configure::cluster::capabilities(&source)?;
     let members: Vec<relate::Member> = capabilities
         .iter()
@@ -122,6 +123,9 @@ pub fn projected(configuration: &Path, text: &str, observed: &str) -> Result<Pub
         links: relate::relations(&root, &members, &snapshot),
         ..Topology::default()
     };
+    topology
+        .links
+        .extend(relate::witness_links(&members, storage.witness_host()));
     for (name, binding) in &bound {
         external(&snapshot, &root, name, binding, &mut topology);
     }

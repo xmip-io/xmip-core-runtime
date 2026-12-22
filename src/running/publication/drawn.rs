@@ -21,6 +21,8 @@
 
 use std::collections::BTreeMap;
 
+mod witness;
+
 use node::artifact::{self, ArtifactKind};
 use node::{NodeRole, Stage};
 use observe::topology::draw::node_id;
@@ -39,7 +41,7 @@ pub(super) use crate::outcome::PlacedCounts as Placed;
 
 /// A node that called the Storage node this node serves, with the
 /// Publications it wrote and the Journeys it took on (`storage::Reached::peers`).
-pub(super) type Peered = (String, u64, u64);
+pub(super) type Peered = persist::storage::Peer;
 
 /// What a node's drawing is drawn from beside its snapshot: what it counted
 /// at each Receive Location and along each Subscription, the nodes that
@@ -55,6 +57,7 @@ pub(super) struct Seen<'a> {
     pub(super) placed: Option<&'a Placed>,
     pub(super) peers: &'a [Peered],
     pub(super) bound: &'a [String],
+    pub(super) members: &'a [String],
     pub(super) copied: &'a [Follower],
     pub(super) transports: &'a [(String, String)],
     pub(super) external: &'a [party::External],
@@ -89,6 +92,11 @@ pub(super) fn drawn(cluster: &str, node: &str, snapshot: &Snapshot, seen: Seen<'
         topology.links.extend(routes(&topology, node, routed));
     }
     topology.links.extend(crossed(node, seen.peers, seen.bound));
+    if seen.roles.contains(&NodeRole::Witness) {
+        topology
+            .links
+            .extend(witness::answered(node, seen.peers, seen.members));
+    }
     topology.links.extend(copied(node, seen.copied));
     party::facing_with(
         snapshot,
@@ -178,7 +186,13 @@ fn crossed(node: &str, peers: &[Peered], bound: &[String]) -> Vec<TopologyLink> 
     };
     let configured = |peer: &String| peer != node && bound.contains(peer);
     let mut links = Vec::new();
-    for (peer, published, taken) in peers.iter().filter(|(peer, ..)| configured(peer)) {
+    for Peered {
+        node: peer,
+        published,
+        taken,
+        ..
+    } in peers.iter().filter(|p| configured(&p.node))
+    {
         let there = node_id(peer);
         if *published > 0 {
             links.push(link(
@@ -451,7 +465,15 @@ mod tests {
             (idle.clone(), 0, 0),
             (storing.clone(), 9, 9),
             (outsider, 5, 5),
-        ];
+        ]
+        .into_iter()
+        .map(|(node, published, taken)| Peered {
+            node,
+            published,
+            taken,
+            ..Peered::default()
+        })
+        .collect();
         let bound = [writing.clone(), taking.clone(), idle, storing.clone()];
         let links = crossed(&storing, &peers, &bound);
         let drawn: Vec<(String, String, u64)> = links

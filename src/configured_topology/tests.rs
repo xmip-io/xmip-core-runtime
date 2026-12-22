@@ -62,3 +62,27 @@ fn live_storage_primary_reprojects_access_and_replication_without_moving_nodes()
     );
     assert!(projected.links.iter().all(|link| link.volume == 0));
 }
+
+#[test]
+fn the_configured_witness_alone_gets_links_from_both_stores() {
+    let source = "[service]\ncluster_name='Example'\n[nodes.left]\nroles='storage'\n\
+        [nodes.right]\nroles='storage'\n[nodes.judge]\nroles='witness'\n\
+        [nodes.spare]\nroles='witness'\n[storage]\nnodes=['left:7443','right:7443']\n";
+    for (setting, expected) in [("", 0), ("witness={address='judge:7443',set=1}", 2)] {
+        let map = publication(Path::new("example.xmip"), &format!("{source}{setting}"))
+            .expect("design")
+            .topology
+            .expect("topology");
+        let links: Vec<_> = map
+            .links
+            .iter()
+            .filter(|l| l.protocol == "Xmip Witness")
+            .collect();
+        assert_eq!(links.len(), expected);
+        for link in links {
+            assert_eq!(link.to, draw::node_id("judge"));
+            assert_eq!(link.volume, 0);
+            assert!(!link.traffic.journeys && !link.traffic.streams);
+        }
+    }
+}
