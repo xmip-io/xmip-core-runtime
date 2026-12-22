@@ -149,6 +149,7 @@ mod send_after_durable;
 mod send_beside;
 mod send_bounded;
 mod send_claim;
+mod send_committed;
 mod send_group;
 mod send_killed;
 mod send_raced;
@@ -267,6 +268,7 @@ fn child() {
         "receive" => receive_until_killed(&test_node(&place)),
         "halt" => receive_until_killed(&halting(test_node(&place))),
         "publish" => send_killed::publish_until_killed(&test_node(&place)),
+        "accepted" => send_committed::accepted(&place),
         "sending" => send_killed::send_until_killed(&test_node(&place)),
         "fenced" => fenced::send_in_order_until_killed(&test_node(&place)),
         "working" => work_process::work_until_killed(&test_node(&place)),

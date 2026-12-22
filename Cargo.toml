@@ -238,6 +238,8 @@ tcp = { workspace = true, features = ["tls"] }
 # Messages through a node: raw TCP spends a connection a Message, its
 # sender's side waiting minutes to close (ADR-0018, amendment 2026-10-21).
 http = { workspace = true }
+# A real destination that retains the Journey key across sender death.
+transport_sqlite = { workspace = true }
 # And a serial line on a bench port in place of a device (`serial::bench`),
 # so a test proves the node hands every Location what its Locations share:
 # two naming one device go through its one port (ADR-0064, amendment
