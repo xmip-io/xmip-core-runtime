@@ -66,8 +66,20 @@ pub(crate) fn for_send(
 ) -> Result<Option<Vec<Durable>>, String> {
     let mut moving = Vec::new();
     *next = None;
+    // A previous attempt can have headed a sequence on this node,
+    // then failed and been resumed elsewhere under the same Journey ID.
+    let resumed = journey.sequences.iter().any(|s| s.skips)
+        && journey
+            .entries()
+            .iter()
+            .rev()
+            .any(|entry| entry.action == action::Act::Resume.word());
     for (queue, holder) in held_by(journey) {
-        let (standing, second) = standing_with_next(storage, queue, holder)?;
+        let (standing, second) = if resumed && holder == journey.journey_id().value() {
+            fresh(storage, queue, holder)?
+        } else {
+            standing_with_next(storage, queue, holder)?
+        };
         *next = second;
         match standing {
             Stands::Heads(unsynced) => moving.extend(unsynced),
@@ -128,6 +140,14 @@ pub(super) fn standing_with_next(
     if let Some(proof) = headed().get(&(queue, member)) {
         return Ok((proof, None));
     }
+    fresh(storage, queue, member)
+}
+
+fn fresh(
+    storage: &dyn XmipStorage,
+    queue: u128,
+    member: u128,
+) -> Result<(Stands, Option<u128>), String> {
     let read = read_with(storage, queue, 2)?;
     Ok((read.stands(queue, member), read.second))
 }

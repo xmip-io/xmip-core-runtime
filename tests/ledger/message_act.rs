@@ -15,6 +15,8 @@
 //!   nothing of it once its failure is settled, so an act claims it at
 //!   once, never refused as though another node held it.
 
+pub(super) mod skipped;
+
 use std::assert_matches;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};

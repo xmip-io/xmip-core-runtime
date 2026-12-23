@@ -91,6 +91,8 @@ pub(super) struct State {
     /// that failed blocks its sequence: what an operator's act on one of
     /// its Messages is decided by.
     pub(super) ports: BTreeMap<String, bool>,
+    /// Only destinations where a failed Message can give up a place.
+    pub(super) skipping: BTreeMap<String, super::message_act::Skipping>,
     /// Queues to read now, beside the scan of them all.
     pub(super) asked: Vec<u128>,
     /// Queues another node's write moved, to read now: what is due in each,

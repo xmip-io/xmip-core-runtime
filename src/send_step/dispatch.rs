@@ -50,6 +50,13 @@ pub fn dispatch<'scope, 'env>(
             (to, queue)
         })
         .collect();
+    let skipping = served
+        .iter()
+        .filter_map(|(to, _)| {
+            super::message_act::Skipping::of(runtime, to).map(|set| (to.name().to_string(), set))
+        })
+        .collect();
+    step.lock().skipping = skipping;
     step.lock().ports = served
         .iter()
         .map(|(to, _)| (to.name().to_string(), blocks(runtime, to)))

@@ -268,6 +268,7 @@ fn child() {
         "receive" => receive_until_killed(&test_node(&place)),
         "halt" => receive_until_killed(&halting(test_node(&place))),
         "publish" => send_killed::publish_until_killed(&test_node(&place)),
+        "skipped" => message_act::skipped::fail_in_child(&place),
         "accepted" => send_committed::accepted(&place),
         "sending" => send_killed::send_until_killed(&test_node(&place)),
         "fenced" => fenced::send_in_order_until_killed(&test_node(&place)),

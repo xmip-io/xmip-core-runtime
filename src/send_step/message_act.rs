@@ -30,7 +30,7 @@ use std::str::FromStr;
 
 use action::{Act, JOURNEY};
 use journey::{Journey, JourneyState};
-use persist::storage::HandOn;
+use persist::storage::{HandOn, Hold};
 use route::Subscriber;
 use xcore::told::told;
 use xcore::{IdGenerator, JourneyId, UuidV7Generator};
@@ -64,6 +64,14 @@ impl SendStep {
             ));
         }
         let (port, blocks) = self.taken_by(id, &kept)?;
+        // Prepare outside the lease. The comparison under the claim below
+        // rejects this work if another operator acted in the meantime.
+        let queued = if act == Act::Resume && kept.sequences.iter().any(|s| s.skips) {
+            self.rejoin(&port, &kept)
+                .map_err(|why| acting.not_done(act, id, &why))?
+        } else {
+            Vec::new()
+        };
         let token = UuidV7Generator.next_u128();
         let claim = match self.storage.claim(id, &self.node, token, self.lease) {
             Ok(Some(claim)) => claim,
@@ -103,7 +111,7 @@ impl SendStep {
                 .into_iter()
                 .chain(crate::sequence::let_go(&after))
                 .collect(),
-            queued: Vec::new(),
+            queued,
             requeued: if resume && !blocks {
                 vec![queue]
             } else {
@@ -170,5 +178,63 @@ impl SendStep {
             passed.retain(|(passed, _)| *passed != journey);
         }
         self.read_failed((port, queue), true);
+    }
+}
+
+/// The original key must still match. Never put a resumed Message in
+/// another sequence just because the design has changed.
+#[derive(Clone)]
+pub(super) struct Skipping {
+    points: Vec<crate::sequence::Point>,
+    keys: route::Gathering,
+}
+
+impl Skipping {
+    pub(super) fn of(runtime: &crate::message_path::Runtime<'_>, to: &Subscriber) -> Option<Self> {
+        let points: Vec<_> = crate::sequence::points_of(runtime.sends, to)
+            .into_iter()
+            .filter(|point| point.on_failure == configure::OnFailure::Skip)
+            .cloned()
+            .collect();
+        if points.is_empty() {
+            return None;
+        }
+        let names: Vec<_> = crate::sequence::names(&points).collect();
+        let keys = runtime.gathering.selecting(&names);
+        Some(Self { points, keys })
+    }
+}
+
+impl SendStep {
+    fn rejoin(&self, port: &str, journey: &Journey) -> Result<Vec<Hold>, String> {
+        let changed = || format!("the skipped sequences of Send Port {port} have changed");
+        let set = self
+            .lock()
+            .skipping
+            .get(port)
+            .cloned()
+            .ok_or_else(changed)?;
+        let promoted = if set.keys.properties().next().is_none() {
+            route::Promoted::new()
+        } else {
+            let last = journey.messages().last().ok_or("no Message to resume")?;
+            let message = crate::ledger::read_message(&self.storage, last.message_id)?
+                .ok_or("the Message to resume is missing")?;
+            set.keys.promote(&message).map_err(|why| why.to_string())?
+        };
+        let member = journey.journey_id().value();
+        let holds = set
+            .points
+            .iter()
+            .map(|point| point.place(&self.cluster, member, (journey, &promoted)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let skipped = journey.sequences.iter().filter(|s| s.skips);
+        if skipped
+            .map(|s| s.queue)
+            .ne(holds.iter().map(|hold| hold.queue))
+        {
+            return Err(changed());
+        }
+        Ok(holds)
     }
 }
