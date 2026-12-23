@@ -92,16 +92,20 @@ fn failover(pair: &mut Pair<'_>, remote: Option<usize>, primary: usize, address:
         "primary {primary}, Linux peer {remote:?}, takeover {:?}",
         start.elapsed()
     );
+    let promoted = Instant::now();
     let only = client(
         std::slice::from_ref(&pair.listed[survivor]),
         &pair.authority.identity("node"),
     );
     let id = xcore::JourneyId::new(700);
+    let refusal = only
+        .claim(id, "isolated", 3, Duration::from_secs(60))
+        .expect_err("one remaining disk cannot acknowledge a write");
     assert!(
-        only.claim(id, "isolated", 3, Duration::from_secs(60))
-            .is_err(),
-        "one remaining disk cannot acknowledge a write"
+        refusal.to_string().contains("no confirmed standby"),
+        "expected refusal before commit, got {refusal}"
     );
+    let refused = promoted.elapsed();
     let child = &mut pair.stores[primary];
     child.send(&pair.listed[primary]);
     assert_eq!(child.heard("bound ", STARTED), pair.listed[primary]);
@@ -110,10 +114,17 @@ fn failover(pair: &mut Pair<'_>, remote: Option<usize>, primary: usize, address:
     configure(child, &endpoints, &pair.authority, "storage");
     // Wait for the shared durable position without repeatedly issuing writes.
     assert_eq!(pair.settled(), survivor, "the old writer must follow");
+    let settled = promoted.elapsed();
     assert!(
         only.claim(id, "restored", 4, Duration::from_secs(60))
             .expect("both stores must accept a write after rejoining")
             .is_some()
+    );
+    let resumed = promoted.elapsed();
+    eprintln!(
+        "after promotion: refusal {refused:?}, rejoin {:?}, write {:?}, total {resumed:?}",
+        settled.saturating_sub(refused),
+        resumed.saturating_sub(settled)
     );
 }
 
