@@ -11,47 +11,12 @@ pub(super) fn connect<'a>(
     witness: &str,
     remote: usize,
 ) -> Pair<'a> {
-    let host = std::env::var("XMIP_TEST_LINUX").expect("SSH destination");
-    let executable = std::env::var("XMIP_TEST_LEDGER").expect("Linux ledger test executable");
-    assert!(
-        executable.starts_with('/')
-            && executable
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"/_.-".contains(&b))
-    );
     let mut local = ChildProcess::start("blackout-store", &root.join((1 - remote).to_string()));
     local.send("127.0.0.1:0");
     let here = local.heard("bound ", STARTED);
     let listener = TcpListener::bind("127.0.0.1:0").expect("remote tunnel");
     let there = listener.local_addr().expect("port").to_string();
-    let mut ssh = Command::new("ssh");
-    ssh.args([
-        "-T",
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ExitOnForwardFailure=yes",
-        "-o",
-        "StrictHostKeyChecking=yes",
-    ]);
-    if let Some(key) = std::env::var_os("XMIP_TEST_IDENTITY") {
-        ssh.arg("-i").arg(key);
-    }
-    for endpoint in [here.as_str(), witness] {
-        ssh.arg("-R").arg(format!("{endpoint}:{endpoint}"));
-    }
-    ssh.arg("-L")
-        .arg(format!("{there}:{there}"))
-        .arg("--")
-        .arg(host)
-        .arg("XMIP_LEDGER_CHILD=blackout-host XMIP_LEDGER_PLACE=unused")
-        .arg(executable)
-        .args(["child", "--exact", "--nocapture", "--test-threads=1"]);
-    drop(listener);
-    let mut peer = ChildProcess::piped(&mut ssh);
-    assert_eq!(peer.heard("peer-os ", STARTED), "linux");
-    peer.send(&there);
-    assert_eq!(peer.heard("bound ", STARTED), there);
+    let peer = tunnel(listener, &there, [(&here, &here), (witness, witness)]);
     let (listed, mut stores) = if remote == 0 {
         ([there, here], [peer, local])
     } else {
@@ -68,6 +33,52 @@ pub(super) fn connect<'a>(
         listed,
         stores,
     }
+}
+
+/// Keep the supervisor on a separate channel from the test data connections.
+pub(super) fn tunnel(
+    listener: TcpListener,
+    destination: &str,
+    reverse: [(&str, &str); 2],
+) -> ChildProcess {
+    let there = listener.local_addr().expect("port").to_string();
+    let host = std::env::var("XMIP_TEST_LINUX").expect("SSH destination");
+    let executable = std::env::var("XMIP_TEST_LEDGER").expect("Linux ledger test executable");
+    assert!(
+        executable.starts_with('/')
+            && executable
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"/_.-".contains(&b))
+    );
+    let mut ssh = Command::new("ssh");
+    ssh.args([
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ExitOnForwardFailure=yes",
+        "-o",
+        "StrictHostKeyChecking=yes",
+    ]);
+    if let Some(key) = std::env::var_os("XMIP_TEST_IDENTITY") {
+        ssh.arg("-i").arg(key);
+    }
+    for (bind, target) in reverse {
+        ssh.arg("-R").arg(format!("{bind}:{target}"));
+    }
+    ssh.arg("-L")
+        .arg(format!("{there}:{destination}"))
+        .arg("--")
+        .arg(host)
+        .arg("XMIP_LEDGER_CHILD=blackout-host XMIP_LEDGER_PLACE=unused")
+        .arg(executable)
+        .args(["child", "--exact", "--nocapture", "--test-threads=1"]);
+    drop(listener);
+    let mut peer = ChildProcess::piped(&mut ssh);
+    assert_eq!(peer.heard("peer-os ", STARTED), "linux");
+    peer.send(destination);
+    assert_eq!(peer.heard("bound ", STARTED), destination);
+    peer
 }
 
 /// Run on Linux in the same revision of the test program. Losing the SSH

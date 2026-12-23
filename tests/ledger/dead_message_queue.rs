@@ -72,7 +72,12 @@ pub(super) fn unmatched(storage: &Arc<dyn XmipStorage>, count: u32) -> Vec<Messa
         (0..count)
             .map(|number| {
                 let carried = carry(runtime, pickup, gate, invoice(number));
-                assert_eq!(carried.cycle(), ReceiveCycle::Completed, "acknowledged");
+                assert_eq!(
+                    carried.cycle(),
+                    ReceiveCycle::Completed,
+                    "acknowledged: {:?}",
+                    carried.arrived
+                );
                 let Arrived::Unroutable { work, .. } = &carried.arrived else {
                     panic!("nothing matched: {:?}", carried.arrived);
                 };

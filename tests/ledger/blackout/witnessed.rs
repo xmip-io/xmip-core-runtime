@@ -1,10 +1,52 @@
 //! A dead writer, with an independent witness on the authenticated Storage plane.
+mod partition;
+
 use super::super::{dead_message_queue::unmatched, test_node};
 use super::{
     Authority, ChildProcess, Pair, Route, STARTED, StorageServer, TcpListener, client, configure,
     direct_recovery, directory,
 };
 use std::time::{Duration, Instant};
+
+pub(super) fn status(node: &persist::storage::StorageNode) -> String {
+    let state = node.standing();
+    let role = if state.primary && !node.standby_confirmed(state.epoch) {
+        "primary pending"
+    } else if state.primary {
+        "primary"
+    } else if node.is_following() && state.bootstrap.is_ready() {
+        "following"
+    } else {
+        "finding"
+    };
+    format!("state {role} {} {:?}", state.history, state.next)
+}
+
+impl Pair<'_> {
+    // The primary flag includes the witness deadline. Ask both before reading
+    // either answer. Matching disks alone cannot prove the receipt arrived.
+    pub(super) fn observe(&mut self) -> (Option<usize>, bool) {
+        for store in &mut self.stores {
+            store.send("status");
+        }
+        let states = self.stores.each_ref().map(|s| s.heard("state ", STARTED));
+        let roles = states.each_ref().map(|s| s.starts_with("primary "));
+        assert_ne!(roles, [true, true], "two writers: {states:?}");
+        let primary = roles.iter().position(|&active| active);
+        let synced = primary.is_some_and(|i| {
+            let position = states[i].strip_prefix("primary ").expect("primary");
+            let other = states[1 - i].strip_prefix("following ");
+            if position
+                .strip_prefix("pending ")
+                .is_some_and(|p| Some(p) == other)
+            {
+                eprintln!("equal positions, awaiting primary receipt");
+            }
+            Some(position) == other
+        });
+        (primary, synced)
+    }
+}
 
 #[test]
 fn the_witness_admits_only_the_survivor_and_writes_need_both_disks() {

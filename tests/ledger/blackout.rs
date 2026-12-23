@@ -1,6 +1,5 @@
-//! Blackout on loopback. Each Storage node has its own process, disk
-//! databases, platform key store and TLS identity. Only the test supervisor
-//! survives. Never ask a primary for a graceful handover.
+//! Each Storage node has its own process, disks, platform key store and TLS
+//! identity. Exercise process loss and network faults without orderly handover.
 pub(super) mod mixed;
 pub(super) mod physical;
 mod reconcile;
@@ -59,12 +58,22 @@ pub(super) fn worker(route: Route) {
     direct_recovery::publish(&storage, route, route != Route::Single);
 }
 
+fn timings() -> Timings {
+    Timings {
+        beat: Duration::from_millis(20),
+        silence: Duration::from_secs(2),
+        timeout: Duration::from_secs(2),
+        pass_over: Duration::from_millis(100),
+        kept: 1 << 20,
+        unwaited: UNWAITED,
+        writer_kept: WRITER_KEPT,
+    }
+}
+
 pub(super) fn storage(place: &Path) {
     let listener = TcpListener::bind(line()).expect("loopback");
-    say(&format!(
-        "bound {}",
-        listener.local_addr().expect("address")
-    ));
+    let bound = listener.local_addr().expect("address");
+    say(&format!("bound {bound}"));
     let mut listed = addresses();
     let witness = (listed.len() == 3).then(|| listed.remove(2));
     let identity = identity();
@@ -75,21 +84,12 @@ pub(super) fn storage(place: &Path) {
         Arc::new(Sqlite::open(&place.join("audit")).expect("audit")),
     ];
     let home = Arc::from(keys(&place.join("key")));
-    let timings = Timings {
-        beat: Duration::from_millis(20),
-        silence: Duration::from_secs(2),
-        timeout: Duration::from_secs(2),
-        pass_over: Duration::from_millis(100),
-        kept: 1 << 20,
-        unwaited: UNWAITED,
-        writer_kept: WRITER_KEPT,
-    };
     let node = StorageNode::new(
         engines,
         (home, KekName::new("storage").expect("name")),
         &listed,
         &identity,
-        timings,
+        timings(),
     )
     .expect("storage");
     if let Some(address) = witness {
@@ -107,15 +107,7 @@ pub(super) fn storage(place: &Path) {
             continue;
         }
         assert_eq!(command, "status");
-        let s = node.standing();
-        let role = if s.primary {
-            "primary"
-        } else if node.is_following() && s.bootstrap.is_ready() {
-            "following"
-        } else {
-            "finding"
-        };
-        say(&format!("state {role} {} {:?}", s.history, s.next));
+        say(&witnessed::status(&node));
     }
 }
 
@@ -171,22 +163,14 @@ impl<'a> Pair<'a> {
     fn settled(&mut self) -> usize {
         let deadline = Instant::now() + STARTED;
         loop {
-            let states = self.stores.each_mut().map(|child| {
-                child.send("status");
-                child.heard("state ", STARTED)
-            });
-            for primary in [0, 1] {
-                if let Some(position) = states[primary].strip_prefix("primary ")
-                    && states[1 - primary].strip_prefix("following ") == Some(position)
-                {
-                    return primary;
-                }
+            let (primary, synced) = self.observe();
+            if let Some(index) = primary
+                && synced
+            {
+                return index;
             }
-            assert!(
-                Instant::now() < deadline,
-                "no common durable position: {states:?}"
-            );
-            std::thread::sleep(Duration::from_millis(25));
+            assert!(Instant::now() < deadline, "no common confirmed position");
+            std::thread::sleep(timings().beat);
         }
     }
 
