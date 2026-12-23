@@ -114,6 +114,12 @@ pub(super) fn storage(place: &Path) {
             say("stopped orderly");
             continue;
         }
+        if command == "snapshot" {
+            let peers = node.followers();
+            assert_eq!(peers.len(), 1);
+            say(&format!("entries {}", peers[0].entries));
+            continue;
+        }
         assert_eq!(command, "status");
         say(&witnessed::status(&node));
     }

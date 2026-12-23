@@ -101,6 +101,8 @@ pub(super) fn supervise(root: &Path) {
             child.send(&command);
             if command == "status" {
                 say(&format!("state {}", child.heard("state ", STARTED)));
+            } else if command == "snapshot" {
+                say(&format!("entries {}", child.heard("entries ", STARTED)));
             } else if command.starts_with("offset ") {
                 say(&format!("offset {}", child.heard("offset ", STARTED)));
             }

@@ -205,6 +205,8 @@ fn failover(
             .is_some()
     );
     let resumed = promoted.elapsed();
+    let entries = snapshot(&mut pair.stores[survivor]);
+    eprintln!("returning writer received {entries} snapshot entries");
     eprintln!(
         "after promotion: refusal {refused:?}, rejoin {:?}, write {:?}, total {resumed:?}",
         settled.saturating_sub(restarting),
@@ -265,4 +267,50 @@ fn losing_the_witness_fences_the_writer_until_arbitration_returns() {
     assert!(reconnected.read_message(dead[0]).expect("read").is_some());
     pair.blackout();
     restarted.stop();
+}
+
+fn snapshot(primary: &mut ChildProcess) -> u64 {
+    primary.send("snapshot");
+    primary.heard("entries ", STARTED).parse().expect("count")
+}
+
+#[test]
+fn a_new_history_after_blackout_reuses_matching_records_on_both_disks() {
+    use persist::storage::StreamChunk;
+    use xcore::StreamId;
+
+    let place = directory("incremental");
+    let mut before = Pair::open(&place);
+    before.settled();
+    let chunk = |index| StreamChunk {
+        stream: StreamId::new(900),
+        index,
+        bytes: vec![u8::try_from(index).expect("byte"); 64 * 1024],
+    };
+    let store = before.connect();
+    for index in 0..64 {
+        store.write_chunk(&chunk(index)).expect("write");
+    }
+    let id = unmatched(&store, 1)[0];
+    before.settled();
+    drop(store);
+    before.blackout();
+
+    let mut after = Pair::open(&place);
+    let primary = after.settled();
+    let entries = snapshot(&mut after.stores[primary]);
+    eprintln!("blackout: {entries} snapshot entries with 64 matching chunks");
+    assert!(entries < 64, "matching payload was copied again");
+    let storage = after.connect();
+    assert!(storage.read_message(id).expect("message").is_some());
+    for index in 0..64 {
+        let expected = chunk(index);
+        let got = storage
+            .read_chunk(expected.stream, index)
+            .expect("read")
+            .expect("chunk");
+        assert_eq!(got.bytes, expected.bytes);
+    }
+    drop(storage);
+    after.blackout();
 }
