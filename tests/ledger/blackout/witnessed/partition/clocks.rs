@@ -92,12 +92,9 @@ fn exercise(remote: Option<usize>, jump: Option<i64>) -> bool {
                 }
                 break;
             }
-            let extra = if restart && seconds < 0 {
-                std::time::Duration::from_secs(seconds.unsigned_abs())
-            } else {
-                std::time::Duration::ZERO
-            };
-            if start.elapsed() > timings().silence * 6 + extra {
+            // The same recovery bound applies in both directions. Adding the
+            // size of the clock step here would hide a backward-step outage.
+            if start.elapsed() > timings().silence * 6 {
                 break;
             }
             thread::sleep(timings().beat);
