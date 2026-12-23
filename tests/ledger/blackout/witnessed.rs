@@ -90,13 +90,17 @@ fn exercise(remote: Option<usize>, traffic: bool) {
     let primary = pair.settled();
     let survivor = 1 - primary;
     if traffic {
-        super::sustained::verify(pair.connect(), || {
-            failover(&mut pair, remote, primary, &witness);
+        let outage = std::env::var("XMIP_TEST_STORAGE_OUTAGE_SECONDS")
+            .map_or(Duration::ZERO, |value| {
+                Duration::from_secs(value.parse().expect("outage seconds"))
+            });
+        super::sustained::verify(pair.connect(), outage, || {
+            failover(&mut pair, remote, primary, &witness, outage);
         });
     } else {
         let sender = pair.spawn("blackout-direct");
         let expected = direct_recovery::interrupted_at(sender, Route::Single, false);
-        failover(&mut pair, remote, primary, &witness);
+        failover(&mut pair, remote, primary, &witness, Duration::ZERO);
         assert_eq!(pair.settled(), survivor);
         direct_recovery::finish(|| pair.connect(), Route::Single, false, expected);
     }
@@ -106,7 +110,13 @@ fn exercise(remote: Option<usize>, traffic: bool) {
     witness.stop();
 }
 
-fn failover(pair: &mut Pair<'_>, remote: Option<usize>, primary: usize, witness: &StorageServer) {
+fn failover(
+    pair: &mut Pair<'_>,
+    remote: Option<usize>,
+    primary: usize,
+    witness: &StorageServer,
+    outage: Duration,
+) {
     let address = witness.address().to_string();
     let exchanges = || {
         witness
@@ -158,6 +168,28 @@ fn failover(pair: &mut Pair<'_>, remote: Option<usize>, primary: usize, witness:
         "expected refusal before commit, got {refusal}"
     );
     let refused = promoted.elapsed();
+    if !outage.is_zero() {
+        let checkpoint = exchanges();
+        while start.elapsed() < outage {
+            std::thread::sleep((outage / 8).min(outage.saturating_sub(start.elapsed())));
+            let error = only
+                .claim(id, "isolated", 3, STARTED)
+                .expect_err("single disk wrote");
+            assert!(
+                error.to_string().contains("no confirmed standby"),
+                "{error}"
+            );
+        }
+        let renewals = exchanges().saturating_sub(checkpoint);
+        eprintln!(
+            "writer offline {:?}, witness exchanges {renewals}",
+            start.elapsed()
+        );
+        if outage > STARTED {
+            assert!(renewals > 0, "no witness activity during outage");
+        }
+    }
+    let restarting = promoted.elapsed();
     let child = &mut pair.stores[primary];
     child.send(&pair.listed[primary]);
     assert_eq!(child.heard("bound ", STARTED), pair.listed[primary]);
@@ -175,7 +207,7 @@ fn failover(pair: &mut Pair<'_>, remote: Option<usize>, primary: usize, witness:
     let resumed = promoted.elapsed();
     eprintln!(
         "after promotion: refusal {refused:?}, rejoin {:?}, write {:?}, total {resumed:?}",
-        settled.saturating_sub(refused),
+        settled.saturating_sub(restarting),
         resumed.saturating_sub(settled)
     );
 }

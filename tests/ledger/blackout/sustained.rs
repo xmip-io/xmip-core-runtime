@@ -4,7 +4,9 @@ use super::super::receive_cycle::{node, on_node};
 use super::super::sending::{dispatching, journey, onward, order, out, sender, taking, waiting};
 use super::{Arc, Instant, STARTED, XmipStorage};
 use journey::JourneyState;
-use std::sync::mpsc::{TryRecvError, channel};
+use std::collections::VecDeque;
+use std::sync::mpsc::{RecvTimeoutError, TryRecvError, channel};
+use std::time::Duration;
 use xcore::lock::Locked;
 use xmip_core_runtime::fixture::FarEnd;
 use xmip_core_runtime::ledger::CHUNK;
@@ -12,7 +14,7 @@ use xmip_core_runtime::message_path::{ReceiveCycle, carry};
 
 const WINDOW: usize = 64;
 
-pub(super) fn verify(storage: Arc<dyn XmipStorage>, failover: impl FnOnce()) {
+pub(super) fn verify(storage: Arc<dyn XmipStorage>, outage: Duration, failover: impl FnOnce()) {
     let (ready, active) = channel();
     let (resume, restored) = channel();
     std::thread::scope(|scope| {
@@ -24,9 +26,13 @@ pub(super) fn verify(storage: Arc<dyn XmipStorage>, failover: impl FnOnce()) {
                 target.locked().push((key.to_string(), body.to_vec()));
             }));
             let sending = sender(node(), far, out(|_| {}));
-            let mut ids = Vec::new();
+            let mut accepted = Vec::new();
+            let mut pending = VecDeque::new();
+            let mut offered = 0;
+            let limit = STARTED * 2 + outage;
+            let cadence = outage / u32::try_from(WINDOW * 4).expect("sample count");
             let mut failures = 0;
-            let mut longest = std::time::Duration::ZERO;
+            let mut longest = Duration::ZERO;
             on_node(
                 &storage,
                 (CHUNK, &onward()),
@@ -38,38 +44,51 @@ pub(super) fn verify(storage: Arc<dyn XmipStorage>, failover: impl FnOnce()) {
                         loop {
                             if remaining.is_none() {
                                 match restored.try_recv() {
-                                    Ok(()) => remaining = Some(WINDOW),
+                                    Ok(()) => remaining = Some(WINDOW + pending.len()),
                                     Err(TryRecvError::Disconnected) => panic!("controller stopped"),
                                     Err(TryRecvError::Empty) => (),
                                 }
                             }
-                            assert!(last.elapsed() < STARTED * 2, "stalled Receive");
-                            let index = u32::try_from(ids.len()).expect("order number");
+                            assert!(last.elapsed() < limit, "stalled Receive");
+                            // Keep new input distinct. Only retry retained orders after
+                            // the controller has proved a two-copy write.
+                            let retry = remaining.is_some().then(|| pending.pop_front()).flatten();
+                            let number = retry.unwrap_or_else(|| {
+                                let next = offered;
+                                offered += 1;
+                                next
+                            });
+                            let index = u32::try_from(number).expect("order number");
                             let result = carry(runtime, pickup, gate, order(index));
                             if result.cycle() == ReceiveCycle::Failed {
-                                // The test sender still owns this unacknowledged order.
-                                // Only the controller knows when both stores can write again.
                                 assert!(
-                                    ids.len() >= WINDOW && remaining.is_none(),
+                                    accepted.len() >= WINDOW && remaining.is_none(),
                                     "Receive failed outside failover: {:?}",
                                     result.arrived
                                 );
+                                pending.push_back(number);
                                 failures += 1;
-                                restored
-                                    .recv_timeout((STARTED * 2).saturating_sub(last.elapsed()))
-                                    .expect("controller must confirm a durable write");
-                                // Replay this order, then send a full window of new orders.
-                                remaining = Some(WINDOW + 1);
+                                let left = limit.saturating_sub(last.elapsed());
+                                let wait = if outage.is_zero() {
+                                    left
+                                } else {
+                                    cadence.min(left)
+                                };
+                                match restored.recv_timeout(wait) {
+                                    Ok(()) => remaining = Some(WINDOW + pending.len()),
+                                    Err(RecvTimeoutError::Timeout) if !outage.is_zero() => (),
+                                    _ => panic!("controller did not confirm recovery"),
+                                }
                                 continue;
                             }
                             assert_eq!(result.cycle(), ReceiveCycle::Completed);
                             let [item] = result.journeys.as_slice() else {
                                 panic!("one Journey")
                             };
-                            ids.push(item.journey_id());
+                            accepted.push((number, item.journey_id()));
                             longest = longest.max(last.elapsed());
                             last = Instant::now();
-                            if ids.len() == WINDOW {
+                            if accepted.len() == WINDOW {
                                 ready.send(()).expect("controller");
                             }
                             if let Some(left) = &mut remaining {
@@ -79,10 +98,16 @@ pub(super) fn verify(storage: Arc<dyn XmipStorage>, failover: impl FnOnce()) {
                                 }
                             }
                         }
-                        assert!(failures <= 1, "retried before Storage recovery");
+                        assert!(pending.is_empty());
+                        assert_eq!(accepted.len(), offered);
+                        if outage.is_zero() {
+                            assert!(failures <= 1, "retried before Storage recovery");
+                        } else if outage > STARTED {
+                            assert!(failures > 1, "no sustained input during outage");
+                        }
                         eprintln!(
                             "{} acknowledged, Receive retries: {failures}, longest gap {longest:?}",
-                            ids.len()
+                            accepted.len()
                         );
                         let drain = Instant::now();
                         loop {
@@ -101,7 +126,7 @@ pub(super) fn verify(storage: Arc<dyn XmipStorage>, failover: impl FnOnce()) {
                                     eprintln!(
                                         "{id} {:?} {:?}",
                                         item.state,
-                                        ids.iter().position(|v| v == id)
+                                        accepted.iter().find(|(_, v)| v == id)
                                     );
                                 }
                                 panic!("Send queue did not drain");
@@ -113,7 +138,9 @@ pub(super) fn verify(storage: Arc<dyn XmipStorage>, failover: impl FnOnce()) {
                 },
             );
             let mut expected = Vec::new();
-            for (index, id) in ids.iter().enumerate() {
+            accepted.sort_unstable_by_key(|(number, _)| *number);
+            for (index, (number, id)) in accepted.iter().enumerate() {
+                assert_eq!(*number, index, "missing or repeated source order");
                 let item = journey(storage.as_ref(), *id);
                 assert_eq!(item.state, JourneyState::Completed);
                 assert_eq!(item.send_port.as_deref(), Some("Out"));
@@ -143,7 +170,7 @@ pub(super) fn verify(storage: Arc<dyn XmipStorage>, failover: impl FnOnce()) {
             assert_eq!(extra, 0, "unexpected Journey or payload");
             assert_eq!(repeats, 0, "confirmed Stream sent again");
             assert_eq!(*actual, expected);
-            eprintln!("{} receipts reconciled", ids.len());
+            eprintln!("{} receipts reconciled", accepted.len());
         });
         active.recv_timeout(STARTED).expect("sustained input");
         failover();
