@@ -1,5 +1,7 @@
 //! Stop after a real destination commit, before Storage sees the Send hand-on.
 
+mod lost_reply;
+
 use std::path::Path;
 use std::sync::Arc;
 
