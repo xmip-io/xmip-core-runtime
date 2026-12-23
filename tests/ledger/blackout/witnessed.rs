@@ -108,14 +108,13 @@ fn failover(pair: &mut Pair<'_>, remote: Option<usize>, primary: usize, address:
     let mut endpoints = pair.listed.to_vec();
     endpoints.push(address.to_owned());
     configure(child, &endpoints, &pair.authority, "storage");
-    let start = Instant::now();
-    loop {
-        if let Ok(claim) = only.claim(id, "restored", 4, Duration::from_secs(60)) {
-            assert!(claim.is_some());
-            break;
-        }
-        assert!(start.elapsed() < STARTED, "writes did not resume");
-    }
+    // Wait for the shared durable position without repeatedly issuing writes.
+    assert_eq!(pair.settled(), survivor, "the old writer must follow");
+    assert!(
+        only.claim(id, "restored", 4, Duration::from_secs(60))
+            .expect("both stores must accept a write after rejoining")
+            .is_some()
+    );
 }
 
 #[test]

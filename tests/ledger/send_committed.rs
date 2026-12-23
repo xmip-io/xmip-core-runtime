@@ -49,7 +49,7 @@ pub(super) fn accepted(place: &Path) {
                 carried.journeys[0].journey_id().value()
             ));
             dispatching(runtime, |told| {
-                told.wait_for(carried.journeys[0].journey_id(), "completed")
+                told.wait_for(carried.journeys[0].journey_id(), "completed");
             });
         },
     );
@@ -113,7 +113,7 @@ fn recover(name: &str, processed: bool) {
         sending(&place, other),
         |runtime, _, _| {
             dispatching(runtime, |told| told.wait_for(id, "completed"));
-            assert!(waiting(runtime).is_empty());
+            assert_eq!(waiting(runtime), [] as [xcore::JourneyId; 0]);
         },
     );
     assert_eq!(journey(storage.as_ref(), id).state, JourneyState::Completed);

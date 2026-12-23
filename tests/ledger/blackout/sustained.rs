@@ -47,7 +47,19 @@ pub(super) fn verify(storage: Arc<dyn XmipStorage>, failover: impl FnOnce()) {
                             let index = u32::try_from(ids.len()).expect("order number");
                             let result = carry(runtime, pickup, gate, order(index));
                             if result.cycle() == ReceiveCycle::Failed {
+                                // The test sender still owns this unacknowledged order.
+                                // Only the controller knows when both stores can write again.
+                                assert!(
+                                    ids.len() >= WINDOW && remaining.is_none(),
+                                    "Receive failed outside failover: {:?}",
+                                    result.arrived
+                                );
                                 failures += 1;
+                                restored
+                                    .recv_timeout((STARTED * 2).saturating_sub(last.elapsed()))
+                                    .expect("controller must confirm a durable write");
+                                // Replay this order, then send a full window of new orders.
+                                remaining = Some(WINDOW + 1);
                                 continue;
                             }
                             assert_eq!(result.cycle(), ReceiveCycle::Completed);
@@ -67,8 +79,9 @@ pub(super) fn verify(storage: Arc<dyn XmipStorage>, failover: impl FnOnce()) {
                                 }
                             }
                         }
+                        assert!(failures <= 1, "retried before Storage recovery");
                         eprintln!(
-                            "{} acknowledged, {failures} retries, longest gap {longest:?}",
+                            "{} acknowledged, Receive retries: {failures}, longest gap {longest:?}",
                             ids.len()
                         );
                         let drain = Instant::now();
@@ -96,7 +109,7 @@ pub(super) fn verify(storage: Arc<dyn XmipStorage>, failover: impl FnOnce()) {
                             std::thread::sleep(STARTED / 1000);
                         }
                     });
-                    assert!(waiting(runtime).is_empty());
+                    assert_eq!(waiting(runtime), [] as [xcore::JourneyId; 0]);
                 },
             );
             let mut expected = Vec::new();
@@ -124,8 +137,7 @@ pub(super) fn verify(storage: Arc<dyn XmipStorage>, failover: impl FnOnce()) {
                 .filter(|row| actual.binary_search(row).is_err())
                 .count();
             eprintln!(
-                "{attempts} sends, {} repeat keys, {extra} unexpected, {lost} missing",
-                repeats
+                "{attempts} sends, {repeats} repeat keys, {extra} unexpected, {lost} missing"
             );
             assert_eq!(lost, 0, "missing acknowledged Journeys");
             assert_eq!(extra, 0, "unexpected Journey or payload");
