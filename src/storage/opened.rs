@@ -10,6 +10,7 @@ use persist::Engine;
 use persist::storage::schema::DatabaseVersion;
 use persist::storage::{Embedded, StorageClient, StorageNode, StorageServer, XmipStorage};
 use secret::{KekName, KeyStore};
+use xcore::lock::Locked;
 
 use super::reached::Behind;
 use super::{KEK, Planned, Reached};
@@ -40,8 +41,8 @@ impl Planned {
             Self::Arbitrating { local, application } => {
                 let local = local.open(linked, tuning)?;
                 let reached = application.open(linked, tuning)?;
-                *reached.serving.lock().expect("new listener") =
-                    local.serving.lock().expect("new listener").take();
+                let listener = local.serving.locked().take();
+                *reached.serving.locked() = listener;
                 return Ok(reached);
             }
             Self::Given(storage) => (storage, Behind::Given, None),

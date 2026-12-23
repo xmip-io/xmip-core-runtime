@@ -166,10 +166,10 @@ impl Running {
         let (send, work) = steps(
             &tree,
             &scope,
-            (&storage, &linked),
+            (&storage, &linked, &data),
             (running, &clock),
             preference,
-        );
+        )?;
         let populations = super::lifecycle::Populations::new(
             observed_work_processes,
             &scope,
@@ -331,7 +331,7 @@ fn opened(
 ) -> Result<(Vec<Receiving>, Sends), Refusal> {
     let guard = guard.map(|guard| guard.handshaking_within(tree.tuning.receive_handshake));
     let pins = Arc::new(Pinned::kept_at(data.join(crate::linked::PINNED)));
-    let sharing: Arc<dyn transport::Sharing> = Arc::new(transport::Shared::default());
+    let sharing = storage.location_sharing();
     let secrets = persist::storage::StoredSecrets(Arc::clone(storage.storage()));
     let held = crate::presenting::Held::new(Arc::new(secrets), own);
     open(
@@ -343,17 +343,14 @@ fn opened(
     .map_err(|problems| Refusal::at(StartupPhase::AcceptWork, problems))
 }
 
-/// The node's send step, registered for the operate library, and its work
-/// step over the Work Processes `running` opened, its Locations' Instances
-/// listed beside theirs (open problem 445), both over `storage`, each step's
-/// decisions — scans, timers, leases, retries due — on `clock`.
+/// Restore pending confirmations before registering either step.
 fn steps(
     tree: &ExecutionTree,
     scope: &str,
-    (storage, linked): (&Reached, &Linked),
+    (storage, linked, data): (&Reached, &Linked, &Path),
     (running, clock): (Vec<crate::work_step::Running>, &Arc<dyn Clock>),
     preference: Option<Arc<crate::membership::preference::Preference>>,
-) -> (Arc<SendStep>, Arc<WorkStep>) {
+) -> Result<(Arc<SendStep>, Arc<WorkStep>), Refusal> {
     let cluster = publication::cluster_location(&tree.service.cluster_name);
     let mut send = SendStep::new(
         (&cluster, scope),
@@ -361,6 +358,8 @@ fn steps(
         &tree.tuning,
         (linked.audit.clone(), Arc::clone(clock)),
     );
+    send.restore_receipts(data)
+        .map_err(|why| Refusal::at(StartupPhase::AcceptWork, vec![why.to_string()]))?;
     send.preference = preference;
     let send = Arc::new(send);
     SendStep::register(&send);
@@ -373,7 +372,7 @@ fn steps(
     );
     let work = Arc::new(work.timed_by(Arc::clone(clock)).locating(tree));
     WorkStep::register(&work);
-    (send, work)
+    Ok((send, work))
 }
 
 /// Whether the node routes: a Receive Location starts, whose receive cycle

@@ -162,7 +162,7 @@ pub fn send(runtime: &Runtime<'_>, departure: &mut Departure) -> Ended {
             .elapsed()
             .saturating_sub(durable_took.unwrap_or_default()),
     );
-    let sent = departed.iter().any(Departed::sent);
+    let sent = replay || departed.iter().any(Departed::sent);
     if step.is_lost(id) {
         step.remember(id, version, progress, &departed);
         return Ended::Lost(departed);
@@ -182,7 +182,11 @@ pub fn send(runtime: &Runtime<'_>, departure: &mut Departure) -> Ended {
     } else {
         (JourneyState::Failed, None)
     };
-    let mut outcome = said(&departed);
+    let mut outcome = if replay && departed.is_empty() {
+        format!("sent to {} (confirmed before restart)", to.name())
+    } else {
+        said(&departed)
+    };
     if let Some(after) = kept {
         #[expect(
             clippy::let_underscore_must_use,

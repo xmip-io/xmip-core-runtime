@@ -143,8 +143,7 @@ rcgen = { version = "0.14", optional = true }
 # A test's Subscription written as the expression its filter is
 # (`fixture::subscription`): only the test-support feature turns it on.
 expression = { workspace = true, optional = true }
-# The test authority's own temporary folder (`fixture::authority`,
-# `file::temporary`): only the test-support feature turns it on.
+# Directory sync for pending Send receipts and temporary folders in tests.
 file = { workspace = true, optional = true }
 # The one byte cursor a loaded contract reads the content through, the
 # percent-encoding of a call's refusal, and the wide string a directory
@@ -283,6 +282,7 @@ default = ["node"]
 # surface has, too.
 node = [
     "remote",
+    "dep:file",
     "dep:contract",
     "dep:prepare",
     "dep:transform",

@@ -21,7 +21,12 @@ pub(super) fn plan(
     local.storage.nodes.clear();
     local.storage.witness = None;
     let serving = Serving {
-        listen: local.storage.listen.clone().expect("validated listener"),
+        listen: local.storage.listen.clone().ok_or_else(|| {
+            Refusal::at(
+                crate::service::StartupPhase::ValidateStartup,
+                vec!["a witness needs a Storage listener".to_string()],
+            )
+        })?,
         witness: None,
         identity: listener,
         listed: Vec::new(),

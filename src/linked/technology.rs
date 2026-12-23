@@ -168,6 +168,7 @@ pub fn built_on<T: Configured>(
     (node, guard, pins, sharing, (presenting, presenters), turn, clock): OnNode<'_>,
 ) -> transport::Result<T> {
     let built = built
+        .with_publications(sharing.publications())
         .on_node(node)?
         .pinned_by(pins)
         .shared_by(sharing)

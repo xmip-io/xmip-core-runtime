@@ -16,7 +16,7 @@ use xaudit::program_audit::ProgramAudit;
 use xcore::spent::Spent;
 use xcore::told::told;
 
-use crate::message_path::{Carried, Runtime, carry};
+use crate::message_path::{Carried, Runtime, carry_reserved};
 
 mod carrying;
 mod contracts;
@@ -205,6 +205,13 @@ impl Receiving {
             if ended.is_err() {
                 break;
             }
+            if ordered
+                && polled
+                && let Some(rest) = carrying.retry_after(self.pace.backoff)
+                && stopping.rest(rest, None)
+            {
+                break;
+            }
             // Paused by an operator: nothing new is asked of the transport,
             // what arrives staying at its far end; what it carries ends
             // first, and its resume ends the rest (`crate::scope_pause`).
@@ -294,6 +301,7 @@ impl Receiving {
         carrying: &mut Carrying<'_>,
     ) -> Result<(), String> {
         carrying.count -= 1;
+        carrying.settled(carried.cycle());
         each(&carried);
         match telling {
             Err(failure) if !failure.retryable => Err(self.stopped(&failure.message)),
@@ -358,12 +366,11 @@ impl Receiving {
             });
             let tell = tell.clone();
             let held = places.split(1);
-            // Its account opens as its transport hands it over, and the
-            // carrying thread works for it: what it runs for it outside
-            // its I/O is Xmip's own share (`xcore::spent`).
+            // Charge the carrying thread's work outside I/O to Xmip.
             let spent = Spent::begin();
             pool.run(Box::new(move || {
                 let _entered = spent.entered();
+                let reserved = arrived.reserved_message;
                 let (received, acknowledgement) = received::received(arrived);
                 let telling = Telling {
                     tell: Some(tell),
@@ -374,7 +381,7 @@ impl Receiving {
                 // at least, and it goes alone where it is more than them all.
                 let lane = runtime.budget.lane(self.gate.lane);
                 let bytes = lane.received.hold(runtime.budget.carry());
-                let carried = carry(runtime, pickup, &self.gate, received);
+                let carried = carry_reserved(runtime, pickup, &self.gate, received, reserved);
                 drop(bytes);
                 self.audit_refused(&carried);
                 telling.told(carried);

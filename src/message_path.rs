@@ -196,6 +196,16 @@ pub fn carry(
     gate: &ReceiveGate,
     received: ReceivedStream,
 ) -> Carried {
+    carry_reserved(runtime, pickup, gate, received, None)
+}
+
+pub(crate) fn carry_reserved(
+    runtime: &Runtime<'_>,
+    pickup: &Pickup,
+    gate: &ReceiveGate,
+    received: ReceivedStream,
+    reserved: Option<xcore::MessageId>,
+) -> Carried {
     // One statement, one Storage node: the Stream's chunks, the Publication
     // and its Journeys (the owner, 2026-10-03).
     let statement = persist::storage::statement(runtime.storage);
@@ -209,7 +219,7 @@ pub fn carry(
     };
     let at = runtime.clock.unix_timestamp_nanos();
     runtime.send.crossed().attempted(&attempt, at);
-    let arrived = arriving(runtime, gate, received, Some(pickup));
+    let arrived = arriving(runtime, gate, received, Some(pickup), reserved);
     if let Arrived::Debatched {
         staged, children, ..
     } = &arrived

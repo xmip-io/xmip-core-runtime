@@ -1,6 +1,8 @@
-//! A live sender can repeat the Ledger write without repeating an accepted
-//! Stream. The receipt is local evidence only. A replacement sender still
+//! A sender can retry a Ledger completion across restarts without repeating
+//! an accepted Stream. The receipt is local evidence. A replacement sender still
 //! needs the destination to deduplicate by Journey ID (ADR-0018).
+
+mod journal;
 
 use std::collections::BTreeMap;
 use std::ops::Bound::{Excluded, Unbounded};
@@ -64,9 +66,12 @@ impl SendStep {
         id: JourneyId,
         version: Version,
     ) -> Option<(Progress, Vec<Departed>)> {
-        let state = self.lock();
-        let receipt = state.receipts.pending.get(&id)?;
-        (receipt.version == version).then(|| (receipt.progress.clone(), receipt.departed.clone()))
+        self.lock()
+            .receipts
+            .pending
+            .get(&id)
+            .filter(|receipt| receipt.version == version)
+            .map(|receipt| (receipt.progress.clone(), receipt.departed.clone()))
     }
 
     pub(super) fn remember(
@@ -82,6 +87,13 @@ impl SendStep {
                 progress: progress.clone(),
                 departed: departed.to_vec(),
             };
+            if let Some(folder) = &self.receipts_at
+                && let Err(why) = journal::keep(folder, id, &receipt)
+            {
+                self.failed(&format!(
+                    "cannot persist pending Send confirmation for {id}: {why}"
+                ));
+            }
             self.lock().receipts.pending.insert(id, receipt);
         }
     }
@@ -93,7 +105,13 @@ impl SendStep {
             .get(&id)
             .is_some_and(|receipt| receipt.version == version)
         {
-            pending.remove(&id);
+            let removed = pending.remove(&id);
+            drop(state);
+            if let (Some(folder), Some(receipt)) = (&self.receipts_at, removed)
+                && let Err(why) = journal::remove(folder, id, &receipt)
+            {
+                self.failed(&format!("cannot retire Send confirmation for {id}: {why}"));
+            }
         }
     }
 

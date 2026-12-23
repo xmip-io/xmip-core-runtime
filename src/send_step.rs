@@ -200,6 +200,7 @@ pub const SEND_SCAN: Duration = Duration::from_secs(1);
 /// A node's send step: what it sends, what it holds claimed, when each of
 /// its queues next has a retry due, and its figures per Send Port.
 pub struct SendStep {
+    receipts_at: Option<std::path::PathBuf>,
     pub(crate) preference: Option<Arc<crate::membership::preference::Preference>>,
     cluster: String,
     node: String,
@@ -266,6 +267,7 @@ impl SendStep {
     ) -> Self {
         Self {
             cluster: cluster.to_string(),
+            receipts_at: None,
             preference: None,
             node: node.to_string(),
             share: StreamShare::new(

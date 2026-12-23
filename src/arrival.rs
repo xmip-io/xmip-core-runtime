@@ -109,7 +109,7 @@ use kept::{keep, unreadable};
 /// message gate is handed a [`Message`].
 #[must_use]
 pub fn arrive(runtime: &Runtime<'_>, gate: &ReceiveGate, received: ReceivedStream) -> Arrived {
-    arriving(runtime, gate, received, None)
+    arriving(runtime, gate, received, None, None)
 }
 
 pub(crate) fn arriving(
@@ -117,6 +117,7 @@ pub(crate) fn arriving(
     gate: &ReceiveGate,
     mut received: ReceivedStream,
     pickup: Option<&crate::pickup::Pickup>,
+    reserved: Option<MessageId>,
 ) -> Arrived {
     let now = runtime.clock.unix_timestamp_nanos();
 
@@ -219,7 +220,7 @@ pub(crate) fn arriving(
     };
 
     // -- Message creation and default promotion ----------------------------
-    let message_id = MessageId::new(runtime.ids.next_u128());
+    let message_id = reserved.unwrap_or_else(|| MessageId::new(runtime.ids.next_u128()));
     let section_id = SectionId::new(runtime.ids.next_u128());
     // A clone shares the content: what a gate could not read is asked of it.
     let kept = stream.clone();

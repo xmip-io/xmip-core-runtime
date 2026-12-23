@@ -50,6 +50,16 @@ impl Reached {
         &self.storage
     }
 
+    /// Give this node's Locations access to its publication decisions.
+    pub(crate) fn location_sharing(&self) -> Arc<dyn transport::Sharing> {
+        let ledger = Arc::clone(self.storage());
+        Arc::new(transport::Shared::checking(move |id| {
+            ledger
+                .has_publication(id)
+                .map_err(|why| transport::TransportError::retryable(why.to_string()))
+        }))
+    }
+
     /// The size a Stream is written to the Ledger in.
     #[must_use]
     pub const fn chunk(&self) -> usize {
@@ -79,7 +89,7 @@ impl Reached {
         self.serving
             .locked()
             .as_ref()
-            .map_or_else(Vec::new, |server| server.peers())
+            .map_or_else(Vec::new, StorageServer::peers)
     }
 
     /// Each standby its own Storage node hands its writes to, while it is
