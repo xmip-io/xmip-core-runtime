@@ -1,5 +1,6 @@
 //! Each Storage node has its own process, disks, platform key store and TLS
 //! identity. Exercise process loss and network faults without orderly handover.
+mod disturbance;
 pub(super) mod mixed;
 pub(super) mod physical;
 mod reconcile;
@@ -84,12 +85,14 @@ pub(super) fn storage(place: &Path) {
         Arc::new(Sqlite::open(&place.join("audit")).expect("audit")),
     ];
     let home = Arc::from(keys(&place.join("key")));
-    let node = StorageNode::new(
+    let clock = Arc::new(disturbance::Offset::default());
+    let node = StorageNode::with_clock(
         engines,
         (home, KekName::new("storage").expect("name")),
         &listed,
         &identity,
         timings(),
+        Arc::<disturbance::Offset>::clone(&clock),
     )
     .expect("storage");
     if let Some(address) = witness {
@@ -101,6 +104,11 @@ pub(super) fn storage(place: &Path) {
     node.start(Duration::from_secs(5)).expect("started");
     for request in std::io::stdin().lines() {
         let command = request.expect("pipe");
+        if let Some(seconds) = command.strip_prefix("offset ") {
+            clock.set(seconds.parse().expect("signed clock offset"));
+            say(&command);
+            continue;
+        }
         if command == "handover" {
             node.stop();
             say("stopped orderly");

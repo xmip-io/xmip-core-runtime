@@ -10,6 +10,7 @@ use xcore::lock::{Locked, Waited};
 struct State {
     blocked: bool,
     stopped: bool,
+    cut: bool,
     delayed: usize,
 }
 
@@ -20,6 +21,11 @@ pub(super) struct Gate {
 }
 
 impl Gate {
+    /// Break the stream on the next frame and refuse subsequent handshakes.
+    pub(super) fn cut(&self) {
+        self.state.locked().cut = true;
+    }
+
     pub(super) fn block(&self) {
         let mut state = self.state.locked();
         state.delayed = 0;
@@ -42,6 +48,9 @@ impl Gate {
                 break;
             }
             let mut state = self.state.locked();
+            if state.cut {
+                break;
+            }
             if state.blocked {
                 state.delayed += size;
                 while state.blocked {

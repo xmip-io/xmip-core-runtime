@@ -1,5 +1,6 @@
 //! Both stores stay alive. Only the encrypted data paths pass through gates.
 //! Direct clients and the supervisor remain reachable even during isolation.
+mod clocks;
 mod link;
 
 use super::super::{mixed, timings};

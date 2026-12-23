@@ -101,6 +101,8 @@ pub(super) fn supervise(root: &Path) {
             child.send(&command);
             if command == "status" {
                 say(&format!("state {}", child.heard("state ", STARTED)));
+            } else if command.starts_with("offset ") {
+                say(&format!("offset {}", child.heard("offset ", STARTED)));
             }
         } else {
             let mut child = ChildProcess::start("blackout-store", root);
