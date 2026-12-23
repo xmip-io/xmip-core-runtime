@@ -393,6 +393,10 @@ mod tests {
         assert_eq!(verdict.status, status::OK);
         assert_eq!(verdict.diagnostics, [] as [String; 0]);
 
+        // Two full reads and a short final chunk in the C example.
+        let content = vec![b'x'; 2 * 8192 + 1];
+        assert!(bound.validate(&content).expect("multi-read input").held());
+
         assert_eq!(bound.implies("descriptor").as_deref(), Some("any"));
         assert_eq!(bound.implies("nothing-it-determines"), None);
 
