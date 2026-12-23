@@ -395,6 +395,7 @@ mod tests {
         Departed::Failed {
             to: Subscriber::SendPort("Out".to_string()),
             retryable,
+            delivery: transport::outgoing::Delivery::NotSent,
             detail: "the far end is down".to_string(),
         }
     }

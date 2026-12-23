@@ -55,14 +55,13 @@
 //! 38; the owner, 2026-12-02: *Yes, go ahead*).
 
 use std::cell::Cell;
-use std::fmt;
 use std::io::Read;
 
 use authorize::{Action, Attempt, Decision, authorize};
 use context::IdentityFacts;
 use route::Subscriber;
-use transport::Outgoing;
 use transport::error::TransportError;
+use transport::{Outgoing, outgoing::Delivery};
 use xcore::{clock::between, spent::on_io};
 use xfirewall::Direction;
 
@@ -111,6 +110,7 @@ pub enum Departed {
     Failed {
         to: Subscriber,
         retryable: bool,
+        delivery: Delivery,
         detail: String,
     },
 }
@@ -258,6 +258,7 @@ fn depart_one(
             return Some(Departed::Failed {
                 to: to.clone(),
                 retryable: false,
+                delivery: Delivery::NotSent,
                 detail: over.to_string(),
             });
         }
@@ -299,9 +300,11 @@ fn depart_one(
     // Send Location the name it was received under, else its pattern's or
     // the identifier (ADR-0024, amendments 2026-10-20 and 2026-10-21).
     let message = work.message.message_id().to_string();
+    let delivery = Cell::new(Delivery::NotSent);
     let outgoing = Outgoing::new(length, || {
         Ok(Box::new(share.sections(work.message.sections())) as Box<dyn Read + '_>)
     })
+    .reporting(&delivery)
     .keyed(&key)
     .fenced(fence)
     .checked(&still)
@@ -349,43 +352,11 @@ fn depart_one(
         Err(failure) => Departed::Failed {
             to: to.clone(),
             retryable: failure.retryable,
+            delivery: delivery.get(),
             detail: failure.message,
         },
     })
 }
 
-/// What departures came to, in words, as a Journey records it.
-#[must_use]
-pub fn said(departed: &[Departed]) -> String {
-    Said(departed).to_string()
-}
-
-/// Departures in words, each written straight into the one text
-/// [`said`] makes.
-struct Said<'a>(&'a [Departed]);
-
-impl fmt::Display for Said<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0.is_empty() {
-            return f.write_str("nowhere to go");
-        }
-        for (place, one) in self.0.iter().enumerate() {
-            if place > 0 {
-                f.write_str("; ")?;
-            }
-            match one {
-                Departed::Sent { to, presented } if presented.presented() => {
-                    write!(f, "sent to {to} presenting {presented}")
-                }
-                Departed::Sent { to, .. } => write!(f, "sent to {to}"),
-                Departed::NoSuchDestination { to } => write!(f, "no Send Location for {to}"),
-                Departed::ProcessNotRun { to } => write!(f, "{to} is run by no runtime yet"),
-                Departed::NotPermitted { to, decision } => {
-                    write!(f, "not permitted to {to}: {decision}")
-                }
-                Departed::Failed { to, detail, .. } => write!(f, "not sent to {to}: {detail}"),
-            }?;
-        }
-        Ok(())
-    }
-}
+mod outcome;
+pub use outcome::said;

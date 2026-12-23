@@ -47,6 +47,8 @@ impl Transport for LostReply {
 
     fn send_from(&self, target: &str, outgoing: Outgoing<'_>) -> transport::Result<()> {
         let key = outgoing.key().expect("Journey delivery key").to_owned();
+        // The supplier can act before the caller sees a reply.
+        outgoing.report(transport::outgoing::Delivery::Unconfirmed);
         queue(&self.place).send_from(target, outgoing)?;
         let mut calls = self.calls.locked();
         calls.push(key);
@@ -116,6 +118,9 @@ fn verify(failover: bool) {
                 id
             });
             assert_eq!(*calls.locked(), [id.to_string(), id.to_string()]);
+            if !failover {
+                assert_unconfirmed(&journey(storage.as_ref(), id));
+            }
             let location = if failover { "Second" } else { "Out" };
             assert_eq!(
                 sent_through(storage.as_ref(), id),
@@ -127,6 +132,16 @@ fn verify(failover: bool) {
     );
     assert_eq!(rows(&place), [b"order 1".to_vec()]);
     assert_eq!(process_orders(&place), [b"order 1".to_vec()]);
+}
+
+fn assert_unconfirmed(item: &journey::Journey) {
+    assert!(
+        item.entries()
+            .iter()
+            .any(|e| e.outcome.contains("Delivery unconfirmed")),
+        "{:?}",
+        item.entries()
+    );
 }
 
 /// Real HTTP disconnect. The supplier uses its durable SQLite queue and
@@ -188,13 +203,14 @@ fn http_delivery(timeout: bool) {
                     } else if timeout {
                         // Hold the connection open until the configured retry is queued.
                         told.wait_for(id, "waiting");
+                        assert_unconfirmed(&journey(storage.as_ref(), id));
                     } else {
                         // A clean EOF before any HTTP response currently fails the Journey.
                         drop(socket);
                         told.wait_for(id, "failed");
                         let failed = journey(storage.as_ref(), id);
                         assert_eq!(failed.state, JourneyState::Failed);
-                        eprintln!("lost reply: {:?}", failed.entries().last());
+                        assert_unconfirmed(&failed);
                         runtime
                             .send
                             .act(&id.to_string(), action::Act::Resume, "operator")
