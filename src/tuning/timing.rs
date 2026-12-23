@@ -38,6 +38,7 @@ impl Tuning {
         Cadence {
             beat: self.storage_beat,
             silence: self.storage_silence,
+            witness_renew: self.storage_witness_renew,
         }
     }
 
