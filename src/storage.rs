@@ -103,7 +103,7 @@ pub enum Planned {
         places: [PathBuf; 3],
         key_store: String,
         keys: PathBuf,
-        serving: Option<Serving>,
+        serving: Option<Box<Serving>>,
     },
     /// The Storage nodes listed, reached presenting `identity`.
     Reaching {
@@ -379,7 +379,7 @@ fn own(
         places,
         key_store: store.key_store,
         keys: store.keys,
-        serving,
+        serving: serving.map(Box::new),
     })
 }
 
