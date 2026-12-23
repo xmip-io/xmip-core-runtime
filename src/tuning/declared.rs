@@ -225,6 +225,10 @@ pub const TUNING: &Settings = &Settings {
             "Override the idle heartbeat interval calculated from Storage peer round trips.",
         ),
         measured(
+            "storage_witness_retry",
+            "Limit a refused witness reservation wait. Defaults to Storage peer silence.",
+        ),
+        measured(
             "storage_witness_renew",
             "Override the writer renewal interval calculated from peer silence and witness replies.",
         ),

@@ -49,12 +49,12 @@ fn exercise(remote: Option<usize>, traffic: bool) {
     let survivor = 1 - primary;
     if traffic {
         super::sustained::verify(pair.connect(), || {
-            failover(&mut pair, remote, primary, &address);
+            failover(&mut pair, remote, primary, &witness);
         });
     } else {
         let sender = pair.spawn("blackout-direct");
         let expected = direct_recovery::interrupted_at(sender, Route::Single, false);
-        failover(&mut pair, remote, primary, &address);
+        failover(&mut pair, remote, primary, &witness);
         assert_eq!(pair.settled(), survivor);
         direct_recovery::finish(|| pair.connect(), Route::Single, false, expected);
     }
@@ -64,7 +64,15 @@ fn exercise(remote: Option<usize>, traffic: bool) {
     witness.stop();
 }
 
-fn failover(pair: &mut Pair<'_>, remote: Option<usize>, primary: usize, address: &str) {
+fn failover(pair: &mut Pair<'_>, remote: Option<usize>, primary: usize, witness: &StorageServer) {
+    let address = witness.address().to_string();
+    let exchanges = || {
+        witness
+            .peers()
+            .iter()
+            .map(|peer| peer.exchanges)
+            .sum::<u64>()
+    };
     let survivor = 1 - primary;
     // No settle, drain or orderly handover between acknowledgement and death.
     if remote.is_some() {
@@ -78,6 +86,7 @@ fn failover(pair: &mut Pair<'_>, remote: Option<usize>, primary: usize, address:
             ChildProcess::start("blackout-store", &pair.root.join(primary.to_string()));
         std::mem::replace(&mut pair.stores[primary], replacement).killed();
     }
+    let before = exchanges();
     let start = Instant::now();
     loop {
         pair.stores[survivor].send("status");
@@ -89,8 +98,9 @@ fn failover(pair: &mut Pair<'_>, remote: Option<usize>, primary: usize, address:
         std::thread::sleep(STARTED / 500);
     }
     eprintln!(
-        "primary {primary}, Linux peer {remote:?}, takeover {:?}",
-        start.elapsed()
+        "primary {primary}, Linux peer {remote:?}, takeover {:?}, witness exchanges {}",
+        start.elapsed(),
+        exchanges().saturating_sub(before)
     );
     let promoted = Instant::now();
     let only = client(
@@ -110,7 +120,7 @@ fn failover(pair: &mut Pair<'_>, remote: Option<usize>, primary: usize, address:
     child.send(&pair.listed[primary]);
     assert_eq!(child.heard("bound ", STARTED), pair.listed[primary]);
     let mut endpoints = pair.listed.to_vec();
-    endpoints.push(address.to_owned());
+    endpoints.push(address);
     configure(child, &endpoints, &pair.authority, "storage");
     // Wait for the shared durable position without repeatedly issuing writes.
     assert_eq!(pair.settled(), survivor, "the old writer must follow");

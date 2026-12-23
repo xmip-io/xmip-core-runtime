@@ -46,6 +46,7 @@
 //! storage_beat = "100ms"                      # optional, otherwise measured
 //! storage_silence = "1s"                      # optional, otherwise measured
 //! storage_witness_renew = "250ms"            # optional, otherwise measured
+//! storage_witness_retry = "1s"              # optional cap on reservation waits
 //! storage_kept = 67108864                     # persist's standby::KEPT
 //! storage_wait = "1m"                         # persist's storage::HOLD
 //! storage_unwaited = 16384                    # persist's storage::UNWAITED
@@ -140,6 +141,7 @@ pub struct Tuning {
     pub storage_beat: Option<Duration>,
     pub storage_silence: Option<Duration>,
     pub storage_witness_renew: Option<Duration>,
+    pub storage_witness_retry: Option<Duration>,
     pub storage_kept: usize,
     pub storage_wait: Duration,
     pub storage_unwaited: usize,
@@ -244,6 +246,8 @@ impl Tuning {
             storage_silence: supplied("storage_silence").then(|| duration("storage_silence")),
             storage_witness_renew: supplied("storage_witness_renew")
                 .then(|| duration("storage_witness_renew")),
+            storage_witness_retry: supplied("storage_witness_retry")
+                .then(|| duration("storage_witness_retry")),
             storage_kept: count("storage_kept"),
             storage_wait: duration("storage_wait"),
             storage_unwaited: count("storage_unwaited"),
@@ -721,6 +725,17 @@ mod tests {
             let said = node(&refused, second).expect_err(out).join("\n");
             assert!(said.contains("storage_writer_kept"), "{out}: {said}");
         }
+    }
+
+    #[test]
+    fn witness_retry_cap_is_optional_and_independent() {
+        assert_eq!(read("").expect("defaults").cadence().witness_retry, None);
+        let policy = read("storage_witness_retry = \"350ms\"")
+            .expect("valid tuning")
+            .cadence();
+        assert_eq!(policy.witness_retry, Some(Duration::from_millis(350)));
+        assert_eq!(policy.witness_renew, None);
+        assert!(read("storage_witness_retry = \"0ms\"").is_err());
     }
 
     #[test]
