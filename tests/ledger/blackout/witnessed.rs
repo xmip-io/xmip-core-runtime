@@ -54,25 +54,47 @@ fn the_witness_admits_only_the_survivor_and_writes_need_both_disks() {
         super::physical::exercise(&mode);
     } else if std::env::var_os("XMIP_TEST_LINUX").is_some() {
         for remote in [1, 0] {
-            exercise(Some(remote), false);
+            exercise(Some(remote), Loss::Interrupted);
         }
     } else {
-        exercise(None, false);
+        exercise(None, Loss::Interrupted);
     }
 }
 
 #[test]
 fn sustained_traffic_survives_writer_loss() {
+    sustained(Loss::Process);
+}
+
+#[test]
+fn sustained_traffic_survives_permanent_writer_disk_loss() {
+    sustained(Loss::WriterDisk);
+}
+
+#[test]
+fn sustained_traffic_survives_permanent_standby_disk_loss() {
+    sustained(Loss::StandbyDisk);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Loss {
+    Interrupted,
+    Process,
+    WriterDisk,
+    StandbyDisk,
+}
+
+fn sustained(loss: Loss) {
     if std::env::var_os("XMIP_TEST_LINUX").is_some() {
         for remote in [0, 1] {
-            exercise(Some(remote), true);
+            exercise(Some(remote), loss);
         }
     } else {
-        exercise(None, true);
+        exercise(None, loss);
     }
 }
 
-fn exercise(remote: Option<usize>, traffic: bool) {
+fn exercise(remote: Option<usize>, loss: Loss) {
     let place = directory("witnessed");
     let authority = Authority::new();
     let witness = StorageServer::start(
@@ -88,23 +110,32 @@ fn exercise(remote: Option<usize>, traffic: bool) {
         None => Pair::configured(&place, [0, 1], authority, Some(address.clone())),
     };
     let primary = pair.settled();
-    let survivor = 1 - primary;
-    if traffic {
+    let failed = if loss == Loss::StandbyDisk {
+        1 - primary
+    } else {
+        primary
+    };
+    let survivor = 1 - failed;
+    eprintln!("{loss:?}, primary {primary}, failed {failed}, Linux peer {remote:?}");
+    if remote.is_some() {
+        assert_eq!(primary, 0, "exercise both initial writer placements");
+    }
+    if loss == Loss::Interrupted {
+        let sender = pair.spawn("blackout-direct");
+        let expected = direct_recovery::interrupted_at(sender, Route::Single, false);
+        failover(&mut pair, remote, (failed, loss), &witness, Duration::ZERO);
+        assert_eq!(pair.settled(), survivor);
+        direct_recovery::finish(|| pair.connect(), Route::Single, false, expected);
+    } else {
         let outage = std::env::var("XMIP_TEST_STORAGE_OUTAGE_SECONDS")
             .map_or(Duration::ZERO, |value| {
                 Duration::from_secs(value.parse().expect("outage seconds"))
             });
         super::sustained::verify(pair.connect(), outage, || {
-            failover(&mut pair, remote, primary, &witness, outage);
+            failover(&mut pair, remote, (failed, loss), &witness, outage);
         });
-    } else {
-        let sender = pair.spawn("blackout-direct");
-        let expected = direct_recovery::interrupted_at(sender, Route::Single, false);
-        failover(&mut pair, remote, primary, &witness, Duration::ZERO);
-        assert_eq!(pair.settled(), survivor);
-        direct_recovery::finish(|| pair.connect(), Route::Single, false, expected);
     }
-    assert_eq!(pair.settled(), survivor, "the old writer must follow");
+    assert_eq!(pair.settled(), survivor, "the restarted store must follow");
     assert_eq!(unmatched(&pair.connect(), 1).len(), 1);
     pair.blackout();
     witness.stop();
@@ -113,7 +144,7 @@ fn exercise(remote: Option<usize>, traffic: bool) {
 fn failover(
     pair: &mut Pair<'_>,
     remote: Option<usize>,
-    primary: usize,
+    (failed, loss): (usize, Loss),
     witness: &StorageServer,
     outage: Duration,
 ) {
@@ -125,32 +156,36 @@ fn failover(
             .map(|peer| peer.exchanges)
             .sum::<u64>()
     };
-    let survivor = 1 - primary;
-    // No settle, drain or orderly handover between acknowledgement and death.
-    if remote.is_some() {
-        assert_eq!(primary, 0, "exercise both initial writer placements");
-    }
-    if remote == Some(primary) {
-        pair.stores[primary].send("crash");
-        assert_eq!(pair.stores[primary].heard("crashed ", STARTED), "linux");
+    let survivor = 1 - failed;
+    let fresh = matches!(loss, Loss::WriterDisk | Loss::StandbyDisk);
+    // Never reopen the lost disk. Keep it inside the disposable test directory.
+    if remote == Some(failed) {
+        pair.stores[failed].send(if fresh { "lose-disk" } else { "crash" });
+        assert_eq!(pair.stores[failed].heard("crashed ", STARTED), "linux");
     } else {
-        let replacement =
-            ChildProcess::start("blackout-store", &pair.root.join(primary.to_string()));
-        std::mem::replace(&mut pair.stores[primary], replacement).killed();
+        let disk = if fresh {
+            let path = pair.root.join("replacement");
+            assert!(!path.try_exists().expect("fresh disk"));
+            path
+        } else {
+            pair.root.join(failed.to_string())
+        };
+        let replacement = ChildProcess::start("blackout-store", &disk);
+        std::mem::replace(&mut pair.stores[failed], replacement).killed();
     }
     let before = exchanges();
     let start = Instant::now();
     loop {
         pair.stores[survivor].send("status");
         let state = pair.stores[survivor].heard("state ", STARTED);
-        if state.starts_with("primary ") {
+        if state.starts_with("primary pending ") {
             break;
         }
         assert!(start.elapsed() < STARTED, "no takeover: {state}");
         std::thread::sleep(STARTED / 500);
     }
     eprintln!(
-        "primary {primary}, Linux peer {remote:?}, takeover {:?}, witness exchanges {}",
+        "survivor {survivor}, isolated primary after {:?}, witness exchanges {}",
         start.elapsed(),
         exchanges().saturating_sub(before)
     );
@@ -182,7 +217,7 @@ fn failover(
         }
         let renewals = exchanges().saturating_sub(checkpoint);
         eprintln!(
-            "writer offline {:?}, witness exchanges {renewals}",
+            "store offline {:?}, witness exchanges {renewals}",
             start.elapsed()
         );
         if outage > STARTED {
@@ -190,14 +225,14 @@ fn failover(
         }
     }
     let restarting = promoted.elapsed();
-    let child = &mut pair.stores[primary];
-    child.send(&pair.listed[primary]);
-    assert_eq!(child.heard("bound ", STARTED), pair.listed[primary]);
+    let child = &mut pair.stores[failed];
+    child.send(&pair.listed[failed]);
+    assert_eq!(child.heard("bound ", STARTED), pair.listed[failed]);
     let mut endpoints = pair.listed.to_vec();
     endpoints.push(address);
     configure(child, &endpoints, &pair.authority, "storage");
     // Wait for the shared durable position without repeatedly issuing writes.
-    assert_eq!(pair.settled(), survivor, "the old writer must follow");
+    assert_eq!(pair.settled(), survivor, "the restarted store must follow");
     let settled = promoted.elapsed();
     assert!(
         only.claim(id, "restored", 4, Duration::from_secs(60))
@@ -206,9 +241,12 @@ fn failover(
     );
     let resumed = promoted.elapsed();
     let entries = snapshot(&mut pair.stores[survivor]);
-    eprintln!("returning writer received {entries} snapshot entries");
+    eprintln!("rejoining store received {entries} snapshot entries");
+    if fresh {
+        assert!(entries > 0, "replacement never received a snapshot");
+    }
     eprintln!(
-        "after promotion: refusal {refused:?}, rejoin {:?}, write {:?}, total {resumed:?}",
+        "after isolation: refusal {refused:?}, rejoin {:?}, write {:?}, total {resumed:?}",
         settled.saturating_sub(restarting),
         resumed.saturating_sub(settled)
     );

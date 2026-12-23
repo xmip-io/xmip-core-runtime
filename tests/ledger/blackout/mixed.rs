@@ -91,11 +91,16 @@ pub(crate) fn host() {
 
 pub(super) fn supervise(root: &Path) {
     let mut store: Option<ChildProcess> = None;
+    let mut disk = root.to_path_buf();
     for command in std::io::stdin().lock().lines() {
         let command = command.expect("test supervisor");
-        if command == "crash" {
+        if command == "crash" || command == "lose-disk" {
             let child: ChildProcess = store.take().expect("running worker");
             child.killed();
+            if command == "lose-disk" {
+                disk = root.join("replacement");
+                assert!(!disk.try_exists().expect("fresh disk"));
+            }
             say("crashed linux");
         } else if let Some(child) = &mut store {
             child.send(&command);
@@ -107,7 +112,7 @@ pub(super) fn supervise(root: &Path) {
                 say(&format!("offset {}", child.heard("offset ", STARTED)));
             }
         } else {
-            let mut child = ChildProcess::start("blackout-store", root);
+            let mut child = ChildProcess::start("blackout-store", &disk);
             child.send(&command);
             say(&format!("bound {}", child.heard("bound ", STARTED)));
             store = Some(child);
