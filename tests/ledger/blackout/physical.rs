@@ -23,7 +23,13 @@ pub(crate) fn witness() {
     let server = StorageServer::start(test_node(&root), socket, &identity(), &["storage".into()])
         .expect("witness listener");
     say("witness-ready yes");
-    assert_eq!(line(), "stop");
+    loop {
+        match line().as_str() {
+            "exchanges" => say(&format!("exchanges {}", exchanges(&server))),
+            "stop" => break,
+            _ => panic!("unknown witness command"),
+        }
+    }
     server.stop();
 }
 
@@ -103,6 +109,16 @@ fn start(cmd: &mut Command, host: &str, exe: &str, task: &str, run: &str) -> Chi
         .arg(exe)
         .args(["child", "--exact", "--nocapture", "--test-threads=1"]);
     ChildProcess::piped(cmd)
+}
+
+pub(super) fn exchanges(server: &StorageServer) -> u64 {
+    server.peers().iter().map(|peer| peer.exchanges).sum()
+}
+
+pub(super) fn address_for_witness(authority: &Authority) -> (ChildProcess, String) {
+    let endpoint = address();
+    let (child, _) = arbiter(authority, &endpoint);
+    (child, endpoint)
 }
 
 fn arbiter(authority: &Authority, endpoint: &str) -> (ChildProcess, String) {

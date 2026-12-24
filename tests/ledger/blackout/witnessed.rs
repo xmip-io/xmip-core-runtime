@@ -1,5 +1,8 @@
 //! A dead writer, with an independent witness on the authenticated Storage plane.
+mod observer;
 mod partition;
+
+use observer::Witness;
 
 use super::super::{dead_message_queue::unmatched, test_node};
 use super::{
@@ -97,14 +100,8 @@ fn sustained(loss: Loss) {
 fn exercise(remote: Option<usize>, loss: Loss) {
     let place = directory("witnessed");
     let authority = Authority::new();
-    let witness = StorageServer::start(
-        test_node(&place.join("witness")),
-        TcpListener::bind("127.0.0.1:0").expect("witness listener"),
-        &authority.identity("storage"),
-        &["storage".into()],
-    )
-    .expect("independent witness");
-    let address = witness.address().to_string();
+    let mut witness = Witness::start(&place, &authority, remote.is_some());
+    let address = witness.address();
     let mut pair = match remote {
         Some(peer) => super::mixed::connect(&place, authority, &address, peer),
         None => Pair::configured(&place, [0, 1], authority, Some(address.clone())),
@@ -123,7 +120,13 @@ fn exercise(remote: Option<usize>, loss: Loss) {
     if loss == Loss::Interrupted {
         let sender = pair.spawn("blackout-direct");
         let expected = direct_recovery::interrupted_at(sender, Route::Single, false);
-        failover(&mut pair, remote, (failed, loss), &witness, Duration::ZERO);
+        failover(
+            &mut pair,
+            remote,
+            (failed, loss),
+            &mut witness,
+            Duration::ZERO,
+        );
         assert_eq!(pair.settled(), survivor);
         direct_recovery::finish(|| pair.connect(), Route::Single, false, expected);
     } else {
@@ -132,7 +135,7 @@ fn exercise(remote: Option<usize>, loss: Loss) {
                 Duration::from_secs(value.parse().expect("outage seconds"))
             });
         super::sustained::verify(pair.connect(), outage, || {
-            failover(&mut pair, remote, (failed, loss), &witness, outage);
+            failover(&mut pair, remote, (failed, loss), &mut witness, outage);
         });
     }
     assert_eq!(pair.settled(), survivor, "the restarted store must follow");
@@ -145,17 +148,10 @@ fn failover(
     pair: &mut Pair<'_>,
     remote: Option<usize>,
     (failed, loss): (usize, Loss),
-    witness: &StorageServer,
+    witness: &mut Witness,
     outage: Duration,
 ) {
-    let address = witness.address().to_string();
-    let exchanges = || {
-        witness
-            .peers()
-            .iter()
-            .map(|peer| peer.exchanges)
-            .sum::<u64>()
-    };
+    let address = witness.address();
     let survivor = 1 - failed;
     let fresh = matches!(loss, Loss::WriterDisk | Loss::StandbyDisk);
     // Never reopen the lost disk. Keep it inside the disposable test directory.
@@ -173,7 +169,7 @@ fn failover(
         let replacement = ChildProcess::start("blackout-store", &disk);
         std::mem::replace(&mut pair.stores[failed], replacement).killed();
     }
-    let before = exchanges();
+    let before = witness.exchanges();
     let start = Instant::now();
     loop {
         pair.stores[survivor].send("status");
@@ -187,7 +183,7 @@ fn failover(
     eprintln!(
         "survivor {survivor}, isolated primary after {:?}, witness exchanges {}",
         start.elapsed(),
-        exchanges().saturating_sub(before)
+        witness.exchanges().saturating_sub(before)
     );
     let promoted = Instant::now();
     let only = client(
@@ -204,7 +200,7 @@ fn failover(
     );
     let refused = promoted.elapsed();
     if !outage.is_zero() {
-        let checkpoint = exchanges();
+        let checkpoint = witness.exchanges();
         while start.elapsed() < outage {
             std::thread::sleep((outage / 8).min(outage.saturating_sub(start.elapsed())));
             let error = only
@@ -215,7 +211,7 @@ fn failover(
                 "{error}"
             );
         }
-        let renewals = exchanges().saturating_sub(checkpoint);
+        let renewals = witness.exchanges().saturating_sub(checkpoint);
         eprintln!(
             "store offline {:?}, witness exchanges {renewals}",
             start.elapsed()
