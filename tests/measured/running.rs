@@ -119,9 +119,9 @@ fn carried(payload_size: usize) {
     // The Ledger's sync, the disk's time, printed beside it and held to
     // nothing (ADR-0018, amendment 2026-11-09).
     let disk = outcomes.disk_sync.expect("and the disk's time beside it");
-    eprintln!(
+    super::say(&format!(
         "Xmip's own share per Message {own:?}, the disk's sync beside it {disk:?}, the fastest \
          of five"
-    );
+    ));
     worked_beside_a_plain_wake("Xmip's own share per Message", own, idle);
 }

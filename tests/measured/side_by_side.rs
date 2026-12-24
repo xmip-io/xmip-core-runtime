@@ -93,6 +93,7 @@ fn eight_senders_at_once_on_disk_report_durable_latency() {
     measure(Ledger::Disk);
 }
 
+#[derive(Clone, Copy)]
 enum Ledger {
     Memory,
     Disk,
@@ -260,11 +261,11 @@ fn measure(ledger: Ledger) {
     // the rule's processor-time half beside the plain wakes measured at the
     // far end (`xcore::latency::worked_beside_a_plain_wake`).
     let own = outcomes.own_share.expect("the node measured its own share");
-    eprintln!(
+    super::say(&format!(
         "Xmip's own share per send of eight senders at once {own:?}, the disk's sync beside it \
          {:?}, the fastest of five",
         outcomes.disk_sync
-    );
+    ));
     if matches!(ledger, Ledger::Memory) {
         assert!(
             answered.fastest_of_five < Duration::from_millis(5),
