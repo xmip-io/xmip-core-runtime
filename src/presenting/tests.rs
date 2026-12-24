@@ -153,6 +153,32 @@ fn send(
 }
 
 #[test]
+fn send_presents_shared_and_outgoing_secrets_but_never_incoming_ones() {
+    let mut tree = tree(
+        "[[send_locations]]\nname = \"Out\"\naddress = \"sftp://h/in\"\nparty = \"party-x\"\n",
+    );
+    let identities = &mut tree.parties[0].identities;
+    identities[1].purpose = Purpose::Both;
+    let incoming = configure::PartyIdentity::new("password", Purpose::Receive, "external")
+        .presenting("incoming.only");
+    identities.insert(0, incoming);
+    let kept = Arc::new(Kept::default());
+    let held = held(&kept, None);
+    let (shown, handed) = send(&tree, "Out", SFTP, &held).expect("resolves");
+    let shown = shown.expect("shown");
+    let names: Vec<_> = shown
+        .identities
+        .iter()
+        .map(|one| one.secret.as_str())
+        .collect();
+    assert_eq!(names, ["party-x.login", "party-x.sftp"]);
+    kept.set("party-x.login", SecretKind::Password, &Kept::drawn());
+    let handed = handed.expect("handed");
+    let shared = handed.first().secured().secret().expect("shared login");
+    assert_eq!(shared.name().as_str(), "party-x.login");
+}
+
+#[test]
 fn a_party_named_on_the_location_hands_its_send_identities_its_technology_presents_in_order() {
     let tree = tree(
         "[[send_locations]]\nname = \"Out\"\naddress = \"sftp://h/in\"\nparty = \"party-x\"\n",

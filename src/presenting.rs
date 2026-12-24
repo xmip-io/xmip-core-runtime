@@ -310,10 +310,7 @@ fn sending(
         ));
     };
     let mut identities = Vec::new();
-    for identity in &declared.identities {
-        if identity.purpose != Purpose::Send {
-            continue;
-        }
+    for identity in declared.configured_for(Purpose::Send) {
         let named = mechanisms
             .iter()
             .find(|declared| declared.name() == identity.mechanism);
