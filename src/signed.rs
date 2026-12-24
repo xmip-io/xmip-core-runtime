@@ -164,6 +164,10 @@ pub fn sliced_signed(
             configure::cluster::cluster_name(cluster)?.unwrap_or_default(),
         ),
     };
+    let problems = crate::start::validate(&sliced);
+    if !problems.is_empty() {
+        return Err(format!("cannot publish {node}: {}", problems.join("\n")));
+    }
     let place = match authority {
         Some(place) => place.to_path_buf(),
         None => own_authority(&name)?,
