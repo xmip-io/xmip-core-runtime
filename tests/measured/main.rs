@@ -31,8 +31,9 @@
 //! - `due.rs`: a queue's retry woken for within a millisecond of its due
 //!   time;
 //! - `directory_watch.rs`: a dropped watch ends its thread at once;
-//! - `resume_lookup.rs`: the extra reservation read beside an Instance
-//!   lookup, in process and through Storage over loopback TLS;
+//! - `resume_lookup.rs`: separate and combined reservation and Instance
+//!   reads, in process and through Storage over loopback TLS;
+//! - `round_trip.rs`: thread wake and persistent TCP and TLS echo costs;
 //! - `sequenced_cost.rs` and `work_turn.rs`: what a hop's sequence check
 //!   and a Work Process's turn cost, each under the millisecond;
 //! - `work_drain.rs`: a backlog of 2,000 drained through a Work Process over
@@ -104,6 +105,7 @@ mod membership;
 mod plane;
 mod relayed;
 mod resume_lookup;
+mod round_trip;
 mod running;
 mod send_drain;
 mod sequenced_cost;

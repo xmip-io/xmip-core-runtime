@@ -126,8 +126,9 @@ fn a_second_worker_can_only_take_the_unrelated_order_while_the_first_is_claimed(
             .claim(first, &cluster.node_scope(1), 123, lease)
             .expect("claimed")
             .expect("first worker");
+        let (server, client) = super::loopback::over_the_wire(storage, super::sending::PATIENCE);
         working(
-            storage,
+            &client,
             running("PT1H", &Arc::new(AtomicBool::new(false))),
             |on| {
                 let queue = on.0.work.running()[0].queue;
@@ -149,5 +150,8 @@ fn a_second_worker_can_only_take_the_unrelated_order_while_the_first_is_claimed(
                 assert_ne!(state(delivery), JourneyState::Active, "{turns:?}");
             },
         );
+        // Join the connection threads before the temporary RocksDB closes.
+        drop(client);
+        server.stop();
     });
 }

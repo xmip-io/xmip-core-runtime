@@ -264,13 +264,16 @@ impl Taking<'_> {
             Ok(keys) => keys,
             Err(why) => return fail(&work, why),
         };
-        let priority = match self.priority(&work, &keys) {
-            Ok(Some(held)) => held,
-            Ok(None) => return Ok(None),
-            Err(why) => return fail(&work, why),
-        };
-        let (instance_id, record) = match self.instance(&work, &keys) {
-            Ok(found) => found,
+        let (instance_id, record, priority) = match self.instance(&work, &keys) {
+            Ok(persist::storage::TurnRead::Ready(id, record, mine)) => (id, record, mine),
+            Ok(persist::storage::TurnRead::Behind { queue, at }) => {
+                self.why = "a resumed Message of the same key takes its turn first";
+                self.on.push(Position {
+                    watched: Watched::Head(queue),
+                    at,
+                });
+                return Ok(None);
+            }
             Err(why) => return fail(&work, why),
         };
         let over = record.as_ref().map_or(0, |record| record.turns);
@@ -364,12 +367,21 @@ impl Taking<'_> {
         &mut self,
         work: &ReceivedWork,
         keys: &[(u32, String)],
-    ) -> Result<(u128, Option<InstanceRecord>), String> {
+    ) -> Result<persist::storage::TurnRead, String> {
+        use persist::storage::TurnRead;
+
         let journey = work.journey.journey_id().value();
         if self.running.sets.is_empty() {
-            return Ok((journey, self.record.take()));
+            return Ok(TurnRead::Ready(journey, self.record.take(), Vec::new()));
         }
-        self.running
-            .instance(self.runtime.storage.as_ref(), journey, keys)
+        let storage = self.runtime.storage.as_ref();
+        let queues = super::resume::queues(self.running, &work.journey, keys);
+        if queues.is_empty() {
+            let (id, record) = self.running.instance(storage, journey, keys)?;
+            return Ok(TurnRead::Ready(id, record, Vec::new()));
+        }
+        storage
+            .read_turn(&queues, journey)
+            .map_err(|why| why.to_string())
     }
 }
