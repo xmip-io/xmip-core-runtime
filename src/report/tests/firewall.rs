@@ -226,6 +226,32 @@ fn the_firewall_beside_the_file_is_read_and_the_publication_s_attempts_set_besid
 }
 
 #[test]
+fn the_same_node_name_in_another_cluster_cannot_supply_attempts() {
+    let names = names();
+    let (_folder, cluster, directory) = written("firewall-scope", &names, None);
+    let here = format!("xmip:///{}", names.cluster);
+    let elsewhere = format!("{here}-other");
+    let other = publication(&names).replace(&here, &elsewhere);
+    let mut mixed = Publication::read(&other).expect("other publication");
+    mixed.node = here;
+    for (text, reason) in [
+        (other, "expected a publication from"),
+        (
+            mixed.to_toml().expect("mixed publication"),
+            "outside the publication",
+        ),
+    ] {
+        let Err(Unanswered::Refused(refused)) = opened(&json!({
+            "report": NAME, "configuration": cluster, "node": names.receiving,
+            "program": "xmip", "directory": directory, "publication": text,
+        })) else {
+            panic!("cross-cluster evidence was accepted");
+        };
+        assert!(refused.contains(reason), "{refused}");
+    }
+}
+
+#[test]
 fn a_publication_that_does_not_read_refuses_the_open_in_words() {
     let names = names();
     let (_folder, cluster, directory) = written("firewall-unread", &names, Some(&firewall(&names)));

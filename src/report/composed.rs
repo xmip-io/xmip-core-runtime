@@ -177,7 +177,27 @@ impl Composed {
     /// Where the publication does not read.
     pub(super) fn published(mut self, publication: Option<&str>) -> Result<Self, String> {
         if let Some(text) = publication {
-            self.published = Some(Publication::read(text)?);
+            let published = Publication::read(text)?;
+            let cluster = crate::running::publication::cluster_location(
+                &self.configuration.service.cluster_name,
+            );
+            let selected = node::Scope::new(&cluster);
+            let publisher = node::Scope::new(&published.node);
+            if !selected.contains(publisher) {
+                return Err(format!(
+                    "expected a publication from {cluster} or one of its nodes"
+                ));
+            }
+            // Matching a firewall path uses a short node name. Check its
+            // full scope first so another cluster cannot supply the counts.
+            if published
+                .crossings
+                .iter()
+                .any(|entry| !publisher.contains(node::Scope::new(&entry.node)))
+            {
+                return Err("a crossing is outside the publication's scope".to_string());
+            }
+            self.published = Some(published);
         }
         Ok(self)
     }
