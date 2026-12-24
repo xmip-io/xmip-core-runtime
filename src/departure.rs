@@ -193,6 +193,20 @@ fn depart_port(
             return departed;
         }
         let said = said(std::slice::from_ref(&one));
+        // A station may already have acted. An alternate Location would
+        // replay the same operation just as surely as a transport retry.
+        if matches!(
+            one,
+            Departed::Failed {
+                delivery: Delivery::UnconfirmedNoReplay,
+                ..
+            }
+        ) {
+            standing.after = None;
+            standing.given_up = Some(said);
+            departed.push(one);
+            return departed;
+        }
         // Its Port's guards judge the try (ADR-0048, amendment 2026-11-14).
         let took = between(trying, runtime.clock.monotonic_nanos());
         standing.after = Sends::again(runtime.sends, port.name, (standing.tries, took), &one);

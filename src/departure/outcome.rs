@@ -40,7 +40,9 @@ impl fmt::Display for Said<'_> {
                     let status = match delivery {
                         Delivery::NotSent => "not sent to",
                         Delivery::Rejected => "Delivery rejected by",
-                        Delivery::Unconfirmed => "Delivery unconfirmed for",
+                        Delivery::Unconfirmed | Delivery::UnconfirmedNoReplay => {
+                            "Delivery unconfirmed for"
+                        }
                     };
                     write!(f, "{status} {to}: {detail}")
                 }

@@ -233,7 +233,12 @@ impl Receiving {
             let began = Instant::now();
             let most = usize::try_from(places.charge()).unwrap_or(1);
             watched.tell(self.transport.as_ref());
-            let received = self.transport.receive_up_to(most);
+            let mut rejected = transport::Turned::new();
+            let received =
+                transport::turned::receive(|| self.transport.receive_up_to(most), &mut rejected);
+            if !rejected.is_empty() {
+                self.audit_turned_away(rejected);
+            }
             self.audit_turned_away(self.transport.turned_away());
             let outcome = match received {
                 Ok(arrivals) if arrivals.is_empty() => Ended::Nothing,

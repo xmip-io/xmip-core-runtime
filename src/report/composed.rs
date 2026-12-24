@@ -182,8 +182,8 @@ impl Composed {
                 &self.configuration.service.cluster_name,
             );
             let selected = node::Scope::new(&cluster);
-            let publisher = node::Scope::new(&published.node);
-            if !selected.contains(publisher) {
+            let source = node::Scope::new(&published.node);
+            if !selected.contains(source) {
                 return Err(format!(
                     "expected a publication from {cluster} or one of its nodes"
                 ));
@@ -193,7 +193,7 @@ impl Composed {
             if published
                 .crossings
                 .iter()
-                .any(|entry| !publisher.contains(node::Scope::new(&entry.node)))
+                .any(|entry| !source.contains(node::Scope::new(&entry.node)))
             {
                 return Err("a crossing is outside the publication's scope".to_string());
             }
