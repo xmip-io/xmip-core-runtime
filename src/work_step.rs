@@ -62,6 +62,7 @@ mod paused;
 mod quantum;
 mod reading;
 mod registered;
+mod resume;
 mod running;
 mod turning;
 mod waiting;

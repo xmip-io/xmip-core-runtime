@@ -40,6 +40,7 @@ use crate::sequence::{Placing, Queued, behind, waits_on};
 mod advance;
 mod claim;
 mod history;
+mod order;
 mod publications;
 pub(super) mod written;
 
@@ -263,6 +264,11 @@ impl Taking<'_> {
             Ok(keys) => keys,
             Err(why) => return fail(&work, why),
         };
+        let priority = match self.priority(&work, &keys) {
+            Ok(Some(held)) => held,
+            Ok(None) => return Ok(None),
+            Err(why) => return fail(&work, why),
+        };
         let (instance_id, record) = match self.instance(&work, &keys) {
             Ok(found) => found,
             Err(why) => return fail(&work, why),
@@ -330,13 +336,15 @@ impl Taking<'_> {
                 Err(why) => return fail(&work, why.to_string()),
             };
         }
-        Ok(Some(self.written(
+        let mut prepared = self.written(
             work,
             (instance_id, over),
             (checkpoint, instance),
             ended.as_ref(),
             now,
-        )))
+        );
+        prepared.turn.hand_on.leaves.extend(priority);
+        Ok(Some(prepared))
     }
 
     /// `work`'s key in each set the Work Process follows that it has every
@@ -348,29 +356,6 @@ impl Taking<'_> {
     /// The correlation key `key`'s identifier.
     fn correlation(&self, key: &(u32, String)) -> u128 {
         self.running.correlation(key)
-    }
-
-    /// What a turn of `work` over the Instance `instance`, read at the turn
-    /// `over`, waits on where that Instance does not take it, or moved since:
-    /// the Instance, and where it is the one `work` started — no key of
-    /// `keys` naming one — each key, held by none.
-    fn waits_for(
-        &self,
-        (instance, over): (u128, u64),
-        work: &ReceivedWork,
-        keys: &[(u32, String)],
-    ) -> Vec<Position> {
-        let mut on = vec![Position {
-            watched: Watched::Instance(instance),
-            at: over,
-        }];
-        if instance == work.journey.journey_id().value() {
-            on.extend(keys.iter().map(|key| Position {
-                watched: Watched::Key(self.correlation(key)),
-                at: 0,
-            }));
-        }
-        on
     }
 
     /// The Instance `work` belongs to: the one a key of its correlates to,

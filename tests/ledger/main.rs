@@ -175,6 +175,7 @@ mod work_instances;
 mod work_panicked;
 mod work_process;
 mod work_recovery;
+mod work_resume;
 mod work_sequenced;
 mod work_turning;
 
@@ -273,6 +274,8 @@ fn child() {
         "sending" => send_killed::send_until_killed(&test_node(&place)),
         "fenced" => fenced::send_in_order_until_killed(&test_node(&place)),
         "working" => work_process::work_until_killed(&test_node(&place)),
+        "resume-due" => work_resume::resume(&test_node(&place), true),
+        "resume-arrival" => work_resume::resume(&test_node(&place), false),
         "work-timer" => work_recovery::waiting(&test_node(&place)),
         "work-interrupted" => work_recovery::interrupted(&test_node(&place)),
         "turn-audit" => turn_audit::commit_until_killed(&test_node(&place), None),

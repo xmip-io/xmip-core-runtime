@@ -9,9 +9,8 @@
 //! **Each is one write under a claim** on the Message, so it is the one
 //! writer of its Journey while it acts:
 //!
-//! - **Resume** writes the Journey Active, its tries begun anew, and moves
-//!   it to the end of its Work Process's queue, from where the step takes
-//!   its turn again; one whose failed turn was its timer's is written
+//! - **Resume** keeps the original queue position and resets the tries.
+//!   An arrival becomes Active. A failed timer turn is written
 //!   Waiting instead, due now, at its place. Where its turn failed its
 //!   Instance, that turn alone takes the Instance on again, from where it
 //!   stood before it (`super::turning`): every other Message of its key
@@ -35,7 +34,7 @@ use xcore::{IdGenerator, JourneyId, UuidV7Generator};
 use super::WorkStep;
 use super::acts::Made;
 use super::running::Running;
-use super::turning::written::{entry, hand_on};
+use super::turning::written::{TIMER_FAILED, entry, hand_on};
 use crate::journey_act::{self, Acting, acted, claimed_by_another, dismissed};
 
 /// The Instance a Journey's turn failed: its identifier, its record and its
@@ -103,12 +102,12 @@ impl WorkStep {
         if let Err(refused) = acting.unchanged(act, id, &seen) {
             return released(refused);
         }
-        let failed = match self.failed_by(running, &kept) {
+        let (failed, places) = match self.failed_by(running, &kept) {
             Ok(failed) => failed,
             Err(problem) => return released(acting.not_done(act, id, &problem)),
         };
         let said = said(act, (id, who), running, failed.is_some());
-        match self.written(running, act, (&claim, kept), failed, &said) {
+        match self.written(running, act, (&claim, kept), (failed, places), &said) {
             Ok(true) => {}
             Ok(false) => {
                 return Err(acting.not_done(act, id, "its claim lapsed before it was written"));
@@ -152,20 +151,26 @@ impl WorkStep {
 
     /// The Instance the turn of `kept` failed, where it failed one: found by
     /// its Message's keys as its turn found it, and failed by this Journey.
-    fn failed_by(&self, running: &Running, kept: &Journey) -> Result<Option<Failed>, String> {
+    fn failed_by(
+        &self,
+        running: &Running,
+        kept: &Journey,
+    ) -> Result<(Option<Failed>, Vec<persist::storage::Hold>), String> {
         let id = kept.journey_id().value();
         let Some(held) = kept.messages().last() else {
-            return Ok(None);
+            return Ok((None, Vec::new()));
         };
         let message = crate::ledger::read_message(&self.storage, held.message_id)?
             .ok_or_else(|| format!("the Ledger holds no Message {}", held.message_id))?;
         let keys = running.keys(kept, &message)?;
+        let places = super::resume::places(running, kept, &keys);
         let (instance, record) = running.instance(self.storage.as_ref(), id, &keys)?;
         let Some(record) = record.filter(|record| !record.ended) else {
-            return Ok(None);
+            return Ok((None, places));
         };
         let state: Instance = form::read(&record.body).map_err(|why| why.to_string())?;
-        Ok((state.failed_by() == Some(id)).then_some((instance, record, state)))
+        let failed = (state.failed_by() == Some(id)).then_some((instance, record, state));
+        Ok((failed, places))
     }
 
     /// `act` on `kept` under `claim`, written as one: the Journey as the act
@@ -176,32 +181,39 @@ impl WorkStep {
         running: &Running,
         act: Act,
         (claim, kept): (&Claim, Journey),
-        failed: Option<Failed>,
+        (failed, places): (Option<Failed>, Vec<persist::storage::Hold>),
         said: &str,
     ) -> Result<bool, String> {
         let queue = running.queue;
         let resume = act == Act::Resume;
-        let due = failed
-            .as_ref()
-            .is_some_and(|(_, _, state)| failed_when_due(state, kept.journey_id().value()));
+        let due = kept
+            .entries()
+            .last()
+            .is_some_and(|entry| entry.action == TIMER_FAILED)
+            || failed
+                .as_ref()
+                .is_some_and(|(_, _, state)| failed_when_due(state, kept.journey_id().value()));
         let mut after = acted(kept, act, said);
         if resume && due {
             after.state = JourneyState::Waiting;
         }
         let mut hand_on = hand_on(claim, &after, Made::default());
         hand_on.cleared = vec![queue];
-        if resume {
-            if due {
-                hand_on.waits = Some(Wait {
-                    queue,
-                    after_nanos: 0,
-                });
-            } else {
-                hand_on.requeued = vec![queue];
+        // Clearing the failure makes the original held entry eligible.
+        // Moving it to the tail would let a later arrival take its turn.
+        if resume && due {
+            hand_on.waits = Some(Wait {
+                queue,
+                after_nanos: 0,
+            });
+        } else if resume {
+            if failed.is_none() {
+                hand_on.queued = places;
             }
         } else {
             hand_on.leaves = std::iter::once(queue)
                 .chain(crate::sequence::let_go(&after))
+                .chain(places.into_iter().map(|hold| hold.queue))
                 .collect();
         }
         let Some((instance, record, mut state)) = failed.filter(|_| !resume) else {

@@ -17,7 +17,7 @@
 //! failed it, and nothing the turn made, so an operator's Resume takes the
 //! turn again from there and no Message it published goes out twice.
 
-use journey::{Journey, JourneyState};
+use journey::{Journey, JourneyEntry, JourneyState};
 use persist::storage::{
     Claim, Failure, HandOn, Hop, InstanceKey, InstanceRecord, InstanceWrite, Step, Turn, Wait,
 };
@@ -186,6 +186,10 @@ pub(in crate::work_step) fn hand_on(claim: &Claim, journey: &Journey, mut made: 
     }
 }
 
+/// A refusal or panic leaves no new Instance history. Keep the event
+/// on the failed Journey in the same write so Resume can repeat it.
+pub(in crate::work_step) const TIMER_FAILED: &str = "work_timer_failed";
+
 /// `journey`, of `running`'s queue, written Failed with `why` under
 /// `claim`, kept in its queue for an operator: `Failed` where written,
 /// waiting where its claim was another's — a turn whose write landed ended
@@ -197,7 +201,20 @@ fn failed(
     mut journey: Journey,
     why: &str,
 ) -> Turned {
-    journey.state = JourneyState::Failed;
+    if journey.state == JourneyState::Waiting
+        && let Some(message) = journey.messages().last().copied()
+    {
+        let entry = JourneyEntry {
+            execution_id: xcore::ExecutionId::new(runtime.ids.next_u128()),
+            message_id: message.message_id,
+            action: TIMER_FAILED.to_string(),
+            outcome: why.to_string(),
+            timestamp_unix_nanos: runtime.clock.unix_timestamp_nanos(),
+        };
+        journey = journey.append(entry, JourneyState::Failed);
+    } else {
+        journey.state = JourneyState::Failed;
+    }
     journey.current_work_process = Some(running.name.clone());
     let mut hand_on = hand_on(claim, &journey, Made::default());
     hand_on.failed = Some(Failure {
