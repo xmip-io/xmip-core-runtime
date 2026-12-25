@@ -30,6 +30,7 @@ fn installed_access() {
                 .env_remove("XMIP_DIRECTORY_CHECKPOINT")
                 .env_remove("XMIP_DIRECTORY_ID")
                 .env_remove("XMIP_DIRECTORY_SNAPSHOT")
+                .env("XMIP_HOSTED_CLUSTER", "alpha")
                 .env_remove("XMIP_INSTALLATION_MODE")
                 .env("XMIP_TEST_DIRECTORY_CASE", case);
             if case == "installed" {
@@ -62,6 +63,12 @@ groups = ["id1"]
         return;
     };
     let grants = Grants::for_node("alpha", &policy).expect("node");
+    assert_eq!(Grants::hosted(&policy).expect("hosted"), grants);
+    assert_eq!(
+        Grants::require_account("alpha", Role::Administrator).is_ok(),
+        scenario == "installed"
+    );
+    assert!(Grants::require_account("beta", Role::Developer).is_err());
     let expected = (scenario == "installed").then_some(Role::Administrator);
     assert_eq!(grants.account(&account), expected);
     assert_eq!(grants.account("*"), None);
@@ -106,20 +113,48 @@ groups = ["id1"]
     if expected.is_some() {
         let path = std::env::var_os("XMIP_DIRECTORY_SNAPSHOT").expect("path");
         let first = std::fs::read_to_string(&path).expect("policy");
-        let observer = first
-            .replace("issued = 0", "issued = 1")
+        let (pem, key, roots) = authority.pem("remote");
+        let chain = authenticate::x509::Chain::from_pem(&pem).expect("certificate");
+        let digest = codec::hex::encode(&codec::digest::sha256(chain.leaf()));
+        let identity = tls::Identity::from_pem(pem.as_bytes(), key.as_bytes(), roots.as_bytes())
+            .expect("client");
+        let remote = xmip_core_runtime::plane::Remote::retrying(
+            &listener.address(),
+            &identity,
+            vec![],
+            Arc::new(xcore::SystemClock),
+        )
+        .expect("session");
+        let granted = first.replace("issued = 0", "issued = 1")
+            + &format!("\n[[members]]\ncertificate_sha256 = '{digest}'\ngroups = ['id1']\n");
+        std::fs::write(&path, &granted).expect("grant");
+        assert!(remote.publication().is_ok());
+        let set = |target| remote.set_secret(0, target, secret).expect("reply").0;
+        assert_eq!(set("xmip:///beta/node/one"), Outcome::Denied);
+        assert_eq!(set("xmip:///alpha/node/one"), Outcome::Refused);
+        let observer = granted
+            .replace("issued = 1", "issued = 2")
             .replace("Administrator", "Observer");
         std::fs::write(&path, &observer).expect("downgrade");
         assert!(local.publication().is_ok());
+        assert!(Grants::require_account("alpha", Role::Developer).is_err());
         let (result, _) = local
             .set_secret(0, "xmip:///alpha/node/one", secret)
             .expect("answer");
         assert_eq!(result, Outcome::Denied);
+        assert_eq!(set("xmip:///alpha/node/one"), Outcome::Denied);
+        assert!(remote.publication().is_ok());
         let revoked = observer
-            .replace("issued = 1", "issued = 2")
+            .replace("issued = 2", "issued = 3")
             .replace("alpha", "beta");
         std::fs::write(&path, revoked).expect("revoke");
         assert!(local.publication().is_err());
+        assert!(remote.publication().is_err());
+        let expired = granted
+            .replace("issued = 1", "issued = 4")
+            .replace("9223372036854775807", "5");
+        std::fs::write(&path, expired).expect("expired");
+        assert_eq!(set("xmip:///alpha/node/one"), Outcome::Denied);
         assert!(monitor.publication().is_ok());
         std::fs::write(&path, first).expect("attempt rollback");
         assert!(local.publication().is_err());

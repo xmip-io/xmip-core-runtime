@@ -10,6 +10,8 @@
 
 use std::path::Path;
 
+use crate::plane::{Grants, Role};
+
 /// The chain, PEM, for the request `request`, PEM, signed by the authority
 /// the node configured at `configuration` names in `[provision.operator]`,
 /// as its trust admits the slice.
@@ -30,6 +32,9 @@ pub fn sign(configuration: &Path, request: &str) -> Result<String, String> {
     })?;
     let read =
         provision::read("operator", &table.given(), &[]).map_err(|refused| refused.to_string())?;
+    if !Grants::isolated() {
+        Grants::require_account(&document.service.cluster_name, Role::Administrator)?;
+    }
     let base = configuration.parent().unwrap_or_else(|| Path::new("."));
     provision::operator::sign(&read.settings, base, request, provision::now())
         .map_err(|refused| refused.message)

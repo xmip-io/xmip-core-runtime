@@ -54,6 +54,47 @@ impl Grants {
         }
     }
 
+    /// Authorize a local action using the OS identity of this process, including
+    /// an SSH forced command running as the connecting individual.
+    ///
+    /// # Errors
+    /// No current grant at the target. Never accept a role or name from stdin.
+    pub fn require_account(cluster: &str, required: Role) -> Result<(), String> {
+        let account = super::local::running_as()?;
+        let grants = Self {
+            installed: Some(cluster.to_owned()),
+            ..Self::default()
+        };
+        if !cluster.trim().is_empty() && grants.account(&account) >= Some(required) {
+            return Ok(());
+        }
+        Err(format!("{} required on this cluster", required.word()))
+    }
+
+    /// The shortcut is available only in explicitly isolated sessions.
+    #[must_use]
+    pub fn isolated() -> bool {
+        matches!(&*configure::directory::INSTALLED, Ok(None))
+            && matches!(
+                std::env::var("XMIP_INSTALLATION_MODE").as_deref(),
+                Ok("Test" | "Development")
+            )
+    }
+
+    /// A hosted listener has no cluster argument in the v2 ABI. Bind the
+    /// installed listener to the service setting, never its first publication.
+    ///
+    /// # Errors
+    /// An installed host must declare its cluster and valid directory settings.
+    pub fn hosted(operate: &configure::operate::OperateConfiguration) -> Result<Self, String> {
+        let cluster = std::env::var("XMIP_HOSTED_CLUSTER").unwrap_or_default();
+        let grants = Self::for_node(&cluster, operate)?;
+        if grants.installed.is_some() && (cluster.trim().is_empty() || cluster == "*") {
+            return Err("set XMIP_HOSTED_CLUSTER on the installed listener".into());
+        }
+        Ok(grants)
+    }
+
     /// Resolve people only from the administrator's snapshot outside a design.
     ///
     /// # Errors
@@ -64,13 +105,8 @@ impl Grants {
     ) -> Result<Self, String> {
         use configure::directory::INSTALLED;
         let lists = operate.grants()?;
-        let directory = INSTALLED.as_ref().map_err(Clone::clone)?;
-        if directory.is_none()
-            && matches!(
-                std::env::var("XMIP_INSTALLATION_MODE").as_deref(),
-                Ok("Test" | "Development")
-            )
-        {
+        INSTALLED.as_ref().map_err(Clone::clone)?;
+        if Self::isolated() {
             return Ok(Self::listed(lists));
         }
         Ok(Self {

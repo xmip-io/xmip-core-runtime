@@ -6,6 +6,11 @@ license.workspace = true
 repository = "https://github.com/xmip-io/xmip-core-runtime"
 description = "The Xmip runtime: a node started from its configuration and the technologies its program links, the message path it runs, and the operate plane's two ends."
 
+[[bin]]
+name = "xmip-publish"
+path = "src/bin/xmip-publish.rs"
+required-features = ["node"]
+
 [lib]
 path = "src/lib.rs"
 # An rlib alone: the native library the surfaces load, exporting
