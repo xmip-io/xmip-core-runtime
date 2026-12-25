@@ -103,6 +103,7 @@ pub(crate) fn opened(
         let open = |cause: ChainCause, group: Option<String>, to: Subscriber| {
             let mut journey =
                 Journey::matched(JourneyId::new(ids.next_u128()), cause).holding(held);
+            journey.pending_publisher = Some(pickup.node().to_string());
             if let Subscriber::SendPort(port) = &to {
                 journey.send_port = Some(port.clone());
             }

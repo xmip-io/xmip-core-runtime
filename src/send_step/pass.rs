@@ -308,6 +308,7 @@ fn written(
         },
         state,
     );
+    let publisher = journey.pending_publisher.take();
     journey.attempts = departure.progress.attempts();
     // Its places in its Send Port's and its Send Locations' sequences are
     // let go once it is sent, or once it failed, each where a failure lets
@@ -346,7 +347,14 @@ fn written(
     // What the node attempted rides the hand-on (`crate::crossed`).
     runtime.send.carry_crossed(runtime.storage.as_ref());
     match runtime.storage.hand_on(hand_on) {
-        Ok((taken, handed)) => Ok(taken.then_some(handed)),
+        Ok((true, handed)) => {
+            runtime
+                .send
+                .handovers
+                .accept(publisher, departure.work.message.length());
+            Ok(Some(handed))
+        }
+        Ok((false, _)) => Ok(None),
         Err(error) => Err(format!(
             "Xmip Storage did not take the send of the Message of the Journey {id}: {error}"
         )),

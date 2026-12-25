@@ -177,6 +177,10 @@ fn claimed(
         why: "no step of its Instance waits for it",
         history: history::History::default(),
     };
+    // Only the accepted write below consumes the pending marker. A
+    // release, conflict or panic leaves it on the stored Journey.
+    let bytes = work.message.length();
+    let publisher = work.journey.pending_publisher.take();
     match taking.take(work) {
         Ok(Some(Prepared {
             mut turn,
@@ -207,6 +211,7 @@ fn claimed(
                     for stage in &taking.staged {
                         stage.committed();
                     }
+                    runtime.send.handovers.accept(publisher, bytes);
                     taking.published.publish(pickup);
                     step.seen(running, instance_id, finished, &instance);
                     Turned::Done
@@ -219,7 +224,13 @@ fn claimed(
             }
         }
         Ok(None) => release(taking.why.to_string(), taking.on),
-        Err((work, why)) => taking.fail(work, &why),
+        Err((work, why)) => {
+            let outcome = taking.fail(work, &why);
+            if matches!(outcome, Turned::Failed(_)) {
+                runtime.send.handovers.accept(publisher, bytes);
+            }
+            outcome
+        }
     }
 }
 

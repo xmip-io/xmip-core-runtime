@@ -6,11 +6,11 @@ those placements for conditional hand-overs instead of pairing every stage role.
 Send Port Groups expand through their existing Port resolution, and direct
 receive-to-send routing requires no Work Process. Configuration supplies no traffic.
 
-Subscription pickup counts measure routes with one configured destination node,
-including direct receive-to-send and Work Process output. A Work Process counts
-what it published only after its turn's Storage write succeeds. Failed or unwritten
-turns add nothing; moving held payloads retains the pickup bookkeeping without
-copying those payloads for telemetry (ADR-0052, amendment 2026-12-16).
+Each consumer reports Journey counts and payload bytes by publisher once
+Storage accepts the first consuming step. The Journey loses its pending
+publisher in the same write. Retries and later turns cannot count the same
+hand-over twice. Work Process output carries the new publisher. No extra
+Ledger lookup or payload copy is needed (ADR-0052, amendment 2026-12-25).
 
 Queue hand-over sends use the bounded Journey/place identifiers already kept
 behind each sequence head. They read the entry once under their claim rather

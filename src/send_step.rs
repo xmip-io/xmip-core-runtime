@@ -240,6 +240,7 @@ pub struct SendStep {
     /// What the node attempted across the firewall, its sends and its
     /// arrivals alike, carried with the commits it makes (`crate::crossed`).
     crossed: Crossed,
+    pub(crate) handovers: crate::handovers::Handovers,
     /// The node's scope pause, which holds a Send Port an operator paused
     /// (`paused.rs`): none, and nothing is held.
     pause: OnceLock<Arc<ScopePause>>,
@@ -290,6 +291,7 @@ impl SendStep {
             watch: QueueWatch::of(node),
             heads: Mutex::default(),
             crossed: Crossed::new(node),
+            handovers: crate::handovers::Handovers::new(cluster, node),
             pause: OnceLock::new(),
         }
     }

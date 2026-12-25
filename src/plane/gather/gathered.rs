@@ -106,6 +106,7 @@ impl Gathered {
             observed_unix_nanos: now,
             nodes,
             links,
+            handovers: None,
         };
         topology.merge_each(drawings);
         relate::carried(&mut topology);

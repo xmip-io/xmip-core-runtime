@@ -81,6 +81,7 @@ pub(super) fn drawn(cluster: &str, node: &str, snapshot: &Snapshot, seen: Seen<'
         observed_unix_nanos: now_unix_nanos(),
         nodes: draw::members(snapshot, &root, &itself),
         links: Vec::new(),
+        handovers: None,
     };
     let here = node_id(node);
     if let Some(itself) = topology.nodes.iter_mut().find(|one| one.id == here) {

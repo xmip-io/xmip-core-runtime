@@ -295,6 +295,7 @@ fn plan(
             let mut journey = Journey::following(id, from, cause.clone(), ChainLimit::DEFAULT)
                 .map_err(|refused| refused.to_string())?
                 .holding(held);
+            journey.pending_publisher = Some(pickup.node().to_string());
             if let Subscriber::SendPort(port) = &to {
                 journey.send_port = Some(port.clone());
             }

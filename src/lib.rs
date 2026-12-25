@@ -55,6 +55,8 @@ pub mod fixture;
 #[cfg(feature = "node")]
 pub mod generation;
 #[cfg(feature = "node")]
+mod handovers;
+#[cfg(feature = "node")]
 pub mod held_work;
 #[cfg(feature = "node")]
 pub mod host;

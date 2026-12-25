@@ -377,6 +377,7 @@ impl Running {
         if let Some(local) = topology.nodes.iter_mut().find(|item| item.scope == node) {
             local.load = self.peak_load();
         }
+        topology.handovers = Some(self.send.handovers.snapshot());
         traffic::incoming(&mut topology, &self.tally.placed_traffic());
         window.state(&mut topology, &snapshot);
         Publication::whole(source, &self.location(), &snapshot)
