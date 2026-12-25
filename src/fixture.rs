@@ -183,6 +183,7 @@ impl FarEnd {
     pub fn at(self, name: &str) -> crate::sending::Sending {
         crate::sending::Sending {
             configured: configure::ConfiguredLocation {
+                connection: None,
                 name: name.to_string(),
                 start: true,
                 address: "far-end://".to_string(),

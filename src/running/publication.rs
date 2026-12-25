@@ -555,6 +555,7 @@ mod tests {
 
     fn configured(name: &str) -> configure::ConfiguredLocation {
         configure::ConfiguredLocation {
+            connection: None,
             external_peer: None,
             name: name.to_string(),
             start: true,

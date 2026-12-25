@@ -200,9 +200,15 @@ fn called(serve: &Serve, (caller, role, presented): Caller<'_>, request: &Reques
             return answered_refused(method, &refused);
         }
     };
-    let Some((acting, role, presented)) = acting else {
+    let Some((acting, _, presented)) = acting else {
         return answered_refused(method, call::UNKNOWN_CALLER);
     };
+    let role = serve.grants.of(&presented).or_else(|| {
+        (through.is_none()
+            && matches!(method, PUBLICATION | WAIT)
+            && serve.grants.monitoring(&presented))
+        .then_some(Role::Observer)
+    });
     let asker = Asker {
         who: acting.value.as_str(),
         proven: acting.mechanism.name(),
@@ -219,6 +225,14 @@ fn called(serve: &Serve, (caller, role, presented): Caller<'_>, request: &Reques
         Ok(message) => message,
         Err(why) => return call::refusal("INVALID_ARGUMENT", &why),
     };
+    if matches!(method, ACT | SECRET | SECRETS) {
+        let target = message["node"].as_str().unwrap_or_default();
+        if !target.is_empty() && !serve.grants.contains(target) {
+            let refused = "REFUSED. Target outside this cluster".to_string();
+            record(serve, asker, method, "", Some(&refused));
+            return answered_refused(method, &refused);
+        }
+    }
     match method {
         PUBLICATION | WAIT | CLUSTER | CLUSTER_WAIT => read::read(serve, method, &message),
         ACT => acted(serve, asker, &message),

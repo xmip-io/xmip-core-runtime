@@ -1,17 +1,6 @@
-//! Which role each proven caller of a node's operate listener holds
-//! (ADR-0009, amendment 2026-11-07): its own, by its name, as the node's
-//! configuration lists it — `[operate] observers`, `operators` and
-//! `developers` — never one role for every caller the anchors let in.
-//!
-//! A certificate is named by its subject or by an alternative name it
-//! carries, a DNS name or a user principal name — the one reading of what a
-//! certificate names (`authenticate::x509::name::names`); an account on the
-//! local endpoint by the name the operating system gives it, without regard
-//! to case on Windows, whose account names are not cased, and exactly
-//! elsewhere. A caller no entry names holds no role, and every call it
-//! makes is refused (`plane::role::admitted`): the listener is closed by
-//! default (`authorize::plane::granted`). A caller a relay vouched for holds
-//! the role its own certificate is listed with (`plane::vouched`).
+//! Installed listeners bind a proven peer to the directory snapshot. Monitoring
+//! certificates are confined to publications. Isolated test listeners can
+//! additionally match explicit names. Wildcards are never runtime grants.
 
 use authenticate::x509::Chain;
 use authenticate::x509::name::names;
@@ -24,6 +13,8 @@ use crate::plane::role::Role;
 pub struct Grants {
     /// Each caller's name, and the role it is listed with.
     named: Vec<(String, Role)>,
+    installed: Option<String>,
+    monitoring: Vec<String>,
 }
 
 impl Grants {
@@ -33,7 +24,18 @@ impl Grants {
     /// C ABI (`xmip_operate_serve_v2`).
     #[must_use]
     pub fn listed(lists: [&[String]; 3]) -> Self {
-        let roles = [Role::Observer, Role::Operator, Role::Developer];
+        Self::with_admins([lists[0], lists[1], lists[2], &[]])
+    }
+
+    /// Explicit lists for isolated listeners. Installed nodes use the directory.
+    #[must_use]
+    pub fn with_admins(lists: [&[String]; 4]) -> Self {
+        let roles = [
+            Role::Observer,
+            Role::Operator,
+            Role::Developer,
+            Role::Administrator,
+        ];
         let named = roles
             .into_iter()
             .zip(lists)
@@ -46,7 +48,67 @@ impl Grants {
                     .map(move |name| (name.to_string(), role))
             })
             .collect();
-        Self { named }
+        Self {
+            named,
+            ..Self::default()
+        }
+    }
+
+    /// Resolve people only from the administrator's snapshot outside a design.
+    ///
+    /// # Errors
+    /// Invalid service settings or malformed directory data.
+    pub fn for_node(
+        cluster: &str,
+        operate: &configure::operate::OperateConfiguration,
+    ) -> Result<Self, String> {
+        use configure::directory::INSTALLED;
+        let lists = operate.grants()?;
+        let directory = INSTALLED.as_ref().map_err(Clone::clone)?;
+        if directory.is_none()
+            && matches!(
+                std::env::var("XMIP_INSTALLATION_MODE").as_deref(),
+                Ok("Test" | "Development")
+            )
+        {
+            return Ok(Self::listed(lists));
+        }
+        Ok(Self {
+            installed: Some(cluster.to_string()),
+            monitoring: operate.monitoring.clone(),
+            ..Self::default()
+        })
+    }
+
+    /// A named target belongs to this listener's own cluster. An omitted Secret
+    /// target is resolved separately against the node serving the request.
+    pub(crate) fn contains(&self, target: &str) -> bool {
+        self.installed.as_ref().is_none_or(|cluster| {
+            node::Scope::new(target).segments().next() == Some(cluster.as_str())
+        })
+    }
+
+    /// Check time again on every call, including calls relayed over a long-lived session.
+    fn membership(&self, identity: configure::directory::Identity<'_>) -> Option<Role> {
+        let cluster = self.installed.as_deref()?;
+        let snapshot = configure::directory::INSTALLED.as_ref().ok()?.as_ref()?;
+        let level = snapshot.role(identity, cluster, crate::plane::handle::now())?;
+        Role::from_wire(level)
+    }
+
+    /// A monitoring service can only gather publications, never Audit or Secret metadata.
+    pub(crate) fn monitoring(&self, presented: &Presented) -> bool {
+        let Some(leaf) = presented.certificate() else {
+            return false;
+        };
+        let Ok(chain) = Chain::from_der(&[leaf]) else {
+            return false;
+        };
+        self.installed.is_some()
+            && self
+                .monitoring
+                .iter()
+                .any(|name| name.starts_with("CN=") && names(chain.leaf(), name).unwrap_or(false))
     }
 
     /// The role the caller `names` answers to holds — the least of the
@@ -63,6 +125,10 @@ impl Grants {
     /// alternative name it carries; `None` for a certificate no entry names.
     #[must_use]
     pub fn certificate(&self, leaf: &[u8]) -> Option<Role> {
+        if self.installed.is_some() {
+            let hash = codec::hex::encode(&codec::digest::sha256(leaf));
+            return self.membership(configure::directory::Identity::Certificate(&hash));
+        }
         let chain = Chain::from_der(&[leaf]).ok()?;
         self.held(|name| names(chain.leaf(), name).unwrap_or(false))
     }
@@ -71,6 +137,9 @@ impl Grants {
     /// endpoint holds; `None` for an account no entry names.
     #[must_use]
     pub fn account(&self, account: &str) -> Option<Role> {
+        if self.installed.is_some() {
+            return self.membership(configure::directory::Identity::Account(account));
+        }
         self.held(|name| {
             if cfg!(windows) {
                 name.eq_ignore_ascii_case(account.trim())

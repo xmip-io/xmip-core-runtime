@@ -30,7 +30,7 @@ mod tests {
     use crate::plane::{Board, Grants, Listener};
 
     #[test]
-    fn an_authorized_connection_reads_its_cluster_and_an_observer_does_not() {
+    fn operators_and_observers_read_their_cluster() {
         let at = file::temporary::Folder::new("remote-audit-query");
         let cluster = configure::fixture::test_cluster();
         let audit = ProgramAudit::new("cluster-reader-test", Some(FileSink::new(&*at)));
@@ -71,14 +71,12 @@ mod tests {
             .expect("surface");
             let answer = remote.audit(0, &[]);
             remote.end();
-            if operator {
+            {
                 let page = answer.expect("cluster audit");
                 assert!(page["matched"].as_u64().expect("count") > 0);
                 for record in page["records"].as_array().expect("records") {
                     assert_eq!(record["cluster"], cluster.name);
                 }
-            } else {
-                assert!(answer.expect_err("Observer refused").contains("Observer"));
             }
         }
     }

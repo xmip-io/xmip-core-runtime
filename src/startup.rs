@@ -285,15 +285,26 @@ pub(crate) fn open(
     let mut problems = Vec::new();
     let mut built = |location: &ConfiguredLocation, side: Applies| {
         let technology = linked.transport(location)?;
-        let on_send = (side == Applies::Send).then_some(tree);
+        let direction = (tree, side);
         let named = (technology.technology(), technology.frames());
         let linking = (&held, linked.linking());
-        let resolved = crate::presenting::resolved(location, on_send, named, linking);
+        let resolved = crate::presenting::resolved(location, direction, named, linking);
         let (presentation, presenting) = resolved.map_err(|why| problems.push(why)).ok()?;
         let (turn, presenting) = (tree.tuning.receive_turn, (presenting, &linked.presenters));
         let on = (&node, guard, pins, sharing, presenting, turn, clock);
         match technology.open(location, side, on) {
             Ok(transport) => {
+                if side == Applies::Receive
+                    && location.connection.is_some()
+                    && location.party.is_none()
+                    && transport.waiting().polled()
+                {
+                    problems.push(format!(
+                        "polling Receive Location '{}' requires an outgoing connection",
+                        location.name
+                    ));
+                    return None;
+                }
                 let (serves, act) = match side {
                     Applies::Receive => (transport.directions().receives(), "receive"),
                     _ => (transport.directions().sends(), "send"),

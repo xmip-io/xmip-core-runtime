@@ -82,7 +82,17 @@ node_name = "{node}"
 [[parties]]
 id = "{first}"
 name = "first"
-identities = [{{ mechanism = "mutual-tls", purpose = "receive", value = "CN=first.example" }}]
+[[parties.identities]]
+mechanism = "mutual-tls"
+purpose = "receive"
+value = "CN=first.example"
+secret = "first.certificate"
+[[parties.connections]]
+name = "Orders"
+direction = "incoming"
+transport = "tcp"
+address = "tcp://{receive}"
+secret = "first.certificate"
 
 [[parties]]
 id = "{second}"
@@ -92,12 +102,11 @@ identities = [{{ mechanism = "mutual-tls", purpose = "receive", value = "CN=seco
 [[receive_locations]]
 name = "In"
 start = true
-address = "tcp://{receive}"
+connection = "Orders"
 [receive_locations.settings]
 timeout = "100ms"
 tls = true
 [receive_locations.accept]
-mechanism = ["mutual-tls"]
 party = ["first"]
 
 {provision}"#,

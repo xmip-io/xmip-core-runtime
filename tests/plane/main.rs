@@ -19,6 +19,7 @@ mod bounded;
 mod browsing;
 mod certified;
 mod clustered;
+mod directory;
 mod endpoint;
 mod gathered;
 mod granted;

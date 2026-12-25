@@ -1,0 +1,99 @@
+//! Exercise installed mode in a new process so the service's environment is isolated.
+
+use std::process::Command;
+use std::sync::Arc;
+
+use configure::operate::OperateConfiguration;
+use file::temporary::Folder;
+use xmip_core_runtime::fixture::Authority;
+use xmip_core_runtime::plane::local::running_as;
+use xmip_core_runtime::plane::{Board, Grants, Outcome, Role};
+
+use super::{certified, endpoint};
+
+#[test]
+fn installed_access() {
+    let account = running_as().expect("local identity");
+    let policy = OperateConfiguration {
+        operators: vec![account.clone(), "CN=human".into(), "*".into()],
+        monitoring: vec!["CN=monitor".into()],
+        ..OperateConfiguration::default()
+    };
+    let folder = Folder::new("directory-test");
+    let Ok(scenario) = std::env::var("XMIP_TEST_DIRECTORY_CASE") else {
+        for case in ["missing", "installed"] {
+            let mut child = Command::new(std::env::current_exe().expect("test program"));
+            child
+                .args(["--exact", "directory::installed_access"])
+                .env_remove("XMIP_DIRECTORY_ID")
+                .env_remove("XMIP_DIRECTORY_SNAPSHOT")
+                .env_remove("XMIP_INSTALLATION_MODE")
+                .env("XMIP_TEST_DIRECTORY_CASE", case);
+            if case == "installed" {
+                let path = folder.join("members.toml");
+                let text = format!(
+                    r#"
+directory_id = "one"
+issued = 0
+expires = 9223372036854775807
+[[bindings]]
+group_id = "id1"
+scope = "Cluster"
+cluster = "alpha"
+role = "Administrator"
+[[members]]
+account = '{account}'
+groups = ["id1"]
+"#
+                );
+                std::fs::write(&path, text).expect("snapshot");
+                child
+                    .env("XMIP_DIRECTORY_ID", "one")
+                    .env("XMIP_DIRECTORY_SNAPSHOT", path);
+            }
+            assert!(child.status().expect("separate process").success());
+        }
+        return;
+    };
+    let grants = Grants::for_node("alpha", &policy).expect("node");
+    let expected = (scenario == "installed").then_some(Role::Administrator);
+    assert_eq!(grants.account(&account), expected);
+    assert_eq!(grants.account("*"), None);
+    assert_eq!(
+        Grants::for_node("beta", &policy)
+            .expect("other")
+            .account(&account),
+        None
+    );
+
+    let board = Arc::new(Board::default());
+    board.post("source = \"here\"\n".into());
+    let authority = Authority::new();
+    let (listener, _) = certified::node(&authority, &board, grants.clone());
+    let monitor = certified::remote_as(&authority, &listener, "monitor");
+    assert!(monitor.publication().is_ok());
+    assert!(monitor.audit(0, &[]).is_err());
+    assert!(monitor.secrets(0, "").is_err());
+    let human = certified::remote_as(&authority, &listener, "human");
+    assert!(human.publication().is_err());
+
+    let (_local, _, called) = endpoint::node(&board, grants, &folder);
+    let local = endpoint::surface(&called);
+    assert_eq!(local.publication().is_ok(), expected.is_some());
+    let secret = ("partner", "password", "example");
+    let (outcome, _) = local
+        .set_secret(0, "xmip:///beta/node/one", secret)
+        .expect("answer");
+    assert_eq!(outcome, Outcome::Denied);
+    let (outcome, _) = local
+        .set_secret(0, "xmip:///alpha/node/one", secret)
+        .expect("answer");
+    assert_eq!(
+        outcome,
+        if expected.is_some() {
+            Outcome::Refused
+        } else {
+            Outcome::Denied
+        }
+    );
+}

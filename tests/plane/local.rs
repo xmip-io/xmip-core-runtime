@@ -76,7 +76,7 @@ fn a_secret_is_set_through_the_endpoint_as_an_act_and_never_said_back() {
         Folder::new("runtime-plane-local"),
     );
     let board = Arc::new(Board::default());
-    let (_listener, _, called) = node(&board, account_as(Role::Operator, &[]), &operating);
+    let (_listener, _, called) = node(&board, account_as(Role::Administrator, &[]), &operating);
     let operator = surface(&called);
     let drawn = format!("drawn-{}", std::process::id());
 

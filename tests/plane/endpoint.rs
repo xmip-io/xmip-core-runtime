@@ -17,9 +17,9 @@ use xmip_core_runtime::plane::{Board, Grants, Listener, Published, Remote, Role}
 /// `names` listed under `role`, and no one else.
 pub(crate) fn listing(role: Role, names: &[&str]) -> Grants {
     let names: Vec<String> = names.iter().map(ToString::to_string).collect();
-    let mut lists: [&[String]; 3] = [&[], &[], &[]];
+    let mut lists: [&[String]; 4] = [&[], &[], &[], &[]];
     lists[role as usize] = &names;
-    Grants::listed(lists)
+    Grants::with_admins(lists)
 }
 
 /// This process's account, and `names` beside it, listed under `role`.

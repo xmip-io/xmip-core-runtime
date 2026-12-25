@@ -149,7 +149,12 @@ fn send(
         .iter()
         .find(|location| location.name == name)
         .expect("started");
-    resolved(location, Some(tree), ("sftp", frames), (held, linking()))
+    resolved(
+        location,
+        (tree, xcore::settings::Applies::Send),
+        ("sftp", frames),
+        (held, linking()),
+    )
 }
 
 #[test]
@@ -338,8 +343,81 @@ fn a_locations_own_secret_comes_first_and_a_receive_presents_its_own_alone() {
     );
 
     let receive = &tree.receive_locations_to_start[0];
-    let own = resolved(receive, None, ("sftp", SFTP), (&held, linking()));
+    let own = resolved(
+        receive,
+        (&tree, xcore::settings::Applies::Receive),
+        ("sftp", SFTP),
+        (&held, linking()),
+    );
     let (shown, handed) = own.expect("its own");
     assert_eq!(shown.expect("shown").identities[0].secret, "in.sftp");
     assert_eq!(handed.expect("handed").whose(), &transport::Whose::Location);
+}
+
+#[test]
+fn polling_uses_outgoing_or_both_and_never_accepted_credentials() {
+    let mut tree = tree(
+        "[[receive_locations]]\nname = \"In\"\naddress = \"sftp://h/out\"\nparty = \"party-x\"\n",
+    );
+    let identities = &mut tree.parties[0].identities;
+    identities[1].purpose = Purpose::Both;
+    identities.insert(
+        0,
+        configure::PartyIdentity::new("password", Purpose::Receive, "external")
+            .presenting("incoming.only"),
+    );
+    let held = held(&Arc::new(Kept::default()), None);
+    let read = |tree: &ExecutionTree| {
+        resolved(
+            &tree.receive_locations_to_start[0],
+            (tree, xcore::settings::Applies::Receive),
+            ("sftp", SFTP),
+            (&held, linking()),
+        )
+    };
+    let (shown, handed) = read(&tree).expect("outbound");
+    let shown = shown.expect("shown");
+    let names: Vec<_> = shown
+        .identities
+        .iter()
+        .map(|one| one.secret.as_str())
+        .collect();
+    assert_eq!(names, ["party-x.login", "party-x.sftp"]);
+    assert_eq!(
+        handed.expect("handed").whose(),
+        &transport::Whose::Party("party-x".into())
+    );
+    tree.parties[0].identities.truncate(1);
+    assert!(read(&tree).is_err());
+}
+
+#[test]
+fn the_connection_restricts_the_presenter_to_one_endpoint_and_identity() {
+    let mut tree = tree(
+        r#"
+[[parties.connections]]
+name = "Export"
+direction = "outgoing"
+transport = "sftp"
+address = "sftp://host/out"
+secret = "party-x.login"
+[[parties.connections]]
+name = "Archive"
+direction = "outgoing"
+transport = "sftp"
+address = "sftp://archive/out"
+secret = "party-x.sftp"
+[[send_locations]]
+name = "Out"
+party = "party-x"
+connection = "Export"
+"#,
+    );
+    let held = held(&Arc::new(Kept::default()), None);
+    let (shown, _) = send(&tree, "Out", SFTP, &held).expect("present");
+    let shown = shown.expect("shown");
+    assert_eq!(shown.identities.len(), 1);
+    assert_eq!(shown.identities[0].secret, "party-x.login");
+    tree.send_locations_to_start[0].address = "sftp://archive/out".into();
+    assert!(send(&tree, "Out", SFTP, &held).is_err());
 }

@@ -120,6 +120,7 @@ fn serve(test: &str, waiting: Waiting, fails: bool, pace: Pace, stop_at_last: bo
     on_runtime(&storage, CHUNK, |runtime, pickup, gate| {
         let location = Receiving {
             configured: configure::ConfiguredLocation {
+                connection: None,
                 external_peer: None,
                 name: "In".to_string(),
                 start: true,

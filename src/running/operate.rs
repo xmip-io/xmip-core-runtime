@@ -47,7 +47,7 @@ impl Running {
         audit: &ProgramAudit,
     ) -> Result<Vec<Listener>, String> {
         let operate = self.operate.clone().unwrap_or_default();
-        let grants = Grants::listed(operate.grants()?);
+        let grants = Grants::for_node(self.cluster(), &operate)?;
         let acting = grants.clone();
         let local = self.local_endpoint();
         let admitting = Admitting {

@@ -58,8 +58,8 @@ impl ActWatch {
         if !role.is_some_and(Role::may_operate) {
             let held = role.map_or("no role", Role::word);
             let said = format!(
-                "REFUSED. {} holds {held} at {}: its [operate] operators and developers do not \
-                 name them, so it takes no act asked at {} (ADR-0009)",
+                "REFUSED. {} holds {held} at {}: its effective rights do not \
+                 permit operation, so it takes no act asked at {} (ADR-0009)",
                 act.who, act.node, act.door
             );
             return (ActOutcome::Refused, said);

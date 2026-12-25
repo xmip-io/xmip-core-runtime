@@ -10,13 +10,9 @@
 //! authentication gate answered for the connection (`plane::caller`,
 //! ADR-0009, amendment 2026-11-01), never a name read beside it; on a
 //! screen, the caller a handle the runtime handed out holds
-//! (`plane::held`), never a name its host passes. Which role
-//! a proven caller holds is the host's to say: `RoleAssignment` in
-//! `Xmip.Surface` for a web host or the desktop, and for a node's operate
-//! listener the role its configuration lists that very caller with
-//! (`plane::grant`, `[operate] observers`, `operators` and `developers`),
-//! none for a caller it does not list, which acts on nothing and reads
-//! nothing.
+//! (`plane::held`), never a name its host passes.
+//! Installed hosts and nodes resolve the proof against the provisioned
+//! directory snapshot. Monitoring certificates gather publications only.
 //!
 //! **Every call is decided before it is read**: by its method, the identity
 //! the connection proved and the role it holds ([`RULES`], [`admitted`]),
@@ -35,10 +31,12 @@ pub enum Role {
     #[default]
     Observer = 0,
     /// Also acts — pauses, resumes, removes, replays, retries,
-    /// dismisses — and configures.
+    /// dismisses — and takes operational actions.
     Operator = 1,
     /// Also builds.
     Developer = 2,
+    /// All rights in scope, including access and Secret management.
+    Administrator = 3,
 }
 
 impl Role {
@@ -49,6 +47,7 @@ impl Role {
     pub fn named(word: &str) -> Self {
         match word.trim().to_ascii_lowercase().as_str() {
             "operator" => Self::Operator,
+            "administrator" => Self::Administrator,
             "developer" => Self::Developer,
             _ => Self::Observer,
         }
@@ -61,6 +60,7 @@ impl Role {
             0 => Some(Self::Observer),
             1 => Some(Self::Operator),
             2 => Some(Self::Developer),
+            3 => Some(Self::Administrator),
             _ => None,
         }
     }
@@ -72,6 +72,7 @@ impl Role {
             Self::Observer => "Observer",
             Self::Operator => "Operator",
             Self::Developer => "Developer",
+            Self::Administrator => "Administrator",
         }
     }
 
@@ -80,8 +81,9 @@ impl Role {
     pub const fn describe(self) -> &'static str {
         match self {
             Self::Observer => "watches — monitoring only",
-            Self::Operator => "also acts and configures",
-            Self::Developer => "also builds",
+            Self::Operator => "also operates",
+            Self::Developer => "also configures and builds",
+            Self::Administrator => "all rights in scope",
         }
     }
 
@@ -92,23 +94,17 @@ impl Role {
     }
 }
 
-/// Who may call each method of a node's operate listener, by the role the
-/// caller holds (`authorize::plane`, the one admission every plane Xmip
-/// serves its own parts asks): the publication and its wait, and the
-/// cluster's a monitoring node gathered and its wait, to anyone proven
-/// holding a role — a monitoring node reading another is an Observer there,
-/// listed in its `[operate] observers` (ADR-0009, amendment 2026-11-13) —
-/// an act and a secret set, and the secrets' listing, to an Operator and
-/// up.
+/// Every human grant includes reads. Operator adds operational actions,
+/// Developer adds configuration changes and Administrator may replace Secrets.
 pub const RULES: &[Rule] = &[
     Rule::new("read", call::PUBLICATION, Role::Observer as u8),
     Rule::new("read", call::WAIT, Role::Observer as u8),
     Rule::new("read", call::CLUSTER, Role::Observer as u8),
     Rule::new("read", call::CLUSTER_WAIT, Role::Observer as u8),
-    Rule::new("read", call::SECRETS, Role::Operator as u8),
-    Rule::new("read", call::AUDIT, Role::Operator as u8),
+    Rule::new("read", call::SECRETS, Role::Observer as u8),
+    Rule::new("read", call::AUDIT, Role::Observer as u8),
     Rule::new("act", call::ACT, Role::Operator as u8),
-    Rule::new("act", call::SECRET, Role::Operator as u8),
+    Rule::new("act", call::SECRET, Role::Administrator as u8),
 ];
 
 /// What a method of the listener does, as [`RULES`] names it.
@@ -153,7 +149,7 @@ pub fn admitted(
     };
     Err(format!(
         "REFUSED. {who} may not {act} {target}: no role on this node is granted {who}; \
-         [operate] observers, operators and developers name who holds which (ADR-0009)"
+         check the directory membership and cluster scope (ADR-0009)"
     ))
 }
 
@@ -194,7 +190,13 @@ fn admitted_as(
 /// As [`admitted`].
 pub fn act_admitted(held: u64, role: Role, asked: (&str, &str)) -> Result<(), String> {
     let caller = crate::plane::held::proven(held);
-    admitted(caller.as_ref(), Some(role), call::ACT, asked)
+    let method = match asked.0 {
+        "list secrets" => call::SECRETS,
+        "read audit" => call::AUDIT,
+        "set" => call::SECRET,
+        _ => call::ACT,
+    };
+    admitted(caller.as_ref(), Some(role), method, asked)
 }
 
 #[cfg(test)]
@@ -231,8 +233,7 @@ mod tests {
         let developer = Some(Role::Developer);
         let nobody = admitted(None, developer, call::ACT, ("pause", "x")).unwrap_err();
         assert!(nobody.starts_with("REFUSED. Nothing proved who asks to pause x"));
-        // The publication to anyone granted a role; the secrets' names to an
-        // Operator.
+        // Every human grant includes metadata reads.
         let read = ("read", "the publication");
         assert_matches!(admitted(a, observer, call::PUBLICATION, read), Ok(()));
         // The cluster's a monitoring node gathered, to an Observer too: what
@@ -241,11 +242,15 @@ mod tests {
             assert_matches!(admitted(a, observer, method, read), Ok(()), "{method}");
         }
         let names = ("list", "the secrets");
-        assert_matches!(admitted(a, observer, call::SECRETS, names), Err(_));
+        assert_matches!(admitted(a, observer, call::SECRETS, names), Ok(()));
         assert_matches!(admitted(a, operator, call::SECRETS, names), Ok(()));
-        assert_matches!(admitted(a, observer, call::AUDIT, names), Err(_));
+        assert_matches!(admitted(a, observer, call::AUDIT, names), Ok(()));
         assert_matches!(admitted(a, operator, call::AUDIT, names), Ok(()));
         assert_matches!(admitted(a, developer, call::AUDIT, names), Ok(()));
+        for role in [observer, operator, developer] {
+            assert!(admitted(a, role, call::SECRET, names).is_err());
+        }
+        assert!(admitted(a, Some(Role::Administrator), call::SECRET, names).is_ok());
         assert_matches!(admitted(a, developer, "Nothing", names), Err(_));
     }
 

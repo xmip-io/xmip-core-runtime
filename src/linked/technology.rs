@@ -176,6 +176,14 @@ pub fn built_on<T: Configured>(
         .timed_by(clock)
         .guarded_by(guard)?;
     if side == Applies::Receive {
+        let party = presenting
+            .as_ref()
+            .is_some_and(|identity| matches!(identity.whose(), transport::Whose::Party(_)));
+        if party && !built.waiting().polled() {
+            return Err(transport::TransportError::permanent(
+                "a listener accepts callers through accept.party, it cannot present a polling Party",
+            ));
+        }
         built.listening()?;
     }
     let Some(presenting) = presenting else {

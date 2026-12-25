@@ -21,8 +21,8 @@
 //! nothing of refuses the node, in words; one named on a Send Port or
 //! Group is passed over there, as is Xmip's own.
 //!
-//! A Receive Location presents its own secret alone: the Parties it takes
-//! are what it accepts, never what it presents.
+//! A polling Receive Location can present its Party or its own Secret.
+//! Parties in accept.party identify callers only.
 //!
 //! No secret is read here, nor kept: each is read by name as its technology
 //! connects (`transport::Secured`). What is resolved — whose, at which
@@ -226,7 +226,7 @@ pub type Linking<'a> = (&'a Presenters, &'a [Mechanism]);
 /// secret that is none.
 pub fn resolved(
     location: &ConfiguredLocation,
-    on_send: Option<&ExecutionTree>,
+    (tree, side): (&ExecutionTree, xcore::settings::Applies),
     (technology, frames): (&str, &[Frame]),
     (held, linking): (&Held, Linking<'_>),
 ) -> Result<(Option<Presentation>, Option<Presenting>), String> {
@@ -235,18 +235,23 @@ pub fn resolved(
         Ok(name
             .map(|name| Presenting::own(Secured::new(name, Arc::clone(&held.secrets)), Vec::new())))
     };
-    let Some(tree) = on_send else {
+    let sending_side = side == xcore::settings::Applies::Send;
+    if !sending_side && location.party.is_none() {
         let presenting = own(location)?;
         let presentation = presenting.as_ref().map(|presenting| {
             Presentation::own(&location.name, presenting.first().secured().name())
         });
         return Ok((presentation, presenting));
+    }
+    let presents = if sending_side {
+        configure::presenting::presents(
+            location,
+            &tree.designed_send_ports,
+            &tree.send_port_groups,
+        )?
+    } else {
+        configure::presenting::presents(location, &[], &[])?
     };
-    let presents = configure::presenting::presents(
-        location,
-        &tree.designed_send_ports,
-        &tree.send_port_groups,
-    )?;
     let unpresented = |why: String| Presentation {
         presents: presents.clone(),
         identities: Vec::new(),
@@ -255,11 +260,19 @@ pub fn resolved(
     let presenting = match &presents.holder {
         Holder::Own(_) => own(location)?,
         Holder::Party(party) => {
-            let identities = sending(&tree.parties, party, frames, linking, &held.secrets)?;
+            let identities = sending(
+                &tree.parties,
+                party,
+                location,
+                frames,
+                linking,
+                &held.secrets,
+            )?;
             if identities.is_empty() && presents.level == SendLevel::Location {
                 return Err(format!(
-                    "the Send Location '{}' names the Party '{party}', which holds no send \
+                    "the {} Location '{}' names the Party '{party}', which holds no send \
                      identity {technology} presents{}",
+                    if sending_side { "Send" } else { "Receive" },
                     location.name,
                     carried(frames)
                 ));
@@ -300,6 +313,7 @@ pub fn resolved(
 fn sending(
     parties: &[PartyConfiguration],
     party: &str,
+    location: &ConfiguredLocation,
     frames: &[Frame],
     (presenters, mechanisms): Linking<'_>,
     secrets: &Arc<dyn Secrets>,
@@ -310,7 +324,11 @@ fn sending(
         ));
     };
     let mut identities = Vec::new();
+    let selected = configure::connection::outgoing(declared, location)?;
     for identity in declared.configured_for(Purpose::Send) {
+        if selected.is_some_and(|one| one != identity) {
+            continue;
+        }
         let named = mechanisms
             .iter()
             .find(|declared| declared.name() == identity.mechanism);

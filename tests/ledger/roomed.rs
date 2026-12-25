@@ -117,6 +117,7 @@ impl Transport for Backlog {
 fn location(name: &str, backlog: Backlog, gate: &ReceiveGate, most: usize) -> Receiving {
     Receiving {
         configured: configure::ConfiguredLocation {
+            connection: None,
             external_peer: None,
             name: name.to_string(),
             start: true,
