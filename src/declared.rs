@@ -10,9 +10,8 @@
 //! process that is killed leaves its file behind, and whoever lists the
 //! declarations drops the ones whose process is gone. The directory is the
 //! node's to say, in [`DIRECTORY_VARIABLE`]; unset, it is `xmip/process`
-//! under the system's temporary directory, the same for every process on
-//! the machine, so that a reader and a writer who were told nothing still
-//! meet.
+//! under the system's temporary directory. Linux services use their own
+//! systemd runtime folder. Default discovery reads both locations.
 //!
 //! No other language writes, reads or removes a declaration again:
 //! xmip-core-operate's `ffi::process` forwards [`declare`], [`standing`] and
@@ -32,6 +31,9 @@ use xcore::{Clock, SystemClock};
 /// The environment variable that names the directory declarations are
 /// written to.
 pub const DIRECTORY_VARIABLE: &str = "XMIP_PROCESS_DIRECTORY";
+
+/// Root of the per-service runtime directories allocated by systemd.
+pub const LINUX_FOLDER: &str = "/run/xmip/";
 
 /// Declare this process, as `declaration` says it, in the directory the
 /// node names ([`directory`]).
@@ -145,21 +147,50 @@ fn is_declaration(file: &Path) -> bool {
         })
 }
 
-/// Where declarations are written: what the node names, else `xmip/process`
-/// under the system's temporary directory.
+/// The configured directory, a systemd service's own process folder, or
+/// `xmip/process` under the temporary directory for interactive processes.
 #[must_use]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the default folder every process on the machine meets in, unnamed: \
-              <temp>/xmip/process (rust-style.md 5f)"
-)]
 pub fn directory() -> PathBuf {
+    if let Some(path) = configured() {
+        return path;
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(path) = services::own_directory() {
+        return path;
+    }
+    interactive()
+}
+
+fn configured() -> Option<PathBuf> {
     env::var_os(DIRECTORY_VARIABLE)
         .filter(|named| !named.is_empty())
-        .map_or_else(
-            || env::temp_dir().join("xmip").join("process"),
-            PathBuf::from,
-        )
+        .map(PathBuf::from)
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ADR-0053 interactive declaration directory"
+)]
+fn interactive() -> PathBuf {
+    env::temp_dir().join("xmip").join("process")
+}
+
+#[cfg(target_os = "linux")]
+mod services;
+
+/// Read all machine declarations unless a caller or the environment limits discovery.
+#[must_use]
+pub fn discover(scope: Option<&Path>) -> Vec<Standing> {
+    if let Some(path) = scope {
+        return standing(path);
+    }
+    if let Some(path) = configured() {
+        return standing(&path);
+    }
+    #[cfg(target_os = "linux")]
+    return services::read(&interactive(), Path::new(LINUX_FOLDER));
+    #[cfg(not(target_os = "linux"))]
+    standing(&interactive())
 }
 
 /// Every declaration that stands in `directory`, one per `xmip-*.toml` file
@@ -180,7 +211,7 @@ pub fn standing(directory: &Path) -> Vec<Standing> {
     let mut files: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| is_declaration(path))
+        .filter(|path| is_declaration(path) && path.symlink_metadata().is_ok_and(|m| m.is_file()))
         .collect();
     files.sort();
 

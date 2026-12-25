@@ -107,7 +107,7 @@ pub fn declared(path: &Path) -> Duration {
             .map(|(_, value)| value.as_str())
     }
     let at = path.display().to_string();
-    crate::declared::standing(&crate::declared::directory())
+    crate::declared::discover(None)
         .iter()
         .filter(|standing| {
             said(standing, "operate").is_some_and(|operate| operate.split(" and ").any(|a| a == at))

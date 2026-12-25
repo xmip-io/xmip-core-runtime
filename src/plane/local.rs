@@ -94,7 +94,7 @@ pub const WINDOWS_FOLDER: &str = r"\\.\pipe\";
 /// Linux's folder of local endpoints, root's, in which the systemd unit
 /// makes each node's folder for its account (`registration::systemd_unit`,
 /// `RuntimeDirectory`).
-pub const LINUX_FOLDER: &str = "/run/xmip/";
+pub use crate::declared::LINUX_FOLDER;
 /// macOS' folder of local endpoints, root's, in which a launchd daemon
 /// makes each node's folder for its account at every boot
 /// (`registration::launchd_run_directory`).
