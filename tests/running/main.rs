@@ -23,6 +23,7 @@
 )]
 #![expect(clippy::panic, reason = "a test's helper: a panic is the test failing")]
 
+mod acceptance;
 mod activated;
 mod drawing;
 mod listening;

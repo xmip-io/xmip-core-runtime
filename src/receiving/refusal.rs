@@ -77,18 +77,25 @@ fn claimed(presented: &Presented) -> BTreeMap<String, String> {
 }
 
 impl Receiving {
-    /// Audit `carried` where a gate refused it with a claim in hand — the
-    /// Location, the reason and the claim (ADR-0013 clause 1) — or above
-    /// the ceiling a step holds a Message whole to, the Location and why.
+    /// Record every refusal before replying. Identification and promotion
+    /// errors may contain input supplied by the caller. Keep the stage,
+    /// never arbitrary payload fragments from their diagnostics.
     pub(super) fn audit_refused(&self, carried: &Carried) {
         let (Some(audit), Arrived::Refused { reason }) = (&self.audit, &carried.arrived) else {
             return;
         };
-        let (at, mut properties) = match reason {
-            Refused::Authentication(_, presented) => ("at authentication", claimed(presented)),
-            Refused::Ceiling(_) => ("above its ceiling", BTreeMap::new()),
-            Refused::Contract(_) => ("at contract validation", BTreeMap::new()),
-            _ => return,
+        let mut properties = BTreeMap::new();
+        let at = match reason {
+            Refused::Identification(_) => "at identification".to_owned(),
+            Refused::Authentication(_, presented) => {
+                properties = claimed(presented);
+                format!("at authentication: {reason}")
+            }
+            Refused::Authorization(_) => "at authorization".to_owned(),
+            Refused::Promotion(_) => "at promotion".to_owned(),
+            Refused::Ceiling(_) => format!("above its ceiling: {reason}"),
+            Refused::Format(_) => format!("at format recognition: {reason}"),
+            Refused::Contract(_) => format!("at contract validation: {reason}"),
         };
         properties.insert("location".to_string(), self.configured.name.clone());
         told(
@@ -97,7 +104,7 @@ impl Receiving {
                 ExecutionPhase::Finished,
                 Severity::Warning,
                 Some(&format!(
-                    "the Receive Location '{}' refused a Stream {at}: {reason}",
+                    "the Receive Location '{}' refused a Stream {at}",
                     self.configured.name
                 )),
                 properties,

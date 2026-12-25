@@ -963,6 +963,62 @@ settings={delimiter="<>",max_records=100,max_record_bytes=4}
     }
 
     #[test]
+    fn every_arrival_mode_checks_the_payload_even_inside_an_envelope() {
+        let ids = Counter::default();
+        let proves = Always(mechanism::mutual_tls(), Verified::Proven);
+        let authenticators: [&dyn Authenticator; 1] = [&proves];
+        let parties = registry();
+        let open: [&dyn Authorizer; 1] = [&Open];
+        let clock = Fixed(NOW);
+        let subscriptions = subscribed_to_party_x();
+        let sends = sends(Recording::ok());
+        let engine = runtime(
+            &ids,
+            &authenticators,
+            &parties,
+            &subscriptions,
+            &sends,
+            &open,
+            &clock,
+        );
+        let mut gate = location();
+        gate.contracts = crate::receiving::Contracts::open(
+            &configure::parse_toml(CONTRACT_NODE)
+                .expect("node")
+                .receive_locations[0],
+            None,
+            gate.lane,
+            &crate::linked::Linked {
+                contracts: standard_units::validate::FACTORIES,
+                ..crate::linked::Linked::default()
+            },
+        )
+        .expect("opened");
+        for input in [arriving(), arriving().detected(), arriving().scheduled()] {
+            let outer = input.with_header(
+                "http",
+                "Content-Type",
+                xcore::ScalarValue::Text("application/octet-stream".into()),
+            );
+            let inner = outer.with_property(transport::headers::PAYLOAD_TYPE, "application/json");
+            assert_matches!(
+                arrive(&engine, &gate, inner),
+                Arrived::Refused {
+                    reason: Refused::Format(_),
+                }
+            );
+        }
+        let xml = arriving()
+            .with_header(
+                "http",
+                "Content-Type",
+                xcore::ScalarValue::Text("multipart/related".into()),
+            )
+            .with_property(transport::headers::PAYLOAD_TYPE, "application/xml");
+        assert_matches!(arrive(&engine, &gate, xml), Arrived::Routed { .. });
+    }
+
+    #[test]
     fn both_receive_contracts_must_pass_before_a_journey_can_begin() {
         let ids = Counter::default();
         let proves = Always(mechanism::mutual_tls(), Verified::Proven);

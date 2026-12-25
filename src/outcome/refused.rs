@@ -27,6 +27,8 @@ pub enum Refused {
     /// cannot be read: bytes where text is compared, or a prefix no loaded
     /// route technology provides (ADR-0046, amended 2026-09-24).
     Promotion(SourceError),
+    /// A sender supplied an unsupported or malformed representation.
+    Format(&'static str),
     /// A named receive Contract refused this Message before publication.
     Contract(String),
     /// Verified and permitted, and above its Receive Location's ceiling: a
@@ -41,6 +43,7 @@ pub enum Refused {
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Format(detail) => f.write_str(detail),
             Self::Identification(detail) | Self::Contract(detail) => write!(f, "{detail}"),
             Self::Authentication(refusal, _) => write!(f, "{refusal}"),
             Self::Authorization(decision) => write!(f, "{decision}"),

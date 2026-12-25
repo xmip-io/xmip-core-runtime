@@ -32,7 +32,7 @@ pub(super) fn promote_identity(facts: &IdentityFacts, received: &ReceivedStream)
         context = context.with_value(name.as_str(), value.clone());
     }
     for (name, value) in received.observed().iter() {
-        if KEPT.contains(&name.as_str()) {
+        if name == transport::headers::PAYLOAD_TYPE || KEPT.contains(&name.as_str()) {
             context = context.with_value(name.as_str(), ScalarValue::Text(value.clone()));
         }
     }
