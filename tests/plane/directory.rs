@@ -19,12 +19,15 @@ fn installed_access() {
         monitoring: vec!["CN=monitor".into()],
         ..OperateConfiguration::default()
     };
+    let protected = Folder::new("authority");
+    let anchor = protected.join("anchor");
     let folder = Folder::new("directory-test");
     let Ok(scenario) = std::env::var("XMIP_TEST_DIRECTORY_CASE") else {
         for case in ["missing", "installed"] {
             let mut child = Command::new(std::env::current_exe().expect("test program"));
             child
                 .args(["--exact", "directory::installed_access"])
+                .env_remove("XMIP_DIRECTORY_CHECKPOINT")
                 .env_remove("XMIP_DIRECTORY_ID")
                 .env_remove("XMIP_DIRECTORY_SNAPSHOT")
                 .env_remove("XMIP_INSTALLATION_MODE")
@@ -47,9 +50,10 @@ groups = ["id1"]
 "#
                 );
                 std::fs::write(&path, text).expect("snapshot");
-                configure::directory::distribution::initialize(&path, "one")
+                configure::directory::distribution::initialize(&path, &anchor, "one")
                     .expect("initialize");
                 child
+                    .env("XMIP_DIRECTORY_CHECKPOINT", &anchor)
                     .env("XMIP_DIRECTORY_ID", "one")
                     .env("XMIP_DIRECTORY_SNAPSHOT", path);
             }
