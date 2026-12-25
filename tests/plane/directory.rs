@@ -96,4 +96,26 @@ groups = ["id1"]
             Outcome::Denied
         }
     );
+
+    if expected.is_some() {
+        let path = std::env::var_os("XMIP_DIRECTORY_SNAPSHOT").expect("path");
+        let first = std::fs::read_to_string(&path).expect("policy");
+        let observer = first
+            .replace("issued = 0", "issued = 1")
+            .replace("Administrator", "Observer");
+        std::fs::write(&path, &observer).expect("downgrade");
+        assert!(local.publication().is_ok());
+        let (result, _) = local
+            .set_secret(0, "xmip:///alpha/node/one", secret)
+            .expect("answer");
+        assert_eq!(result, Outcome::Denied);
+        let revoked = observer
+            .replace("issued = 1", "issued = 2")
+            .replace("alpha", "beta");
+        std::fs::write(&path, revoked).expect("revoke");
+        assert!(local.publication().is_err());
+        assert!(monitor.publication().is_ok());
+        std::fs::write(&path, first).expect("attempt rollback");
+        assert!(local.publication().is_err());
+    }
 }
