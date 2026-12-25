@@ -27,6 +27,34 @@ pub(crate) fn halting(storage: Arc<dyn XmipStorage>) -> Arc<dyn XmipStorage> {
 }
 
 impl XmipStorage for HaltsAtPublication {
+    fn receive_input(&self, input: persist::storage::ReceiveInput) -> Result<bool, PersistError> {
+        let at = match &input {
+            persist::storage::ReceiveInput::Append(chunk, ..) => Some((chunk.stream, chunk.index)),
+            _ => None,
+        };
+        let more = self.0.receive_input(input)?;
+        if let Some((stream, index)) = at {
+            say(&format!("chunk {} {index}", stream.value()));
+        }
+        Ok(more)
+    }
+
+    fn publish_source(
+        &self,
+        _source: Option<[u8; 32]>,
+        _digest: [u8; 32],
+        _input: Option<persist::storage::ReceiveStreams>,
+        publication: persist::storage::SourceWrite,
+    ) -> Result<(Option<Vec<Claim>>, Durable), PersistError> {
+        let persist::storage::SourceWrite::One(one) = publication else {
+            return Err(PersistError::Failed {
+                reason: "expected a single Message".into(),
+            });
+        };
+        self.publish(*one)
+            .map(|(claims, durable)| (Some(claims), durable))
+    }
+
     fn write_chunk(&self, chunk: &StreamChunk) -> Result<(), PersistError> {
         self.0.write_chunk(chunk)?;
         say(&format!("chunk {} {}", chunk.stream.value(), chunk.index));

@@ -36,9 +36,15 @@ pub(crate) fn through(
     source: Option<&crate::message_path::Source>,
 ) -> Arrived {
     let rules = records.bounded(gate.ceiling.bytes());
+    let progress = || {
+        if let Some(input) = source {
+            input.progress().map_err(|why| why.to_string())?;
+        }
+        Ok(())
+    };
     let mut counter = rules.counter();
     let count =
-        match visit(runtime, parent, &mut counter, |_| Ok(())).and_then(|()| counter.count()) {
+        match visit(runtime, parent, &mut counter, |_| progress()).and_then(|()| counter.count()) {
             Ok(count) => count,
             Err(reason) => return Arrived::Failed { reason },
         };
@@ -50,7 +56,9 @@ pub(crate) fn through(
     let publish = publisher(runtime);
     let mut refused = None;
     let result = visit(runtime, parent, &mut rules.splitter(), |part| {
-        let Some(record) = part else { return Ok(()) };
+        let Some(record) = part else {
+            return progress();
+        };
         let at = failures.took();
         let bytes = match record {
             Record::Part(bytes) => bytes,
@@ -68,7 +76,7 @@ pub(crate) fn through(
         };
         let position = i64::try_from(at).map_err(|_size| "too many children")?;
         let child = split::part(parent, section, runtime.ids, position, count);
-        let done = match gate.contracts.process(runtime, child, gate.ceiling) {
+        let done = match gate.contracts.process(runtime, child, None, gate.ceiling) {
             Ok(done) => done,
             Err(reason) => {
                 match *reason {

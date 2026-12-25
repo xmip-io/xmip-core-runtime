@@ -231,7 +231,13 @@ pub(crate) fn arriving(
         Ok(kept) => kept,
         Err(arrived) => return *arrived,
     };
-    let stream = match gate.contracts.prepare(runtime, original, gate.ceiling) {
+    if let Some(record) = source {
+        record.received(digest);
+    }
+    let stream = match gate
+        .contracts
+        .prepare(runtime, original, source.as_ref(), gate.ceiling)
+    {
         Ok(prepared) => prepared,
         Err(failed) => return *failed,
     };
@@ -270,12 +276,7 @@ pub(crate) fn arriving(
         };
 
     if let Some(record) = source {
-        record.scope(
-            runtime.work.cluster(),
-            gate,
-            facts.accountable().party_id,
-            digest,
-        );
+        record.scope(runtime.work.cluster(), gate, facts.accountable().party_id);
     }
 
     if let Some(records) = gate.contracts.records() {
@@ -294,7 +295,10 @@ pub(crate) fn arriving(
         }
         return debatch::receive(runtime, gate, records, &message, received_bytes, &facts);
     }
-    let message = match gate.contracts.process(runtime, message, gate.ceiling) {
+    let message = match gate
+        .contracts
+        .process(runtime, message, source.as_ref(), gate.ceiling)
+    {
         Ok(done) => done,
         Err(failed) => return unreadable(gate, &kept).unwrap_or(*failed),
     };
@@ -378,6 +382,7 @@ fn promoted(runtime: &Runtime<'_>, message: &Message, large: bool) -> Result<Pro
 
 #[cfg(test)]
 mod tests {
+    mod conversion;
     use super::*;
     use crate::fixture::{Always, Open};
     use std::assert_matches;

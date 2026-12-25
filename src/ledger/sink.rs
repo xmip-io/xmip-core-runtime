@@ -5,6 +5,7 @@ use std::io::{self, Write};
 
 pub(crate) struct Sink<'a> {
     storage: &'a dyn XmipStorage,
+    private: Option<&'a crate::message_path::Source>,
     kept: Kept,
     digest: StreamDigest,
     pending: Vec<u8>,
@@ -23,6 +24,7 @@ impl<'a> Sink<'a> {
     ) -> Self {
         Self {
             storage,
+            private: None,
             kept: Kept {
                 stream,
                 length: 0,
@@ -35,6 +37,11 @@ impl<'a> Sink<'a> {
             failure: None,
             exceeded: false,
         }
+    }
+
+    pub(crate) fn staging(mut self, private: Option<&'a crate::message_path::Source>) -> Self {
+        self.private = private;
+        self
     }
 
     fn take(&mut self) -> io::Result<StreamChunk> {
@@ -67,7 +74,9 @@ impl<'a> Sink<'a> {
             digest: self.digest.finish(),
             written_unix_nanos: 0,
         };
-        if last.index == 0 {
+        if let Some(private) = self.private {
+            private.append(last, Some(record))
+        } else if last.index == 0 {
             self.storage.write_stream(&last, &record)
         } else {
             self.storage.prepare_chunk(last, Some(record))
@@ -88,6 +97,9 @@ impl Write for Sink<'_> {
         }
         if self.pending.len() == self.chunk {
             let result = self.take().and_then(|piece| {
+                if let Some(private) = self.private {
+                    return private.append(piece, None).map_err(io::Error::other);
+                }
                 self.storage
                     .prepare_chunk(piece, None)
                     .map_err(io::Error::other)

@@ -229,8 +229,18 @@ pub(crate) fn carry_reserved(
     };
     let at = runtime.clock.unix_timestamp_nanos();
     runtime.send.crossed().attempted(&attempt, at);
-    let mut source = record.map(|key| Source::new(key, Arc::clone(runtime.storage)));
+    let mut source = Some(Source::new(record, Arc::clone(runtime.storage)));
     let arrived = arriving(runtime, gate, received, Some(pickup), reserved, &mut source);
+    let arrived = if matches!(arrived, Arrived::Refused { .. })
+        && let Some(record) = &source
+        && let Err(why) = record.retain_refusal()
+    {
+        Arrived::Failed {
+            reason: why.to_string(),
+        }
+    } else {
+        arrived
+    };
     if let Arrived::Debatched {
         staged, children, ..
     } = &arrived

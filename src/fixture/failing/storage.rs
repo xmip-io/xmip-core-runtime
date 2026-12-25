@@ -20,6 +20,28 @@ use super::{Failing, Operation};
 type Result<T> = std::result::Result<T, PersistError>;
 
 impl Failing {
+    fn publishing<P: Clone, T>(
+        &self,
+        publication: P,
+        publish: impl Fn(P) -> Result<(T, Durable)>,
+    ) -> Result<(T, Durable)> {
+        let asked = self.asked(Operation::Publish)?;
+        let lost = self.lost.locked().take();
+        if let Some(reply) = lost {
+            publish(publication.clone())?.1.wait()?;
+            match reply {
+                super::LostReply::Retry(meanwhile) => meanwhile(),
+                super::LostReply::Disconnect => {
+                    return Err(PersistError::Unreachable {
+                        reason: "connection lost after Publication".to_string(),
+                    });
+                }
+            }
+        }
+        let answer = publish(publication);
+        self.answered(Operation::Publish, asked, answer)
+    }
+
     // Refusal happens before the operation. Record the answer even on failure.
     fn measured<T>(&self, operation: Operation, run: impl FnOnce() -> Result<T>) -> Result<T> {
         let asked = self.asked(operation)?;
@@ -90,21 +112,23 @@ impl XmipStorage for Failing {
     }
 
     fn publish(&self, publication: Publication) -> Result<(Vec<Claim>, Durable)> {
-        let asked = self.asked(Operation::Publish)?;
-        let lost = self.lost.locked().take();
-        if let Some(reply) = lost {
-            self.beneath.publish(publication.clone())?.1.wait()?;
-            match reply {
-                super::LostReply::Retry(meanwhile) => meanwhile(),
-                super::LostReply::Disconnect => {
-                    return Err(PersistError::Unreachable {
-                        reason: "connection lost after Publication".to_string(),
-                    });
-                }
-            }
-        }
-        let answer = self.beneath.publish(publication);
-        self.answered(Operation::Publish, asked, answer)
+        self.publishing(publication, |p| self.beneath.publish(p))
+    }
+
+    fn receive_input(&self, input: persist::storage::ReceiveInput) -> Result<bool> {
+        self.beneath.receive_input(input)
+    }
+
+    fn publish_source(
+        &self,
+        source: Option<[u8; 32]>,
+        digest: [u8; 32],
+        input: Option<persist::storage::ReceiveStreams>,
+        publication: persist::storage::SourceWrite,
+    ) -> Result<(Option<Vec<Claim>>, Durable)> {
+        self.publishing(publication, |p| {
+            self.beneath.publish_source(source, digest, input, p)
+        })
     }
 
     fn read_held(&self, queue: u128, from: u64, most: u32) -> Result<HeldQueue> {

@@ -10,27 +10,40 @@ use std::sync::Arc;
 use xcore::StreamId;
 
 pub(crate) struct Source {
-    key: [u8; 32],
+    key: Option<[u8; 32]>,
     digest: [u8; 32],
     early: Option<[u8; 32]>,
     storage: Arc<dyn XmipStorage>,
-    private: Cell<Option<StreamId>>,
+    writing: Cell<Option<StreamId>>,
+    original: Cell<Option<StreamId>>,
+    complete: bool,
+    renewed: Cell<Option<std::time::Instant>>,
+    payload: Cell<Option<(StreamId, [u8; 32])>>,
 }
 
 impl Source {
-    pub(super) fn new(key: [u8; 32], storage: Arc<dyn XmipStorage>) -> Self {
+    pub(super) fn new(key: Option<[u8; 32]>, storage: Arc<dyn XmipStorage>) -> Self {
         Self {
             key,
             digest: [0; 32],
             early: None,
             storage,
-            private: Cell::new(None),
+            writing: Cell::new(None),
+            original: Cell::new(None),
+            complete: false,
+            renewed: Cell::new(None),
+            payload: Cell::new(None),
         }
     }
 
-    fn scoped(&self, cluster: &str, gate: &ReceiveGate, party: Option<xcore::PartyId>) -> [u8; 32] {
+    fn scoped(
+        &self,
+        cluster: &str,
+        gate: &ReceiveGate,
+        party: Option<xcore::PartyId>,
+    ) -> Option<[u8; 32]> {
         let mut hash = Sha256::new();
-        hash.update(&self.key);
+        hash.update(&self.key?);
         for name in [cluster, &gate.port, &gate.location] {
             hash.update(&(name.len() as u64).to_be_bytes());
             hash.update(name.as_bytes());
@@ -38,7 +51,7 @@ impl Source {
         if let Some(id) = party {
             hash.update(&id.value().to_be_bytes());
         }
-        hash.finish()
+        Some(hash.finish())
     }
 
     pub(crate) fn known_party(
@@ -47,7 +60,7 @@ impl Source {
         gate: &ReceiveGate,
         party: Option<xcore::PartyId>,
     ) {
-        self.early = Some(self.scoped(cluster, gate, party));
+        self.early = self.scoped(cluster, gate, party);
     }
 
     pub(crate) fn scope(
@@ -55,12 +68,50 @@ impl Source {
         cluster: &str,
         gate: &ReceiveGate,
         party: Option<xcore::PartyId>,
-        digest: [u8; 32],
     ) {
-        self.key = self
-            .early
-            .unwrap_or_else(|| self.scoped(cluster, gate, party));
+        self.key = self.early.or_else(|| self.scoped(cluster, gate, party));
+    }
+
+    pub(crate) fn received(&mut self, digest: [u8; 32]) {
         self.digest = digest;
+        self.complete = true;
+        self.renewed.set(Some(std::time::Instant::now()));
+    }
+
+    // Driven by progress, with no background timer. Leave ample time for
+    // the next Storage request before the shared staging lease expires.
+    pub(crate) fn progress(&self) -> Result<(), persist::PersistError> {
+        if let Some(at) = self.renewed.get()
+            && at.elapsed() >= persist::storage::PRIVATE_IDLE / 5
+            && let Some(original) = self.original.get()
+        {
+            self.storage.receive_input(ReceiveInput::Renew(
+                original,
+                self.payload.get().map(|(id, _)| id),
+            ))?;
+            self.renewed.set(Some(std::time::Instant::now()));
+        }
+        Ok(())
+    }
+
+    pub(super) fn retain_refusal(&self) -> Result<(), persist::PersistError> {
+        if self.complete
+            && let Some(id) = self.original.get()
+        {
+            self.storage
+                .receive_input(ReceiveInput::Retain(id, self.digest))?;
+            self.original.set(None);
+        }
+        Ok(())
+    }
+
+    fn discard(&self, id: StreamId) {
+        // Only a private marker permits deletion. A lost reply leaves a
+        // durable cursor for maintenance, even when interrupted mid-page.
+        while let Some(true) = xcore::told::told(
+            self.storage.receive_input(ReceiveInput::Discard(id)),
+            "discarding an unpublished Receive Stream",
+        ) {}
     }
 
     pub(crate) fn append(
@@ -68,11 +119,26 @@ impl Source {
         chunk: StreamChunk,
         end: Option<StreamRecord>,
     ) -> Result<(), persist::PersistError> {
+        self.progress()?;
         let id = chunk.stream;
-        let key = if chunk.index == 0 { self.early } else { None };
+        let key = if chunk.index == 0 && self.original.get().is_none() {
+            self.early
+        } else {
+            None
+        };
+        let finished = end.as_ref().map(|record| record.digest);
         self.storage
             .receive_input(ReceiveInput::Append(chunk, end, key))?;
-        self.private.set(Some(id));
+        if let Some(hash) = finished {
+            self.writing.set(None);
+            if self.original.get().is_none() {
+                self.original.set(Some(id));
+            } else if let Some((prior, _)) = self.payload.replace(Some((id, hash))) {
+                self.discard(prior);
+            }
+        } else {
+            self.writing.set(Some(id));
+        }
         Ok(())
     }
 
@@ -80,11 +146,22 @@ impl Source {
         &self,
         write: SourceWrite,
     ) -> Result<(Option<Vec<Claim>>, Durable), persist::PersistError> {
-        let answer =
-            self.storage
-                .publish_source(self.key, self.digest, self.private.get(), write)?;
+        let single = matches!(write, SourceWrite::One(_));
+        let streams = self
+            .original
+            .get()
+            .map(|original| persist::storage::ReceiveStreams {
+                original,
+                converted: if single { self.payload.get() } else { None },
+            });
+        let answer = self
+            .storage
+            .publish_source(self.key, self.digest, streams, write)?;
         if answer.0.is_some() {
-            self.private.set(None);
+            self.original.set(None);
+            if single {
+                self.payload.set(None);
+            }
         }
         Ok(answer)
     }
@@ -92,13 +169,14 @@ impl Source {
 
 impl Drop for Source {
     fn drop(&mut self) {
-        // Lost replies are safe. Only an unpublished marker permits deletion.
-        // If disconnected, Storage maintenance resumes the same cursor.
-        if let Some(id) = self.private.get() {
-            while let Some(true) = xcore::told::told(
-                self.storage.receive_input(ReceiveInput::Discard(id)),
-                "discarding an unpublished Receive Stream",
-            ) {}
+        if let Some(id) = self.original.take() {
+            self.discard(id);
+        }
+        if let Some(id) = self.writing.take() {
+            self.discard(id);
+        }
+        if let Some((id, _)) = self.payload.take() {
+            self.discard(id);
         }
     }
 }

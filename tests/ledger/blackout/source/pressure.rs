@@ -51,9 +51,35 @@ fn probe(interrupt: bool) -> receive::ReceivedStream {
     )
 }
 
+// Simulate a completed conversion awaiting its Message while another
+// input is still arriving. Both are private when this worker is killed.
+fn converted(storage: &dyn persist::storage::XmipStorage) {
+    use persist::storage::{ReceiveInput, StreamChunk, StreamDigest, StreamRecord};
+    let stream = StreamId::new(499);
+    let bytes = b"converted".to_vec();
+    let mut digest = StreamDigest::default();
+    digest.update(&bytes);
+    let end = StreamRecord {
+        stream,
+        chunks: 1,
+        length: bytes.len() as u64,
+        digest: digest.finish(),
+        written_unix_nanos: 0,
+    };
+    let chunk = StreamChunk {
+        stream,
+        index: 0,
+        bytes,
+    };
+    storage
+        .receive_input(ReceiveInput::Append(chunk, Some(end), None))
+        .expect("private conversion");
+}
+
 pub(crate) fn partial() {
     let storage = client(&addresses(), &identity());
     ending_with_its_test();
+    converted(storage.as_ref());
     on_runtime(&storage, 2, |runtime, pickup, gate| {
         let ids = Sequence(AtomicU64::new(500));
         let runtime = Runtime {
@@ -128,6 +154,25 @@ fn backpressure_and_private_cleanup_survive_sustained_redelivery_and_blackout() 
             storage.read_chunk(interrupted, 0).expect("sweep").is_some(),
             pass != 2
         );
+        let prepared = StreamId::new(499);
+        assert_eq!(
+            storage.read_stream(prepared).expect("prepared").is_some(),
+            pass != 2
+        );
+        assert_eq!(
+            storage
+                .read_chunk(prepared, 0)
+                .expect("conversion")
+                .is_some(),
+            pass != 2
+        );
+        // A Stream ID alone is insufficient authority for legacy recovery.
+        storage
+            .receive_input(persist::storage::ReceiveInput::Reindex(
+                xcore::MessageId::new(42),
+                original,
+            ))
+            .expect("no private child");
         drop(storage);
         pair.settled();
         pair.blackout();

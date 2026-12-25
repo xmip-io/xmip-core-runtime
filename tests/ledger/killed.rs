@@ -1,6 +1,5 @@
-//! The two kills: a receive killed before its Publication leaves no
-//! Message, nor the chunks it wrote, never synced; and every Message
-//! acknowledged before a kill is there after it.
+//! A kill before Publication can leave only private, reclaimable chunks.
+//! Every Message acknowledged before a kill must survive.
 
 use std::assert_matches;
 
@@ -88,6 +87,9 @@ fn a_message_acknowledged_before_the_kill_is_in_the_ledger_after_it() {
 
 #[test]
 fn a_receive_killed_after_its_chunks_and_before_publication_leaves_no_message() {
+    use persist::storage::{PRIVATE_IDLE, ReceiveInput};
+    use xcore::{Clock, SystemClock, clock::Stepped};
+
     let place = directory("halted");
     let child = ChildProcess::start("halt", &place);
     let stream: u128 = child
@@ -100,19 +102,23 @@ fn a_receive_killed_after_its_chunks_and_before_publication_leaves_no_message() 
     let message: u128 = child.heard("halting ", STARTED).parse().expect("a Message");
     child.killed();
 
-    // The child said its chunk was written; never synced, it went with the
-    // process, as a write not yet durable does (ADR-0018, amendment
-    // 2026-10-20: the write-ahead log is written to its file by a sync).
-    let node = test_node(&place);
-    assert_matches!(
-        node.read_chunk(StreamId::new(stream), 0).expect("read"),
-        None,
-        "a chunk no Publication made durable is not kept"
-    );
-    assert_matches!(
-        node.read_message(MessageId::new(message)).expect("read"),
-        None,
-        "no Message was published, so none is kept"
-    );
+    // The staging directory and payload commit together. Their sync may
+    // have finished before the kill. A surviving copy must still be private.
+    let stream = StreamId::new(stream);
+    let message = MessageId::new(message);
+    let clock = std::sync::Arc::new(Stepped::at(SystemClock.unix_timestamp_nanos()));
+    let node = super::test_node_at(&place, std::sync::Arc::<Stepped>::clone(&clock));
+    assert!(!node.has_publication(message).expect("decision"));
+    assert_matches!(node.read_message(message).expect("read"), None);
+    if node.read_chunk(stream, 0).expect("chunk").is_some() {
+        node.receive_input(ReceiveInput::Renew(stream, None))
+            .expect("only private chunks may survive");
+    }
+    clock.pass(PRIVATE_IDLE + std::time::Duration::from_secs(1));
+    // A standalone store performs maintenance on its next writer operation.
+    assert!(!node.has_publication(message).expect("still unpublished"));
+    assert_matches!(node.read_chunk(stream, 0).expect("read"), None);
+    assert_matches!(node.read_stream(stream).expect("record"), None);
+    assert_matches!(node.read_message(message).expect("read"), None);
     drop(node);
 }

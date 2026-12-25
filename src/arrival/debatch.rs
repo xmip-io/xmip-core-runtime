@@ -234,7 +234,7 @@ impl Staged {
                 accept(child, self)?;
                 continue;
             };
-            let done = match gate.contracts.process(runtime, child, gate.ceiling) {
+            let done = match gate.contracts.process(runtime, child, None, gate.ceiling) {
                 Ok(done) => done,
                 Err(reason) => match *reason {
                     Arrived::Refused { reason } => {

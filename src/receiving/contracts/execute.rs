@@ -139,6 +139,7 @@ impl Contracts {
         &self,
         runtime: &Runtime<'_>,
         mut source: Stream,
+        private: Option<&crate::message_path::Source>,
         ceiling: Ceiling,
     ) -> Result<Stream, Box<Arrived>> {
         for check in &self.0 {
@@ -155,7 +156,8 @@ impl Contracts {
                 StreamId::new(runtime.ids.next_u128()),
                 runtime.chunk,
                 ceiling.bytes(),
-            );
+            )
+            .staging(private);
             let prepared = unit.prepare(&mut input, &mut output);
             if let Some(reason) = input.failure.take().or_else(|| output.failure.take()) {
                 return Err(failed(reason));
@@ -179,6 +181,7 @@ impl Contracts {
         &self,
         runtime: &Runtime<'_>,
         mut message: Message,
+        private: Option<&crate::message_path::Source>,
         ceiling: Ceiling,
     ) -> Result<Message, Box<Arrived>> {
         if self.0.is_empty() {
@@ -192,23 +195,28 @@ impl Contracts {
         }
         let payload = &message.sections()[0].stream;
         if payload.id() != original && self.records().is_none() {
-            keep(runtime, payload)?;
+            keep(runtime, payload, private)?;
         }
         Ok(message)
     }
 }
 
-fn keep(runtime: &Runtime<'_>, payload: &Stream) -> Result<(), Box<Arrived>> {
+fn keep(
+    runtime: &Runtime<'_>,
+    payload: &Stream,
+    private: Option<&crate::message_path::Source>,
+) -> Result<(), Box<Arrived>> {
     let mut bytes = payload.reader().map_err(|why| {
         Box::new(Arrived::Failed {
             reason: why.to_string(),
         })
     })?;
-    crate::ledger::write_stream(
+    crate::ledger::write_digested(
         runtime.storage.as_ref(),
         payload.id(),
         &mut bytes,
         runtime.chunk,
+        private,
     )
     .map_err(|reason| Box::new(Arrived::Failed { reason }))?;
     Ok(())
