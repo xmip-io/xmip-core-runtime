@@ -47,6 +47,8 @@ groups = ["id1"]
 "#
                 );
                 std::fs::write(&path, text).expect("snapshot");
+                configure::directory::distribution::initialize(&path, "one")
+                    .expect("initialize");
                 child
                     .env("XMIP_DIRECTORY_ID", "one")
                     .env("XMIP_DIRECTORY_SNAPSHOT", path);
