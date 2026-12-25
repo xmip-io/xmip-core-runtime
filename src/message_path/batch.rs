@@ -9,6 +9,7 @@ pub(super) fn publish(
     gate: &ReceiveGate,
     stage: &Staged,
     children: &[Arrived],
+    source: Option<super::Source>,
 ) -> Result<(usize, Vec<Journey>), String> {
     use codec::form::Form;
     let publisher = super::publisher(runtime);
@@ -39,14 +40,26 @@ pub(super) fn publish(
     }
     runtime.send.carry_crossed(runtime.storage.as_ref());
     let records = stage.inline().inspect_err(|_| withdraw(&plans))?;
-    let (claims, durable) = if records.is_empty() {
+    let (claims, durable) = if let Some(record) = source {
+        use persist::storage::SourceWrite;
+        let decision = if records.is_empty() {
+            SourceWrite::Records(stage.parent, writes, stage.ids())
+        } else {
+            SourceWrite::Inline(stage.parent, writes, records)
+        };
+        runtime
+            .storage
+            .publish_source(record.key, record.digest, decision)
+    } else if records.is_empty() {
         runtime
             .storage
             .publish_records(stage.parent, writes, stage.ids())
+            .map(|(held, durable)| (Some(held), durable))
     } else {
         runtime
             .storage
             .publish_inline(stage.parent, writes, records)
+            .map(|(held, durable)| (Some(held), durable))
     }
     .map_err(|why| {
         withdraw(&plans);
@@ -56,6 +69,10 @@ pub(super) fn publish(
         withdraw(&plans);
         why.to_string()
     })?;
+    let Some(claims) = claims else {
+        withdraw(&plans);
+        return Ok((0, Vec::new()));
+    };
     stage.committed();
     let mut journeys = Vec::new();
     let mut held = 0;

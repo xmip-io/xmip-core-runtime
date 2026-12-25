@@ -8,7 +8,7 @@ use std::io::Read;
 
 use xcore::StreamId;
 
-use crate::ledger::write_stream;
+use crate::ledger::write_digested;
 use crate::message_path::Runtime;
 use crate::outcome::{Arrived, Refused};
 use crate::receiving::ReceiveGate;
@@ -28,14 +28,14 @@ pub(super) fn keep(
     runtime: &Runtime<'_>,
     gate: &ReceiveGate,
     (id, body): (StreamId, &mut dyn Read),
-) -> Result<(stream::Stream, u64), Box<Arrived>> {
+) -> Result<(stream::Stream, u64, [u8; 32]), Box<Arrived>> {
     let large = gate.lane.large();
     let most = if large {
         u64::MAX
     } else {
         gate.ceiling.bytes().saturating_add(1)
     };
-    let ledgered = write_stream(
+    let (ledgered, digest) = write_digested(
         runtime.storage.as_ref(),
         id,
         &mut body.take(most),
@@ -54,7 +54,7 @@ pub(super) fn keep(
     let stream = ledgered
         .stream(runtime.storage, None)
         .whole_within(gate.ceiling.bytes());
-    Ok((stream, length))
+    Ok((stream, length, digest))
 }
 
 /// The cycle failed, not refused, where the last read of the Stream whole

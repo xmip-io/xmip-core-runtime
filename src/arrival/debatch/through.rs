@@ -31,9 +31,9 @@ pub(crate) fn through(
     pickup: &Pickup,
     gate: &ReceiveGate,
     records: &Records,
-    parent: &Message,
-    received_bytes: u64,
+    (parent, received_bytes): (&Message, u64),
     facts: &IdentityFacts,
+    source: Option<&crate::message_path::Source>,
 ) -> Arrived {
     let rules = records.bounded(gate.ceiling.bytes());
     let mut counter = rules.counter();
@@ -148,10 +148,35 @@ pub(crate) fn through(
         };
     }
     runtime.send.carry_crossed(runtime.storage.as_ref());
-    if let Err(why) = runtime.storage.seal_children(stage.parent, summary.count) {
-        return Arrived::Failed {
-            reason: why.to_string(),
-        };
+    let sealed = if let Some(record) = source {
+        let decision = persist::storage::SourceWrite::Seal(stage.parent, summary.count);
+        runtime
+            .storage
+            .publish_source(record.key, record.digest, decision)
+            .and_then(|(first, durable)| durable.wait().map(|()| first.is_some()))
+    } else {
+        runtime
+            .storage
+            .seal_children(stage.parent, summary.count)
+            .map(|()| true)
+    };
+    match sealed {
+        Ok(true) => {}
+        Ok(false) => {
+            // The first parent owns the release cursor. These private children
+            // remain unsealed for the same cleanup used on interrupted staging.
+            stage.summary = Some(Summary::default());
+            return Arrived::Debatched {
+                received_bytes,
+                staged: Arc::new(stage),
+                children: Vec::new(),
+            };
+        }
+        Err(why) => {
+            return Arrived::Failed {
+                reason: why.to_string(),
+            };
+        }
     }
     stage.committed();
     // The durable decision survives a lost connection here. Storage maintenance

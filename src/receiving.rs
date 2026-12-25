@@ -376,6 +376,7 @@ impl Receiving {
             pool.run(Box::new(move || {
                 let _entered = spent.entered();
                 let reserved = arrived.reserved_message;
+                let record = arrived.source_record();
                 let (received, acknowledgement) = received::received(arrived);
                 let telling = Telling {
                     tell: Some(tell),
@@ -386,7 +387,8 @@ impl Receiving {
                 // at least, and it goes alone where it is more than them all.
                 let lane = runtime.budget.lane(self.gate.lane);
                 let bytes = lane.received.hold(runtime.budget.carry());
-                let carried = carry_reserved(runtime, pickup, &self.gate, received, reserved);
+                let carried =
+                    carry_reserved(runtime, pickup, &self.gate, received, reserved, record);
                 drop(bytes);
                 self.audit_refused(&carried);
                 telling.told(carried);

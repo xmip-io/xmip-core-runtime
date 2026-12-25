@@ -172,6 +172,9 @@ pub struct Carried {
     pub unconfirmed: Option<AttemptedPublication>,
 }
 
+mod source;
+pub(crate) use source::Source;
+pub use source::carry_record;
 mod attempted;
 pub use attempted::AttemptedPublication;
 
@@ -202,7 +205,7 @@ pub fn carry(
     gate: &ReceiveGate,
     received: ReceivedStream,
 ) -> Carried {
-    carry_reserved(runtime, pickup, gate, received, None)
+    carry_reserved(runtime, pickup, gate, received, None, None)
 }
 
 pub(crate) fn carry_reserved(
@@ -211,6 +214,7 @@ pub(crate) fn carry_reserved(
     gate: &ReceiveGate,
     received: ReceivedStream,
     reserved: Option<xcore::MessageId>,
+    record: Option<[u8; 32]>,
 ) -> Carried {
     // One statement, one Storage node: the Stream's chunks, the Publication
     // and its Journeys (the owner, 2026-10-03).
@@ -225,7 +229,8 @@ pub(crate) fn carry_reserved(
     };
     let at = runtime.clock.unix_timestamp_nanos();
     runtime.send.crossed().attempted(&attempt, at);
-    let arrived = arriving(runtime, gate, received, Some(pickup), reserved);
+    let mut source = record.map(Source::new);
+    let arrived = arriving(runtime, gate, received, Some(pickup), reserved, &mut source);
     if let Arrived::Debatched {
         staged, children, ..
     } = &arrived
@@ -238,7 +243,7 @@ pub(crate) fn carry_reserved(
                 journeys: Vec::new(),
             };
         }
-        return match batch::publish(runtime, pickup, gate, staged, children) {
+        return match batch::publish(runtime, pickup, gate, staged, children, source) {
             Ok((held, journeys)) => Carried {
                 unconfirmed: None,
                 arrived,
@@ -254,7 +259,7 @@ pub(crate) fn carry_reserved(
         };
     }
     let mut unconfirmed = None;
-    let (arrived, published) = published(runtime, pickup, gate, arrived, &mut unconfirmed);
+    let (arrived, published) = published(runtime, pickup, gate, arrived, source, &mut unconfirmed);
     let Some((message, published)) = published else {
         return Carried {
             unconfirmed,
@@ -308,6 +313,7 @@ fn published(
     pickup: &Pickup,
     gate: &ReceiveGate,
     arrived: Arrived,
+    source: Option<Source>,
     unconfirmed: &mut Option<AttemptedPublication>,
 ) -> (Arrived, Option<(xcore::MessageId, Published)>) {
     if matches!(arrived, Arrived::Refused { .. } | Arrived::Failed { .. }) {
@@ -316,13 +322,16 @@ fn published(
     let publisher = publisher(runtime);
     match plan(&publisher, pickup, gate, &arrived).and_then(|(write, mut planned)| {
         let message = write.message.message;
-        if let Err(reason) = ledger::commit(&publisher, write, &mut planned) {
-            *unconfirmed = Some(AttemptedPublication::new(message, &planned.journeys));
-            return Err(reason);
+        match ledger::commit(&publisher, write, &mut planned, source) {
+            Ok(true) => Ok(Some((message, planned))),
+            Ok(false) => Ok(None),
+            Err(reason) => {
+                *unconfirmed = Some(AttemptedPublication::new(message, &planned.journeys));
+                Err(reason)
+            }
         }
-        Ok((message, planned))
     }) {
-        Ok(written) => (arrived, Some(written)),
+        Ok(written) => (arrived, written),
         Err(reason) => (Arrived::Failed { reason }, None),
     }
 }

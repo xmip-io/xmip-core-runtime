@@ -166,7 +166,7 @@ pub fn publish(
         unmatched,
         body,
     )?;
-    commit(publisher, publication, &mut planned)?;
+    commit(publisher, publication, &mut planned, None)?;
     Ok(planned)
 }
 
@@ -277,16 +277,33 @@ pub(crate) fn commit(
     publisher: &Publisher<'_>,
     publication: Publication,
     planned: &mut Published,
-) -> Result<(), String> {
+    source: Option<crate::message_path::Source>,
+) -> Result<bool, String> {
     publisher.send.carry_crossed(publisher.storage);
     let id = publication.message.message;
-    let (holds, durable) = publisher.storage.publish(publication).map_err(|why| {
+    let answer = match source {
+        Some(record) => {
+            publisher
+                .storage
+                .publish_source(record.key, record.digest, publication.into())
+        }
+        None => publisher
+            .storage
+            .publish(publication)
+            .map(|(claims, durable)| (Some(claims), durable)),
+    };
+    let (holds, durable) = answer.map_err(|why| {
         publisher.send.withdrawn(&planned.lined);
         format!("Xmip Storage did not take the Publication of the Message {id}: {why}")
     })?;
+    let Some(holds) = holds else {
+        publisher.send.withdrawn(&planned.lined);
+        durable.wait().map_err(|why| why.to_string())?;
+        return Ok(false);
+    };
     publisher.send.confirmed(&mut planned.lined, &holds);
     planned.durable = durable;
-    Ok(())
+    Ok(true)
 }
 
 /// The audit record of a Publication (`runtime-model.md` section 9: *every

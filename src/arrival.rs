@@ -109,7 +109,7 @@ use kept::{keep, unreadable};
 /// message gate is handed a [`Message`].
 #[must_use]
 pub fn arrive(runtime: &Runtime<'_>, gate: &ReceiveGate, received: ReceivedStream) -> Arrived {
-    arriving(runtime, gate, received, None, None)
+    arriving(runtime, gate, received, None, None, &mut None)
 }
 
 pub(crate) fn arriving(
@@ -118,6 +118,7 @@ pub(crate) fn arriving(
     mut received: ReceivedStream,
     pickup: Option<&crate::pickup::Pickup>,
     reserved: Option<MessageId>,
+    source: &mut Option<crate::message_path::Source>,
 ) -> Arrived {
     let now = runtime.clock.unix_timestamp_nanos();
 
@@ -210,10 +211,11 @@ pub(crate) fn arriving(
     // ceiling: above it, the Stream is never read whole (`unreadable`), and
     // a Location that takes no large Messages reads no further (`keep`).
     let stream_id = StreamId::new(runtime.ids.next_u128());
-    let (original, received_bytes) = match keep(runtime, gate, (stream_id, &mut received.body)) {
-        Ok(kept) => kept,
-        Err(arrived) => return *arrived,
-    };
+    let (original, received_bytes, digest) =
+        match keep(runtime, gate, (stream_id, &mut received.body)) {
+            Ok(kept) => kept,
+            Err(arrived) => return *arrived,
+        };
     let stream = match gate.contracts.prepare(runtime, original, gate.ceiling) {
         Ok(prepared) => prepared,
         Err(failed) => return *failed,
@@ -252,6 +254,15 @@ pub(crate) fn arriving(
             Err(reason) => return unreadable(gate, &kept).unwrap_or(Arrived::Refused { reason }),
         };
 
+    if let Some(record) = source {
+        record.scope(
+            runtime.work.cluster(),
+            gate,
+            facts.accountable().party_id,
+            digest,
+        );
+    }
+
     if let Some(records) = gate.contracts.records() {
         if let Some(pickup) = pickup
             && debatch::streamed(runtime, gate, &message)
@@ -261,9 +272,9 @@ pub(crate) fn arriving(
                 pickup,
                 gate,
                 records,
-                &message,
-                received_bytes,
+                (&message, received_bytes),
                 &facts,
+                source.as_ref(),
             );
         }
         return debatch::receive(runtime, gate, records, &message, received_bytes, &facts);
@@ -886,6 +897,46 @@ settings={delimiter="<>",max_records=100,max_record_bytes=4}
                     expected == 0
                 );
             }
+        }
+
+        let configured = subscriptions
+            .iter()
+            .cloned()
+            .map(crate::configured_subscription::ConfiguredSubscription::unfiled)
+            .collect();
+        let pickup = crate::pickup::Pickup::open(
+            "RX",
+            configured,
+            std::sync::Arc::clone(engine.storage),
+            None,
+        )
+        .expect("opened");
+        for (key, persist, expected) in [(1, false, 2), (1, true, 2), (2, true, 4), (2, false, 4)] {
+            let tuned = crate::budget::NodeBudget::of(&crate::tuning::Tuning {
+                debatch_persist: Some(persist),
+                ..Default::default()
+            });
+            let current = Runtime {
+                budget: &tuned,
+                ..engine
+            };
+            let body = ReceivedStream::new(
+                std::io::Cursor::new(b"OK<>OK".to_vec()),
+                "https://xmip.example/in/party-x",
+            )
+            .presenting(Presented::passed(
+                mechanism::mutual_tls(),
+                "CN=party-x.example",
+            ));
+            let replay =
+                crate::message_path::carry_record(&current, &pickup, &gate, body, [key; 32]);
+            assert_eq!(
+                replay.cycle(),
+                crate::message_path::ReceiveCycle::Completed,
+                "{:?}",
+                replay.arrived
+            );
+            assert_eq!(pickup.standing()[0].picked_up, expected);
         }
     }
 

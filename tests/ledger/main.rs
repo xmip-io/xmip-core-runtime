@@ -255,6 +255,7 @@ fn child() {
         "physical-witness" => return blackout::physical::witness(),
         "blackout-store" => return blackout::storage(&place),
         "blackout-worker" => return blackout::worker(Route::Sequenced),
+        "blackout-record" => return blackout::record(&place),
         "blackout-direct" => return blackout::worker(Route::Single),
         "blackout-debatch" => return blackout::debatch(),
         "blackout-work" => return blackout::waiting(),
