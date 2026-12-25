@@ -51,6 +51,8 @@
 //! storage_wait = "1m"                         # persist's storage::HOLD
 //! storage_unwaited = 16384                    # persist's storage::UNWAITED
 //! storage_writer_kept = 16777216              # persist's storage::WRITER_KEPT
+//! storage_receipt_limit = 1000000             # indexed Receive receipts per Ledger
+//! # storage_replay_window = "168h"             # optional, otherwise no expiry
 //! storage_connections = 1024                  # persist's storage::LISTENER.connections
 //! storage_handshakes = 64                     # persist's storage::LISTENER.handshakes
 //! storage_handshake = "5s"                    # persist's storage::LISTENER.handshake_within
@@ -146,6 +148,8 @@ pub struct Tuning {
     pub storage_wait: Duration,
     pub storage_unwaited: usize,
     pub storage_writer_kept: usize,
+    pub storage_receipt_limit: usize,
+    pub storage_replay_window: Option<Duration>,
     pub storage_connections: usize,
     pub storage_handshakes: usize,
     pub storage_handshake: Duration,
@@ -252,6 +256,9 @@ impl Tuning {
             storage_wait: duration("storage_wait"),
             storage_unwaited: count("storage_unwaited"),
             storage_writer_kept: count("storage_writer_kept"),
+            storage_receipt_limit: count("storage_receipt_limit"),
+            storage_replay_window: supplied("storage_replay_window")
+                .then(|| read.duration("storage_replay_window")),
             storage_connections: count("storage_connections"),
             storage_handshakes: count("storage_handshakes"),
             storage_handshake: duration("storage_handshake"),
@@ -274,10 +281,25 @@ impl Tuning {
             connect_retransmit: duration("connect_retransmit"),
             connect_retransmissions: count("connect_retransmissions"),
         };
+        if tuning
+            .storage_replay_window
+            .is_some_and(|span| span.is_zero())
+        {
+            problems.push("[tuning] storage_replay_window must be positive".to_string());
+        }
         if problems.is_empty() {
             Ok(tuning)
         } else {
             Err(problems)
+        }
+    }
+
+    /// The admission and retention policy applied by each Storage primary.
+    #[must_use]
+    pub const fn storage_receipts(&self) -> persist::storage::ReceiptPolicy {
+        persist::storage::ReceiptPolicy {
+            limit: self.storage_receipt_limit,
+            window: self.storage_replay_window,
         }
     }
 
@@ -747,6 +769,24 @@ mod tests {
             Some(Duration::from_millis(250))
         );
         assert!(read("storage_witness_renew = \"0ms\"").is_err());
+    }
+
+    #[test]
+    fn receipt_expiry_is_opt_in_and_independent_of_heartbeat_timeouts() {
+        assert_eq!(
+            Tuning::default().storage_receipts(),
+            persist::storage::ReceiptPolicy::DEFAULT
+        );
+        let policy = read(
+            r#"storage_receipt_limit = 5
+storage_replay_window = "168h""#,
+        )
+        .expect("week")
+        .storage_receipts();
+        assert_eq!(policy.limit, 5);
+        assert_eq!(policy.window, Some(Duration::from_hours(168)));
+        assert!(read("storage_receipt_limit = 0").is_err());
+        assert!(read(r#"storage_replay_window = "0s""#).is_err());
     }
 
     #[test]

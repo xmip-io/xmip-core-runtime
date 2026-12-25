@@ -57,6 +57,35 @@ fn queue_redelivery_survives_receiver_and_storage_process_loss() {
     pair.settled();
     pair.blackout();
 
+    // Bring both disks back with room only for the existing receipt.
+    let mut full = Pair::start_stores(
+        &place,
+        [0, 1],
+        super::Authority::new(),
+        None,
+        "blackout-limited",
+    );
+    full.settled();
+    let storage = full.connect();
+    on_runtime(&storage, 2, |runtime, pickup, gate| {
+        let queue = SqliteTransport::new(place.join("inbox.sqlite"));
+        let (input, key, pending) = row(&queue);
+        let retry = carry_record(runtime, pickup, gate, input, key);
+        assert_eq!(retry.cycle(), ReceiveCycle::Completed);
+        assert_eq!(retry.journeys.len(), 0);
+        pending.acknowledge(Verdict::Failed).expect("lost reply");
+        let blocked = carry_record(runtime, pickup, gate, order(43), [9; 32]);
+        assert_eq!(
+            blocked.cycle(),
+            ReceiveCycle::Failed,
+            "{:?}",
+            blocked.arrived
+        );
+        assert_eq!(waiting(runtime), [xcore::JourneyId::new(id)]);
+    });
+    drop(storage);
+    full.blackout();
+
     let mut reopened = Pair::open(&place);
     reopened.settled();
     let storage = reopened.connect();

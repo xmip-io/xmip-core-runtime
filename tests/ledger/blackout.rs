@@ -73,7 +73,7 @@ fn timings() -> Timings {
     }
 }
 
-pub(super) fn storage(place: &Path) {
+pub(super) fn storage(place: &Path, limit: Option<usize>) {
     let listener = TcpListener::bind(line()).expect("loopback");
     let bound = listener.local_addr().expect("address");
     say(&format!("bound {bound}"));
@@ -97,6 +97,12 @@ pub(super) fn storage(place: &Path) {
         Arc::<disturbance::Offset>::clone(&clock),
     )
     .expect("storage");
+    if let Some(limit) = limit {
+        node.configure_receipts(persist::storage::ReceiptPolicy {
+            limit,
+            window: None,
+        });
+    }
     if let Some(address) = witness {
         node.require_witness(&address, 17, &identity)
             .expect("witness");
@@ -157,8 +163,17 @@ impl<'a> Pair<'a> {
         authority: Authority,
         witness: Option<String>,
     ) -> Self {
-        let mut stores =
-            disks.map(|i| ChildProcess::start("blackout-store", &root.join(i.to_string())));
+        Self::start_stores(root, disks, authority, witness, "blackout-store")
+    }
+
+    fn start_stores(
+        root: &'a Path,
+        disks: [usize; 2],
+        authority: Authority,
+        witness: Option<String>,
+        task: &str,
+    ) -> Self {
+        let mut stores = disks.map(|i| ChildProcess::start(task, &root.join(i.to_string())));
         let listed = stores.each_mut().map(|child| {
             child.send("127.0.0.1:0");
             child.heard("bound ", STARTED)

@@ -259,6 +259,16 @@ pub const TUNING: &Settings = &Settings {
              read again when next waited on.",
         ),
         count(
+            "storage_receipt_limit",
+            (1, 2_147_483_647),
+            persist::storage::ReceiptPolicy::DEFAULT.limit,
+            "Maximum indexed Receive receipts per Ledger. At capacity, only known sources can retry.",
+        ),
+        measured(
+            "storage_replay_window",
+            "Minimum time to retain a Receive receipt from first publication. Omit to keep indefinitely.",
+        ),
+        count(
             "storage_writer_kept",
             (0, 68_719_476_736),
             persist::storage::WRITER_KEPT,
