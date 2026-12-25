@@ -10,6 +10,7 @@ use std::sync::Arc;
 use xcore::StreamId;
 
 pub(crate) struct Source {
+    pub(super) checkpoint: Option<Box<([u8; 32], String)>>,
     key: Option<[u8; 32]>,
     digest: [u8; 32],
     early: Option<[u8; 32]>,
@@ -24,6 +25,7 @@ pub(crate) struct Source {
 impl Source {
     pub(super) fn new(key: Option<[u8; 32]>, storage: Arc<dyn XmipStorage>) -> Self {
         Self {
+            checkpoint: None,
             key,
             digest: [0; 32],
             early: None,
@@ -151,6 +153,7 @@ impl Source {
             .original
             .get()
             .map(|original| persist::storage::ReceiveStreams {
+                checkpoint: self.checkpoint.clone(),
                 original,
                 converted: if single { self.payload.get() } else { None },
             });
@@ -191,5 +194,5 @@ pub fn carry_record(
     received: ReceivedStream,
     record: [u8; 32],
 ) -> Carried {
-    carry_reserved(runtime, pickup, gate, received, None, Some(record))
+    carry_reserved(runtime, pickup, gate, received, None, Some(record), None)
 }

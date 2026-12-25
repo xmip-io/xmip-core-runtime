@@ -57,6 +57,7 @@ pub(crate) fn proven(
     let failed = |what: &str, failure: std::io::Error| {
         Unanswered::Failed(tls::TlsError::new(format!("{what}: {failure}")))
     };
+    let until = std::time::Instant::now() + within;
     let local = tcp
         .local_addr()
         .map_err(|f| failed("the local address", f))?;
@@ -73,7 +74,13 @@ pub(crate) fn proven(
         let _own = spent.entered();
         fresh::bound(listener)
     };
-    let (guarded, recorded) = tls::possession::handshaken(tcp, config, bound.binding)?;
+    let (guarded, recorded) = tls::possession::handshaken(
+        tcp,
+        config,
+        bound.binding,
+        until,
+        (within, &|| waiting.stopping()),
+    )?;
     let (presented, caller) = {
         let _own = spent.entered();
         let presented = tls::peer::presented(&guarded.conn);

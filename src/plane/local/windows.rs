@@ -111,7 +111,10 @@ impl Write for Stream {
 /// No pipe there, or none free within `patience`, in words.
 pub(crate) fn connect(path: &Path, patience: Duration) -> Result<Stream, String> {
     net::pipe::connect(path, Some(patience))
-        .map(Stream)
+        .and_then(|pipe| {
+            pipe.verify_operations_owner()?;
+            Ok(Stream(pipe))
+        })
         .map_err(|error| format!("{}: {error}", path.display()))
 }
 

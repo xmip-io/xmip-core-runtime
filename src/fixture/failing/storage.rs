@@ -115,6 +115,10 @@ impl XmipStorage for Failing {
         self.publishing(publication, |p| self.beneath.publish(p))
     }
 
+    fn read_checkpoint(&self, key: [u8; 32]) -> Result<Option<Vec<u8>>> {
+        self.beneath.read_checkpoint(key)
+    }
+
     fn receive_input(&self, input: persist::storage::ReceiveInput) -> Result<bool> {
         self.beneath.receive_input(input)
     }
@@ -127,7 +131,8 @@ impl XmipStorage for Failing {
         publication: persist::storage::SourceWrite,
     ) -> Result<(Option<Vec<Claim>>, Durable)> {
         self.publishing(publication, |p| {
-            self.beneath.publish_source(source, digest, input, p)
+            self.beneath
+                .publish_source(source, digest, input.clone(), p)
         })
     }
 

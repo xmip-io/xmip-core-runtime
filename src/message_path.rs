@@ -205,7 +205,7 @@ pub fn carry(
     gate: &ReceiveGate,
     received: ReceivedStream,
 ) -> Carried {
-    carry_reserved(runtime, pickup, gate, received, None, None)
+    carry_reserved(runtime, pickup, gate, received, None, None, None)
 }
 
 pub(crate) fn carry_reserved(
@@ -215,6 +215,7 @@ pub(crate) fn carry_reserved(
     received: ReceivedStream,
     reserved: Option<xcore::MessageId>,
     record: Option<[u8; 32]>,
+    checkpoint: Option<Box<([u8; 32], String)>>,
 ) -> Carried {
     // One statement, one Storage node: the Stream's chunks, the Publication
     // and its Journeys (the owner, 2026-10-03).
@@ -229,7 +230,9 @@ pub(crate) fn carry_reserved(
     };
     let at = runtime.clock.unix_timestamp_nanos();
     runtime.send.crossed().attempted(&attempt, at);
-    let mut source = Some(Source::new(record, Arc::clone(runtime.storage)));
+    let mut input = Source::new(record, Arc::clone(runtime.storage));
+    input.checkpoint = checkpoint;
+    let mut source = Some(input);
     let arrived = arriving(runtime, gate, received, Some(pickup), reserved, &mut source);
     let arrived = if matches!(arrived, Arrived::Refused { .. })
         && let Some(record) = &source

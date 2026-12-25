@@ -91,6 +91,8 @@ pub struct PortFigures {
 /// operator's Resume or Dismiss.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FailedMessage {
+    /// Storage time of the failure, preserved across restarts.
+    pub since_unix_nanos: i128,
     pub journey: JourneyId,
     /// Its place in its Send Port's queue: oldest lowest.
     pub place: u64,
@@ -187,6 +189,7 @@ impl PortFigures {
 impl From<Failed> for FailedMessage {
     fn from(failed: Failed) -> Self {
         Self {
+            since_unix_nanos: failed.failed_unix_nanos,
             journey: failed.journey,
             place: failed.place,
             reason: failed.reason,

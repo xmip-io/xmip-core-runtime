@@ -156,6 +156,29 @@ impl Receiving {
         stopping: &Stopping,
         mut each: impl FnMut(&Carried),
     ) -> Result<(), String> {
+        let checkpoint = self.transport.checkpoint_scope().map(|scope| {
+            let mut hash = codec::digest::Sha256::new();
+            for name in [runtime.work.cluster(), &self.gate.port, &self.gate.location]
+                .into_iter()
+                .chain(scope.iter().map(String::as_str))
+            {
+                hash.update(&(name.len() as u64).to_be_bytes());
+                hash.update(name.as_bytes());
+            }
+            hash.finish()
+        });
+        if let Some(key) = checkpoint
+            && let Some(bytes) = runtime
+                .storage
+                .read_checkpoint(key)
+                .map_err(|e| self.stopped(&e.to_string()))?
+        {
+            let at = std::str::from_utf8(&bytes)
+                .map_err(|e| self.stopped(&format!("invalid Receive checkpoint: {e}")))?;
+            self.transport
+                .restore_position(at)
+                .map_err(|e| self.stopped(&e.to_string()))?;
+        }
         let limits = self.limits;
         let resource = format!("receive-pool/{}", self.configured.name);
         let gauge = runtime.budget.pools.gauge(&resource);
@@ -227,7 +250,12 @@ impl Receiving {
             // No more arrivals are taken than this Location's pool and its
             // lane's carry budget both have room for; the rest stay at the
             // far end. With none in the lane, this waits for a carry to end.
-            let room = limits.most.max(1) - carrying.count;
+            // Commit in order. A later publication must never jump over a failed record.
+            let room = if checkpoint.is_some() {
+                1
+            } else {
+                limits.most.max(1) - carrying.count
+            };
             let lane = runtime.budget.lane(self.gate.lane);
             let places = lane.carries.hold_up_to(room as u64);
             let began = Instant::now();
@@ -245,7 +273,7 @@ impl Receiving {
                 Ok(arrivals) => {
                     drain.handed(arrivals.iter().any(|arrived| !arrived.defers()));
                     carrying.count += arrivals.len();
-                    let carried = (arrivals, places, ordered);
+                    let carried = (arrivals, places, ordered, checkpoint);
                     self.carry_all(&pool, runtime, pickup, carried, &tell);
                     Ended::Found
                 }
@@ -359,11 +387,16 @@ impl Receiving {
         pool: &Pool<'_, 'env>,
         runtime: &'env Runtime<'env>,
         pickup: &'env Pickup,
-        (arrivals, mut places, in_order): (Vec<transport::Arrived>, Held<'env>, bool),
+        (arrivals, mut places, in_order, checkpoint): (
+            Vec<transport::Arrived>,
+            Held<'env>,
+            bool,
+            Option<[u8; 32]>,
+        ),
         tell: &mpsc::Sender<(Carried, transport::Result<()>)>,
     ) {
         let turn = Arc::new(Turn::default());
-        for (place, arrived) in arrivals.into_iter().enumerate() {
+        for (place, mut arrived) in arrivals.into_iter().enumerate() {
             let ticket = in_order.then(|| Ticket {
                 turn: Arc::clone(&turn),
                 place,
@@ -377,6 +410,7 @@ impl Receiving {
                 let _entered = spent.entered();
                 let reserved = arrived.reserved_message;
                 let record = arrived.source_record();
+                let position = checkpoint.zip(arrived.take_position()).map(Box::new);
                 let (received, acknowledgement) = received::received(arrived);
                 let telling = Telling {
                     tell: Some(tell),
@@ -387,8 +421,9 @@ impl Receiving {
                 // at least, and it goes alone where it is more than them all.
                 let lane = runtime.budget.lane(self.gate.lane);
                 let bytes = lane.received.hold(runtime.budget.carry());
-                let carried =
-                    carry_reserved(runtime, pickup, &self.gate, received, reserved, record);
+                let carried = carry_reserved(
+                    runtime, pickup, &self.gate, received, reserved, record, position,
+                );
                 drop(bytes);
                 self.audit_refused(&carried);
                 telling.told(carried);

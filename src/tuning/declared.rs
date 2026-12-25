@@ -145,6 +145,16 @@ pub const TUNING: &Settings = &Settings {
             "How often the queues of the Work Processes this node runs are read, apart from as \
              soon as another node puts a Message in one: the bound on one wait.",
         ),
+        duration(
+            "suspension_grace",
+            std::time::Duration::from_mins(15),
+            "Time a suspended Message may wait before Operators see an error.",
+        ),
+        duration(
+            "dmq_grace",
+            std::time::Duration::from_mins(15),
+            "Time an unmatched Message may remain in DMQ before Operators see an error.",
+        ),
         count(
             "failed_window",
             (1, 10_000),

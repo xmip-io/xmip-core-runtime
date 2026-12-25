@@ -40,7 +40,10 @@ impl Grants {
             .flat_map(|(role, names)| {
                 names
                     .iter()
-                    .map(move |name| (name.trim().to_string(), role))
+                    .map(|name| name.trim())
+                    // The development harness resolves its own alias before deployment.
+                    .filter(|name| !name.is_empty() && *name != "*")
+                    .map(move |name| (name.to_string(), role))
             })
             .collect();
         Self { named }
@@ -118,6 +121,14 @@ impl Presented {
 mod tests {
     use super::*;
     use crate::fixture::Authority;
+
+    #[test]
+    fn the_development_marker_grants_nothing_at_runtime() {
+        let marker = [" * ".to_string()];
+        let grants = Grants::listed([&marker, &marker, &marker]);
+        assert_eq!(grants, Grants::default());
+        assert_eq!(grants.account("*"), None);
+    }
 
     fn leaf(authority: &Authority, name: &str) -> Vec<u8> {
         let (pem, _, _) = authority.pem(name);

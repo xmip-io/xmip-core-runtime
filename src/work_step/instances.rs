@@ -51,6 +51,7 @@ pub(super) const DISMISSED: &str = "dismissed";
 /// publications.
 #[derive(Default)]
 pub(super) struct Window {
+    oldest_failure: Option<i128>,
     pub(super) migration: Option<super::lifecycle_backfill::Migration>,
     lifecycle: Option<observe::process_lifecycle::ProcessLifecycle>,
     /// Whether its Instances were read from the Ledger yet.
@@ -86,7 +87,7 @@ impl WorkStep {
                 instance.expected_completion_unix_nanos = None;
             }
         }
-        let (count, failed) = self.read_failed(running, most)?;
+        let (count, failed, _) = self.read_failed(running, most)?;
         Ok(WorkProcessInstances {
             lifecycle: super::lifecycle::population(self, running),
             node: self.node.clone(),
@@ -105,6 +106,13 @@ impl WorkStep {
     /// One a read of the Ledger did not answer for is published as it was.
     #[must_use]
     pub fn published(&self) -> Vec<WorkProcessInstances> {
+        self.published_with_failures(|_, _| {})
+    }
+
+    pub(crate) fn published_with_failures(
+        &self,
+        mut report: impl FnMut(&str, i128),
+    ) -> Vec<WorkProcessInstances> {
         let now = self.clock.monotonic_nanos();
         let mut published = Vec::with_capacity(self.running.len());
         for (at, running) in self.running.iter().enumerate() {
@@ -150,7 +158,8 @@ impl WorkStep {
                         .or_insert(instance);
                 }
             }
-            if let Some((count, failed)) = failed {
+            if let Some((count, failed, oldest)) = failed {
+                kept.oldest_failure = oldest;
                 kept.failed = Some((now, count, failed));
             }
             let mut instances: Vec<WorkProcessInstance> = kept.seen.values().cloned().collect();
@@ -158,7 +167,11 @@ impl WorkStep {
                 .failed
                 .as_ref()
                 .map_or_default(|(_, count, failed)| (*count, failed.clone()));
+            let oldest = kept.oldest_failure;
             drop(windows);
+            if let Some(since) = oldest {
+                report(&running.name, since);
+            }
             if moved {
                 self.paths_settled(at, &mut instances, now);
             }
@@ -299,7 +312,7 @@ impl WorkStep {
         &self,
         running: &Running,
         most: u32,
-    ) -> Result<(u64, Vec<observe::FailedMessage>), String> {
+    ) -> Result<(u64, Vec<observe::FailedMessage>, Option<i128>), String> {
         let read = self
             .storage
             .read_failed(running.queue, 0, most.max(1))
@@ -309,11 +322,12 @@ impl WorkStep {
                     running.name
                 )
             })?;
+        let oldest = read.failed.first().map(|one| one.failed_unix_nanos);
         let failed = read
             .failed
             .into_iter()
             .map(|one| observe::FailedMessage::from(FailedMessage::from(one)))
             .collect();
-        Ok((read.count, failed))
+        Ok((read.count, failed, oldest))
     }
 }

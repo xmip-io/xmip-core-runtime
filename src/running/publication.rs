@@ -104,6 +104,7 @@ use std::collections::BTreeMap;
 use super::Running;
 
 mod drawn;
+mod overdue;
 mod pressed;
 mod staged;
 mod stopped;
@@ -214,9 +215,16 @@ impl Running {
         }
         self.certificates.publish(&node, now, &mut record);
         let figures = self.send.figures();
+        let mut overdue = overdue::Overdue::new(now, &self.tuning);
         let staged = not_started_records(&node, &self.not_started)
             .into_iter()
-            .chain(stage_records(&node, &self.locations, &failures, &figures));
+            .chain(stage_records(
+                &node,
+                &self.locations,
+                &failures,
+                &figures,
+                overdue.suspension,
+            ));
         // Its Subscriptions: none where it routes by none
         // (`Pickup::routing_none`; ADR-0018, amendment 2026-11-11).
         let subscriptions = self.pickup.standing();
@@ -270,7 +278,13 @@ impl Running {
         // is published in the next publication.
         if let Ok((_, dead)) = self.pickup.dead_messages(PUBLISHED) {
             for entry in dead {
+                overdue.dead(&entry);
                 snapshot.record_dead_message(entry);
+            }
+        }
+        for (port, sent) in &figures {
+            if let Some(first) = sent.oldest_failing.first() {
+                overdue.send(port, first.since_unix_nanos);
             }
         }
         for failed in failed_messages(&node, &figures) {
@@ -278,9 +292,21 @@ impl Running {
         }
         // The Instances of each Work Process it runs, the newest it knows,
         // and the Messages that failed in its queue (open problem 192).
-        for instances in self.work.published() {
+        for instances in self
+            .work
+            .published_with_failures(|name, at| overdue.process(name, at))
+        {
+            for instance in &instances.instances {
+                if instance.state == "failed" {
+                    overdue.process(
+                        &instances.work_process,
+                        i128::from(instance.updated_unix_nanos),
+                    );
+                }
+            }
             snapshot.record_work_process_instances(instances);
         }
+        overdue.publish(&mut snapshot, &node, now);
         for population in self.populations.published() {
             snapshot.record_process_population(population);
         }
@@ -512,7 +538,7 @@ mod tests {
         let mut large = at(Stage::Receive, "Files");
         large.3 = Lane::Large;
         let locations = [large, at(Stage::Send, "Out")];
-        let records = stage_records(&node, &locations, &[], &BTreeMap::new());
+        let records = stage_records(&node, &locations, &[], &BTreeMap::new(), i128::MAX);
         let evidence = |scope: &str| {
             records
                 .iter()
@@ -554,7 +580,7 @@ mod tests {
         let node = configure::fixture::test_cluster().node_scope(0);
         let figures = BTreeMap::from([("Out".to_string(), figures)]);
         let port = format!("{node}/SendPort/Out");
-        stage_records(&node, &[], &[], &figures)
+        stage_records(&node, &[], &[], &figures, i128::MAX)
             .into_iter()
             .find(|(scope, _, _)| *scope == port)
             .map(|(_, standing, evidence)| (standing, evidence))
@@ -697,7 +723,7 @@ mod tests {
             },
         )]);
 
-        let records = stage_records(&node, &locations, &[], &figures);
+        let records = stage_records(&node, &locations, &[], &figures, i128::MAX);
 
         let port = format!("{node}/SendPort/Out");
         let (_, standing, evidence) = records
@@ -732,7 +758,13 @@ mod tests {
 
         let records = not_started_records(&node, &not_started)
             .into_iter()
-            .chain(stage_records(&node, &locations, &[], &BTreeMap::new()))
+            .chain(stage_records(
+                &node,
+                &locations,
+                &[],
+                &BTreeMap::new(),
+                i128::MAX,
+            ))
             .collect::<Vec<_>>();
 
         for (scope, ended) in [
@@ -763,7 +795,7 @@ mod tests {
         let locations = [at(Stage::Receive, "In"), at(Stage::Send, "Out")];
         let mut snapshot = Snapshot::new();
         for (scope, (health, severity), evidence) in
-            stage_records(&node, &locations, &[], &BTreeMap::new())
+            stage_records(&node, &locations, &[], &BTreeMap::new(), i128::MAX)
         {
             snapshot.record_health(HealthRecord {
                 scope,

@@ -119,6 +119,8 @@ pub struct Tuning {
     pub work_threads_per_hardware_thread: usize,
     pub work_scan: Duration,
     pub failed_window: usize,
+    pub suspension_grace: Duration,
+    pub dmq_grace: Duration,
     pub send_chunks_per_thread: usize,
     /// The ceiling of one Message held whole, in chunks; `None` where the
     /// node says none, and its byte budget is (`crate::budget::Ceiling`).
@@ -233,6 +235,8 @@ impl Tuning {
             work_threads_per_hardware_thread: count("work_threads_per_hardware_thread"),
             work_scan: duration("work_scan"),
             failed_window: count("failed_window"),
+            suspension_grace: duration("suspension_grace"),
+            dmq_grace: duration("dmq_grace"),
             send_chunks_per_thread: count("send_chunks_per_thread"),
             batch_persist: read.optional_boolean("batch_persist"),
             debatch_persist: read.optional_boolean("debatch_persist"),
@@ -477,6 +481,8 @@ mod tests {
         );
         assert_eq!(tuning.work(), (tuning.send(), crate::work_step::WORK_SCAN));
         assert_eq!(tuning.failed_window, FAILED_WINDOW);
+        assert_eq!(tuning.suspension_grace, Duration::from_mins(15));
+        assert_eq!(tuning.dmq_grace, Duration::from_mins(15));
         assert_eq!(tuning.stream_stall, crate::stream_share::STREAM_STALL);
         assert_eq!(tuning.pressure(), observe::Limits::default());
         let said = read("pressure_window = \"5m\"\nexhausted_share = 75").expect("read");
@@ -526,7 +532,7 @@ mod tests {
              work_threads_per_hardware_thread = 5\n\
              receive_backoff = \"2s\"\n\
              receive_sweep = \"3s\"\n\
-             receive_drain = \"250ms\"\nlocal_timeout = \"500ms\"\nfailed_window = 12\n\
+             receive_drain = \"250ms\"\nlocal_timeout = \"500ms\"\nfailed_window = 12\nsuspension_grace = \"2m\"\ndmq_grace = \"5m\"\n\
              node_receive_threads_per_hardware_thread = 5\nreceive_chunks_per_thread = 3\n\
              send_chunks_per_thread = 9\nstream_stall = \"40ms\"\noperate_connections = 8\n\
              operate_handshakes = 2\noperate_handshake = \"750ms\"\nstorage_wait = \"10s\"\n\
@@ -587,6 +593,8 @@ mod tests {
             }
         );
         assert_eq!(tuning.failed_window, 12);
+        assert_eq!(tuning.suspension_grace, Duration::from_mins(2));
+        assert_eq!(tuning.dmq_grace, Duration::from_mins(5));
         assert_eq!(
             tuning.node_receive().most,
             5 * crate::pool::hardware_threads()

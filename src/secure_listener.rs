@@ -80,6 +80,10 @@ impl Waiting {
         self.finished.locked()
     }
 
+    pub(crate) fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+
     fn hand(&self, handshake: Result<SecureSession, Unanswered>) {
         self.finished().push_back(handshake);
         self.ready.notify_one();
@@ -215,16 +219,20 @@ impl Drop for SecureListener {
 /// that failed asked again after a pause (`net::accepting::each`), never in
 /// a loop holding a processor.
 fn accept_all(bound: &TcpListener, config: &Arc<tls::ServerConfig>, waiting: &Arc<Waiting>) {
+    let counts = net::accepting::Counts::new(crate::plane::limits::OPERATE);
     net::accepting::each(
         // bounded: a listener accepts as long as its host serves; a stop knocks
         || bound.accept(),
         || waiting.stopping.load(Ordering::SeqCst),
         |(tcp, _)| {
+            let Ok(taken) = counts.take() else {
+                return;
+            };
             let config = Arc::clone(config);
             let shared = Arc::clone(waiting);
             let spawned = std::thread::Builder::new()
                 .name("xmip-secure-handshake".to_string())
-                .spawn(move || shared.hand(SecureSession::handshaken(tcp, config, &shared)));
+                .spawn(move || shared.hand(SecureSession::handshaken(tcp, config, &shared, taken)));
             if let Err(failure) = spawned {
                 waiting.hand(Err(Unanswered::Failed(tls::TlsError::new(format!(
                     "starting a handshake's thread: {failure}"
@@ -236,6 +244,7 @@ fn accept_all(bound: &TcpListener, config: &Arc<tls::ServerConfig>, waiting: &Ar
 
 /// One connection a web host's client made, its handshake finished.
 pub struct SecureSession {
+    _connection: net::accepting::Counted,
     reading: Mutex<ServedReading>,
     writing: Mutex<ServedWriting>,
     socket: TcpStream,
@@ -272,6 +281,7 @@ impl SecureSession {
         tcp: TcpStream,
         config: Arc<tls::ServerConfig>,
         waiting: &Waiting,
+        taken: net::accepting::Taken,
     ) -> Result<Self, Unanswered> {
         let failed = |what: &str, failure: std::io::Error| {
             Unanswered::Failed(tls::TlsError::new(format!("{what}: {failure}")))
@@ -282,7 +292,8 @@ impl SecureSession {
             presented,
             caller,
             own,
-        } = crate::secured::proven(tcp, config, waiting, HANDSHAKE_WITHIN)?;
+        } = crate::secured::proven(tcp, config, waiting, taken.within)?;
+        drop(taken.handshake);
         let released = |unanswered| {
             held::release(caller);
             unanswered
@@ -298,6 +309,7 @@ impl SecureSession {
             .map_err(|f| released(failed("holding the socket", f)))?;
         let split = tls::duplex::split(guarded).map_err(|f| released(Unanswered::Failed(f)))?;
         Ok(Self {
+            _connection: taken.connection,
             reading: Mutex::new(split.reading),
             writing: Mutex::new(split.writing),
             socket,

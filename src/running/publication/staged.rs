@@ -23,7 +23,7 @@ use crate::send_step::PortFigures;
 /// several Locations had none published; until 2026-12-09 a Port sharing
 /// its name with a Send Location added to that Location's record.
 ///
-/// **A Port with failed Messages waiting in its queue now is Done** —
+/// **A Port with overdue failed Messages in its queue is Done** —
 /// blocked or failed, the pain an operator's Resume or Dismiss solves — and
 /// one whose sequence is blocked behind them the most severe; what failed
 /// before and was acted on since is history in its figures and leaves it
@@ -44,6 +44,7 @@ pub(super) fn stage_records(
     locations: &[Started],
     failures: &[(String, String)],
     figures: &BTreeMap<String, PortFigures>,
+    cutoff: i128,
 ) -> Vec<StageRecord> {
     let fine = (Health::Fine, Health::Fine.severity());
     let mut records: Vec<StageRecord> = locations
@@ -61,6 +62,15 @@ pub(super) fn stage_records(
         let scope = artifact::beneath(node, ArtifactKind::SendPort, port);
         let unread = sent.unread.is_some();
         let mood = match (sent.failing, sent.blocked, sent.unconfirmed) {
+            (_, _, 0)
+                if !unread
+                    && sent
+                        .oldest_failing
+                        .first()
+                        .is_some_and(|one| one.since_unix_nanos > cutoff) =>
+            {
+                fine
+            }
             (0, _, 0) if !unread => fine,
             (0, _, _) | (_, false, _) => (Health::Done, Health::Done.severity()),
             (_, true, _) => (Health::Done, BLOCKED_SEVERITY),

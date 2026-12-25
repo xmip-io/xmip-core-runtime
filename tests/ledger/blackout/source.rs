@@ -127,3 +127,67 @@ fn queue_redelivery_survives_receiver_and_storage_process_loss() {
     drop(storage);
     reopened.blackout();
 }
+
+#[test]
+fn ordered_checkpoint_and_journey_survive_both_storage_processes_dying() {
+    use persist::storage::{ReceiveInput, ReceiveStreams, StreamChunk, StreamDigest, StreamRecord};
+    let place = directory("ordered-checkpoint");
+    let mut pair = Pair::open(&place);
+    pair.settled();
+    let storage = pair.connect();
+    let stream = xcore::StreamId::new(1);
+    let bytes = b"order".to_vec();
+    let mut digest = StreamDigest::default();
+    digest.update(&bytes);
+    let digest = digest.finish();
+    let record = StreamRecord {
+        stream,
+        chunks: 1,
+        length: 5,
+        digest,
+        written_unix_nanos: 0,
+    };
+    storage
+        .receive_input(ReceiveInput::Append(
+            StreamChunk {
+                stream,
+                index: 0,
+                bytes,
+            },
+            Some(record),
+            None,
+        ))
+        .expect("stage");
+    let mut publication = persist::fixture::crowd::publication(1..2);
+    publication.message.facts.stream = Some(1);
+    let scope = [7; 32];
+    let input = ReceiveStreams {
+        original: stream,
+        converted: None,
+        checkpoint: Some(Box::new((scope, "1000-12".into()))),
+    };
+    let (claims, _) = storage
+        .publish_source(Some([1; 32]), digest, Some(input), publication.into())
+        .expect("commit");
+    assert!(claims.is_some());
+    drop(storage);
+    pair.settled();
+    pair.blackout();
+
+    let mut recovered = Pair::open(&place);
+    recovered.settled();
+    let storage = recovered.connect();
+    assert_eq!(
+        storage.read_checkpoint(scope).expect("position"),
+        Some(b"1000-12".to_vec())
+    );
+    assert_eq!(storage.read_checkpoint([8; 32]).expect("unrelated"), None);
+    assert!(
+        storage
+            .read_journey(xcore::JourneyId::new(1))
+            .expect("read")
+            .is_some()
+    );
+    drop(storage);
+    recovered.blackout();
+}
