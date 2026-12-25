@@ -184,7 +184,6 @@ impl Contracts {
         private: Option<&crate::message_path::Source>,
         ceiling: Ceiling,
     ) -> Result<Message, Box<Arrived>> {
-        self.recognize(&message, ceiling)?;
         if self.0.is_empty() {
             return Ok(message);
         }

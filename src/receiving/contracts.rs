@@ -12,7 +12,6 @@ use crate::execution_tree::ExecutionTree;
 use crate::linked::Linked;
 
 mod execute;
-mod format;
 
 enum Action {
     Debatch(crate::split::Records),
@@ -31,7 +30,7 @@ struct Check {
 
 /// The ordered calls are opened once and shared by arrivals at this gate.
 #[derive(Clone, Default)]
-pub struct Contracts(Vec<Check>, format::Formats);
+pub struct Contracts(Vec<Check>);
 
 impl std::fmt::Debug for Contracts {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -232,7 +231,7 @@ impl Contracts {
         linked: &Linked,
     ) -> Result<Self, String> {
         let factories = linked.contracts;
-        let mut checks = Self(Vec::new(), format::Formats::linked(factories));
+        let mut checks = Self::default();
         let kinds = ["Receive Location", "Receive Port"];
         if let Some((levels, steps)) = &design {
             for (kind, level) in kinds.into_iter().zip(levels) {

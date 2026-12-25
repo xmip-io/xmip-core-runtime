@@ -76,6 +76,7 @@ use crate::receiving::ReceiveGate;
 
 mod debatch;
 pub use debatch::Staged;
+mod format;
 mod identity_context;
 mod message_identity;
 use message_identity::settle_message_identity;
@@ -277,6 +278,10 @@ pub(crate) fn arriving(
 
     if let Some(record) = source {
         record.scope(runtime.work.cluster(), gate, facts.accountable().party_id);
+    }
+
+    if let Err(reason) = format::check(&message) {
+        return unreadable(gate, &kept).unwrap_or(Arrived::Refused { reason });
     }
 
     if let Some(records) = gate.contracts.records() {
@@ -963,7 +968,7 @@ settings={delimiter="<>",max_records=100,max_record_bytes=4}
     }
 
     #[test]
-    fn every_arrival_mode_checks_the_payload_even_inside_an_envelope() {
+    fn an_envelope_declares_metadata_without_selecting_a_validator() {
         let ids = Counter::default();
         let proves = Always(mechanism::mutual_tls(), Verified::Proven);
         let authenticators: [&dyn Authenticator; 1] = [&proves];
@@ -1000,7 +1005,7 @@ settings={delimiter="<>",max_records=100,max_record_bytes=4}
                 "Content-Type",
                 xcore::ScalarValue::Text("application/octet-stream".into()),
             );
-            let inner = outer.with_property(transport::headers::PAYLOAD_TYPE, "application/json");
+            let inner = outer.with_property(transport::headers::PAYLOAD_TYPE, "???");
             assert_matches!(
                 arrive(&engine, &gate, inner),
                 Arrived::Refused {
@@ -1014,7 +1019,7 @@ settings={delimiter="<>",max_records=100,max_record_bytes=4}
                 "Content-Type",
                 xcore::ScalarValue::Text("multipart/related".into()),
             )
-            .with_property(transport::headers::PAYLOAD_TYPE, "application/xml");
+            .with_property(transport::headers::PAYLOAD_TYPE, "application/json");
         assert_matches!(arrive(&engine, &gate, xml), Arrived::Routed { .. });
     }
 

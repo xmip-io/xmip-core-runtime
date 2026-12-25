@@ -38,7 +38,12 @@ fn post(address: &str, headers: &str, body: &[u8]) -> u16 {
         .expect("code")
 }
 
-fn run(depth: &str, level: Option<&str>, invalid: &[(&str, &[u8])], valid: &[(&str, &[u8])]) {
+fn run(
+    depth: &str,
+    binding: Option<(&str, &str)>,
+    invalid: &[(&str, &[u8])],
+    valid: &[(&str, &[u8])],
+) {
     let folder = Folder::new("runtime-receive-acceptance");
     let far = TcpTransport::loopback();
     let (listener, target) = far.bind().expect("destination");
@@ -46,17 +51,17 @@ fn run(depth: &str, level: Option<&str>, invalid: &[(&str, &[u8])], valid: &[(&s
     let mut design = node(&receive, &target)
         .replacen("tcp://", "http://", 1)
         .replace("depth = \"light\"", &format!("depth = \"{depth}\""));
-    if let Some(level) = level {
+    if let Some((level, settings)) = binding {
         let header = format!("[[xmip_applications.receive_{level}]]");
-        design = design.replace(&header, &format!(
-            "{header}\ncontract = \"regex\"\ncontract_settings = {{ reference = '^ORD-[0-9]+$' }}"
-        ));
+        design = design.replace(&header, &format!("{header}\n{settings}"));
     }
     let path = written(&folder, &design);
     let audited = folder.join("audit-capture");
     let running = started(path_text(&path), || {
         let mut built = linked(&path);
-        built.contracts = standard_units::validate::FACTORIES;
+        if depth != "transfer" {
+            built.contracts = standard_units::validate::FACTORIES;
+        }
         built.audit = Some(ProgramAudit::new(
             "receive acceptance",
             Some(FileSink::new(&audited)),
@@ -99,18 +104,14 @@ const XML: &str = "Content-Type: application/xml\r\n";
 const TEXT: &str = "Content-Type: text/plain\r\n";
 
 #[test]
-fn raw_is_allowed_but_a_declared_format_must_hold_at_every_depth() {
+fn a_header_never_selects_a_content_step_at_any_depth() {
     for depth in ["transfer", "light", "context"] {
         run(
             depth,
             None,
             &[
-                (JSON, b"{"),
                 ("Content-Type: application/json; broken\r\n", b"{}"),
-                (XML, b"<order>"),
-                (TEXT, b"\xff"),
                 ("Content-Type: ???\r\n", b"private-input"),
-                ("Content-Type: application/unknown\r\n", b"private-input"),
                 (
                     "Content-Type: text/plain\r\nContent-Type: application/json\r\n",
                     b"{}",
@@ -119,6 +120,14 @@ fn raw_is_allowed_but_a_declared_format_must_hold_at_every_depth() {
             &[
                 ("", b"\0\xff"),
                 (RAW, b"\0\xff"),
+                // Only a format-aware step may interpret these repeated fields.
+                (RAW, b"id: 1\nid: 2"),
+                ("", b"id: 1\nid: 2"),
+                (JSON, b"{"),
+                (XML, b"<order>"),
+                (TEXT, b"\xff"),
+                ("Content-Type: application/unknown\r\n", b"\0\xff"),
+                ("Content-Type: application/toon\r\n", b"id: 1\nid: 2"),
                 (JSON, b"{}"),
                 (XML, b"<order/>"),
                 (
@@ -136,9 +145,24 @@ fn a_raw_stream_must_still_satisfy_each_assigned_contract() {
     for level in ["locations", "ports"] {
         run(
             "context",
-            Some(level),
+            Some((
+                level,
+                "contract = \"regex\"\ncontract_settings = { reference = '^ORD-[0-9]+$' }",
+            )),
             &[("", b"private-input"), (RAW, b"no"), (TEXT, b"wrong")],
-            &[("", b"ORD-123"), (RAW, b"ORD-456"), (TEXT, b"ORD-7")],
+            &[("", b"ORD-123"), (RAW, b"ORD-456"), (JSON, b"ORD-7")],
+        );
+    }
+}
+
+#[test]
+fn configured_json_validation_applies_whatever_the_header_says() {
+    for level in ["locations", "ports"] {
+        run(
+            "context",
+            Some((level, "contract = \"json-schema\"")),
+            &[(JSON, b"{"), (RAW, b"{"), ("", b"{"), (XML, b"<order/>")],
+            &[(RAW, b"{}"), (JSON, b"{}"), (XML, b"{}")],
         );
     }
 }
