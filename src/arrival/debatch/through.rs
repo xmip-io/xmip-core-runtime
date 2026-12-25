@@ -150,9 +150,8 @@ pub(crate) fn through(
     runtime.send.carry_crossed(runtime.storage.as_ref());
     let sealed = if let Some(record) = source {
         let decision = persist::storage::SourceWrite::Seal(stage.parent, summary.count);
-        runtime
-            .storage
-            .publish_source(record.key, record.digest, decision)
+        record
+            .publish(decision)
             .and_then(|(first, durable)| durable.wait().map(|()| first.is_some()))
     } else {
         runtime

@@ -282,11 +282,7 @@ pub(crate) fn commit(
     publisher.send.carry_crossed(publisher.storage);
     let id = publication.message.message;
     let answer = match source {
-        Some(record) => {
-            publisher
-                .storage
-                .publish_source(record.key, record.digest, publication.into())
-        }
+        Some(record) => record.publish(publication.into()),
         None => publisher
             .storage
             .publish(publication)

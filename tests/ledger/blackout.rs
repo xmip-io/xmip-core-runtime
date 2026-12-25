@@ -4,7 +4,7 @@ mod disturbance;
 pub(super) mod mixed;
 pub(super) mod physical;
 mod source;
-pub(super) use source::record;
+pub(super) use source::{partial, record};
 mod reconcile;
 mod sustained;
 mod witnessed;
@@ -73,7 +73,7 @@ fn timings() -> Timings {
     }
 }
 
-pub(super) fn storage(place: &Path, limit: Option<usize>) {
+pub(super) fn storage(place: &Path, limit: Option<usize>, elapsed: i64) {
     let listener = TcpListener::bind(line()).expect("loopback");
     let bound = listener.local_addr().expect("address");
     say(&format!("bound {bound}"));
@@ -88,6 +88,7 @@ pub(super) fn storage(place: &Path, limit: Option<usize>) {
     ];
     let home = Arc::from(keys(&place.join("key")));
     let clock = Arc::new(disturbance::Offset::default());
+    clock.set(elapsed);
     let node = StorageNode::with_clock(
         engines,
         (home, KekName::new("storage").expect("name")),

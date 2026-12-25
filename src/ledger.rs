@@ -199,7 +199,7 @@ pub fn write_stream(
     content: &mut dyn Read,
     chunk: usize,
 ) -> Result<Kept, String> {
-    write_digested(storage, stream, content, chunk).map(|(kept, _)| kept)
+    write_digested(storage, stream, content, chunk, None).map(|(kept, _)| kept)
 }
 
 pub(crate) fn write_digested(
@@ -207,6 +207,7 @@ pub(crate) fn write_digested(
     stream: StreamId,
     content: &mut dyn Read,
     chunk: usize,
+    source: Option<&crate::message_path::Source>,
 ) -> Result<(Kept, [u8; 32]), String> {
     let chunk = chunk.max(1);
     let mut kept = Kept {
@@ -243,10 +244,18 @@ pub(crate) fn write_digested(
                 digest: digest.finish(),
                 written_unix_nanos: 0,
             };
-            storage.write_stream(&written, &ended).map_err(refused)?;
+            match source {
+                Some(input) => input.append(written, Some(ended)),
+                None => storage.write_stream(&written, &ended),
+            }
+            .map_err(refused)?;
             return Ok((kept, ended.digest));
         };
-        storage.write_chunk(&written).map_err(refused)?;
+        match source {
+            Some(input) => input.append(written, None),
+            None => storage.write_chunk(&written),
+        }
+        .map_err(refused)?;
         pending = next;
     }
 }

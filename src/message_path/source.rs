@@ -2,27 +2,33 @@
 //! can scope it to a cluster, Location and accountable Party.
 use super::{Carried, Pickup, ReceiveGate, ReceivedStream, Runtime, carry_reserved};
 use codec::digest::Sha256;
+use persist::storage::{
+    Claim, Durable, ReceiveInput, SourceWrite, StreamChunk, StreamRecord, XmipStorage,
+};
+use std::cell::Cell;
+use std::sync::Arc;
+use xcore::StreamId;
 
 pub(crate) struct Source {
-    pub(crate) key: [u8; 32],
-    pub(crate) digest: [u8; 32],
+    key: [u8; 32],
+    digest: [u8; 32],
+    early: Option<[u8; 32]>,
+    storage: Arc<dyn XmipStorage>,
+    private: Cell<Option<StreamId>>,
 }
 
 impl Source {
-    pub(super) fn new(key: [u8; 32]) -> Self {
+    pub(super) fn new(key: [u8; 32], storage: Arc<dyn XmipStorage>) -> Self {
         Self {
             key,
             digest: [0; 32],
+            early: None,
+            storage,
+            private: Cell::new(None),
         }
     }
 
-    pub(crate) fn scope(
-        &mut self,
-        cluster: &str,
-        gate: &ReceiveGate,
-        party: Option<xcore::PartyId>,
-        digest: [u8; 32],
-    ) {
+    fn scoped(&self, cluster: &str, gate: &ReceiveGate, party: Option<xcore::PartyId>) -> [u8; 32] {
         let mut hash = Sha256::new();
         hash.update(&self.key);
         for name in [cluster, &gate.port, &gate.location] {
@@ -32,8 +38,68 @@ impl Source {
         if let Some(id) = party {
             hash.update(&id.value().to_be_bytes());
         }
-        self.key = hash.finish();
+        hash.finish()
+    }
+
+    pub(crate) fn known_party(
+        &mut self,
+        cluster: &str,
+        gate: &ReceiveGate,
+        party: Option<xcore::PartyId>,
+    ) {
+        self.early = Some(self.scoped(cluster, gate, party));
+    }
+
+    pub(crate) fn scope(
+        &mut self,
+        cluster: &str,
+        gate: &ReceiveGate,
+        party: Option<xcore::PartyId>,
+        digest: [u8; 32],
+    ) {
+        self.key = self
+            .early
+            .unwrap_or_else(|| self.scoped(cluster, gate, party));
         self.digest = digest;
+    }
+
+    pub(crate) fn append(
+        &self,
+        chunk: StreamChunk,
+        end: Option<StreamRecord>,
+    ) -> Result<(), persist::PersistError> {
+        let id = chunk.stream;
+        let key = if chunk.index == 0 { self.early } else { None };
+        self.storage
+            .receive_input(ReceiveInput::Append(chunk, end, key))?;
+        self.private.set(Some(id));
+        Ok(())
+    }
+
+    pub(crate) fn publish(
+        &self,
+        write: SourceWrite,
+    ) -> Result<(Option<Vec<Claim>>, Durable), persist::PersistError> {
+        let answer =
+            self.storage
+                .publish_source(self.key, self.digest, self.private.get(), write)?;
+        if answer.0.is_some() {
+            self.private.set(None);
+        }
+        Ok(answer)
+    }
+}
+
+impl Drop for Source {
+    fn drop(&mut self) {
+        // Lost replies are safe. Only an unpublished marker permits deletion.
+        // If disconnected, Storage maintenance resumes the same cursor.
+        if let Some(id) = self.private.get() {
+            while let Some(true) = xcore::told::told(
+                self.storage.receive_input(ReceiveInput::Discard(id)),
+                "discarding an unpublished Receive Stream",
+            ) {}
+        }
     }
 }
 

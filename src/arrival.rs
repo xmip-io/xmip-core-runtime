@@ -210,12 +210,27 @@ pub(crate) fn arriving(
     // and a step that must hold it whole holds it only up to the Location's
     // ceiling: above it, the Stream is never read whole (`unreadable`), and
     // a Location that takes no large Messages reads no further (`keep`).
+    // A Message identifier can still change the accountable Party. In
+    // that case only the atomic publication can test the scoped key.
+    if runtime.message_identifiers.is_empty()
+        && let Some(record) = source
+    {
+        record.known_party(
+            runtime.work.cluster(),
+            gate,
+            transport_facts.accountable().party_id,
+        );
+    }
     let stream_id = StreamId::new(runtime.ids.next_u128());
-    let (original, received_bytes, digest) =
-        match keep(runtime, gate, (stream_id, &mut received.body)) {
-            Ok(kept) => kept,
-            Err(arrived) => return *arrived,
-        };
+    let (original, received_bytes, digest) = match keep(
+        runtime,
+        gate,
+        (stream_id, &mut received.body),
+        source.as_ref(),
+    ) {
+        Ok(kept) => kept,
+        Err(arrived) => return *arrived,
+    };
     let stream = match gate.contracts.prepare(runtime, original, gate.ceiling) {
         Ok(prepared) => prepared,
         Err(failed) => return *failed,

@@ -28,6 +28,7 @@ pub(super) fn keep(
     runtime: &Runtime<'_>,
     gate: &ReceiveGate,
     (id, body): (StreamId, &mut dyn Read),
+    source: Option<&crate::message_path::Source>,
 ) -> Result<(stream::Stream, u64, [u8; 32]), Box<Arrived>> {
     let large = gate.lane.large();
     let most = if large {
@@ -40,6 +41,7 @@ pub(super) fn keep(
         id,
         &mut body.take(most),
         runtime.chunk,
+        source,
     )
     .map_err(|reason| Box::new(Arrived::Failed { reason }))?;
     let length = ledgered.length;

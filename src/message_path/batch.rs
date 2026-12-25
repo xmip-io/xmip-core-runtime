@@ -47,9 +47,7 @@ pub(super) fn publish(
         } else {
             SourceWrite::Inline(stage.parent, writes, records)
         };
-        runtime
-            .storage
-            .publish_source(record.key, record.digest, decision)
+        record.publish(decision)
     } else if records.is_empty() {
         runtime
             .storage

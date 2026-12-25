@@ -1,8 +1,10 @@
 //! Kill a Receive worker between durable Publication and broker acknowledgement.
+mod pressure;
 use super::super::child_process::{ending_with_its_test, held_until_killed};
 use super::super::receive_cycle::on_runtime;
 use super::super::sending::{order, waiting};
 use super::{Pair, STARTED, addresses, client, directory, identity, say};
+pub(crate) use pressure::partial;
 use xmip_core_runtime::message_path::{ReceiveCycle, carry, carry_record};
 
 use std::path::Path;
