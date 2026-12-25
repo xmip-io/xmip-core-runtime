@@ -23,7 +23,7 @@ use std::path::Path;
 use configure::start::{Start, start_at};
 use xcore::Clock;
 
-use crate::kept::{held, kept};
+use crate::kept::held;
 
 /// What a node calls its start file in words.
 const WHAT: &str = "start";
@@ -40,7 +40,7 @@ pub fn numbered(configuration: &Path, clock: &dyn Clock) -> Result<u64, String> 
     let at = start_at(configuration);
     let last = last_at(&at)?.unwrap_or(0);
     let start = xcore::clock::serial(last, clock.unix_timestamp_nanos());
-    kept(&at, Start { start }.written().as_bytes(), WHAT)?;
+    keep_start(&at, start)?;
     Ok(start)
 }
 
@@ -56,7 +56,13 @@ pub fn floored(configuration: &Path, latest: u64) -> Result<(), String> {
     if last_at(&at)?.is_some_and(|last| last >= latest) {
         return Ok(());
     }
-    kept(&at, Start { start: latest }.written().as_bytes(), WHAT)
+    keep_start(&at, latest)
+}
+
+/// The local deployment administrator must be able to check this number.
+fn keep_start(at: &Path, start: u64) -> Result<(), String> {
+    secret::private_file::replace_start(at, Start { start }.written().as_bytes())
+        .map_err(|error| format!("cannot keep the node's start at {}: {error}", at.display()))
 }
 
 /// The number of the latest start of the node configured at
