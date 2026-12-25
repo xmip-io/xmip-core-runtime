@@ -118,6 +118,7 @@ fn location(name: &str, backlog: Backlog, gate: &ReceiveGate, most: usize) -> Re
     Receiving {
         configured: configure::ConfiguredLocation {
             connection: None,
+            from_party: None,
             external_peer: None,
             name: name.to_string(),
             start: true,

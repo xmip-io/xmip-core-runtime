@@ -4,6 +4,7 @@
 //! the pressure it read too (ADR-0076 clause 2), handed over beside the
 //! window.
 
+use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use file::temporary::Folder;
@@ -24,15 +25,47 @@ use crate::node::{deliver, first, linked, node, path_text, written};
 /// 2026-11-10): the Party sending in, and the node.
 #[test]
 fn what_a_running_node_received_moves_its_published_drawing_through_its_publishers_window() {
+    check_incoming(None);
+}
+
+#[test]
+fn a_declared_source_keeps_circumstance_delivery_and_counts_the_named_link() {
+    check_incoming(Some("Supplier"));
+}
+
+fn check_incoming(source: Option<&str>) {
     let far = TcpTransport::loopback();
     let (listener, far_address) = far.bind().expect("the far end binds");
     let receive = unheld().to_string();
     let folder = Folder::new("runtime-running-moves");
-    let path = written(&folder, &node(&receive, &far_address));
-    let running = started(path_text(&path), || linked(&path)).expect("the node starts");
+    let mut text = node(&receive, &far_address);
+    if let Some(party) = source {
+        text = text.replace(
+            "[[xmip_applications.receive_ports]]",
+            &format!("[[xmip_applications.receive_ports]]\nfrom_party='{party}'"),
+        );
+        write!(
+            text,
+            "\n[[parties]]\nname='{party}'\nid='{}'\nidentities=[{{mechanism='circumstance',\
+             purpose='receive',value='unrelated'}}]\n",
+            configure::party::mint()
+        )
+        .expect("append Party");
+    }
+    let path = written(&folder, &text);
+    let running = started(path_text(&path), || {
+        let mut program = linked(&path);
+        program
+            .mechanisms
+            .push(authenticate::mechanism::circumstance());
+        program
+    })
+    .expect("the node starts");
     let (name, _) = first();
+    let fallback = format!("node/{name}");
+    let from = source.unwrap_or(&fallback);
     let into = link_id(
-        &format!("party/sending/node/{name}"),
+        &format!("party/sending/{from}"),
         &format!("node/{name}/receive"),
         Relation::Traffic,
     );

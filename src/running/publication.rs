@@ -342,21 +342,14 @@ impl Running {
         let node = self.location();
         let mut transports: Vec<(String, String)> = Vec::new();
         let mut delivered: Vec<(String, String)> = Vec::new();
-        let mut external = Vec::new();
+        let mut external = crate::configured_topology::Peers::default();
         for (stage, beneath, configured, _) in &self.locations {
             let at = format!("{node}/{beneath}");
             let Some((_, endpoint)) = draw::endpoint(&at) else {
                 continue;
             };
             let endpoint = endpoint.name();
-            if let Some(peer) = &configured.external_peer {
-                external.push(observe::topology::party::External {
-                    stage: *stage,
-                    endpoint: endpoint.clone(),
-                    name: peer.name.clone(),
-                    label: peer.label(),
-                });
-            }
+            external.record(*stage, &endpoint, configured);
             let party = self
                 .delivered
                 .iter()
@@ -375,7 +368,7 @@ impl Running {
             members: &self.nodes,
             copied: &copied,
             transports: &transports,
-            external: &external,
+            external: &external.endpoints,
             delivered: &delivered,
             roles: &self.roles,
             standing: self.storage.elected(),
@@ -556,6 +549,7 @@ mod tests {
     fn configured(name: &str) -> configure::ConfiguredLocation {
         configure::ConfiguredLocation {
             connection: None,
+            from_party: None,
             external_peer: None,
             name: name.to_string(),
             start: true,

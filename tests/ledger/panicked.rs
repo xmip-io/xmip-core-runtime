@@ -95,6 +95,7 @@ fn a_carry_that_panics_settles_as_failed_and_the_location_stops() {
             let location = Receiving {
                 configured: configure::ConfiguredLocation {
                     connection: None,
+                    from_party: None,
                     external_peer: None,
                     name: "In".to_string(),
                     start: true,

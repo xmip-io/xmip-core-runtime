@@ -552,6 +552,7 @@ mod tests {
     fn sends(transport: Recording) -> Sends {
         let configured = configure::ConfiguredLocation {
             connection: None,
+            from_party: None,
             external_peer: None,
             name: "Billing".to_string(),
             start: true,

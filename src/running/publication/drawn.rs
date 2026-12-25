@@ -6,11 +6,9 @@
 //! it routed by, carrying the Streams routed along it, so a person sees
 //! which Location feeds which Subscription and how much (the owner,
 //! 2026-11-10: *from and to in every observation*). **Outside it**, each
-//! Party a Send Location delivers to by its name, where it, its Send Port or
-//! their Group names one (ADR-0052, amendment 2026-12-09), and the Party
-//! facing it on each side over the rest (`party::facing`, while a
-//! publication cannot say which Parties a Receive Location takes; open
-//! problems 33 and 458), each link saying the transport its Locations'
+//! named source or destination Party, the configured external machine
+//! where one is bound, and numbered Parties for unnamed endpoints.
+//! Each link says the transport its Locations'
 //! addresses chose. **Between nodes**, where it
 //! serves Xmip Storage, what each node the cluster's bindings name wrote
 //! into it and took from it; and, while it is the primary of several, what

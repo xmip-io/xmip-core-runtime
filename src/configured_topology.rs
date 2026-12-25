@@ -171,13 +171,14 @@ fn external(snapshot: &Snapshot, root: &str, name: &str, binding: &Bound, topolo
         return;
     }
     let mut transports = Vec::new();
-    let mut peers = Vec::new();
+    let mut peers = Peers::default();
     for (stage, locations) in [
         (Stage::Receive, &binding.receive_locations),
         (Stage::Send, &binding.send_locations),
     ] {
         for location in locations {
-            endpoint(stage, location, &mut transports, &mut peers);
+            transports.push((location.name.clone(), location.address.clone()));
+            peers.record(stage, &location.name, location);
         }
     }
     party::facing_with(
@@ -185,26 +186,58 @@ fn external(snapshot: &Snapshot, root: &str, name: &str, binding: &Bound, topolo
         root,
         &[name],
         (&transports, &[]),
-        &peers,
+        &peers.endpoints,
         topology,
     );
 }
 
-fn endpoint(
-    stage: Stage,
-    location: &ConfiguredLocation,
-    transports: &mut Vec<(String, String)>,
-    peers: &mut Vec<party::External>,
-) {
-    // The complete bound address is useful in a design preview, without
-    // inventing a live transport observation or maintaining another URI parser.
-    transports.push((location.name.clone(), location.address.clone()));
-    if let Some(peer) = &location.external_peer {
-        peers.push(party::External {
+/// Both configured and running views group Locations by external machine
+/// when bound, otherwise by declared source. Keep structured names until
+/// all Locations sharing a machine have contributed their Parties.
+#[derive(Default)]
+pub(crate) struct Peers {
+    machines: Vec<(Stage, configure::ExternalPeer)>,
+    pub(crate) endpoints: Vec<party::External>,
+}
+
+impl Peers {
+    pub(crate) fn record(&mut self, stage: Stage, endpoint: &str, location: &ConfiguredLocation) {
+        let source = if stage == Stage::Receive {
+            location.source_party()
+        } else {
+            None
+        };
+        let (name, label) = if let Some(machine) = &location.external_peer {
+            let previous = self
+                .machines
+                .iter_mut()
+                .find(|(side, peer)| *side == stage && peer.name == machine.name);
+            let peer = match previous {
+                Some((_, peer)) => peer,
+                None => &mut self.machines.push_mut((stage, machine.clone())).1,
+            };
+            for party in machine.parties.iter().map(String::as_str).chain(source) {
+                if !peer.parties.iter().any(|known| known == party) {
+                    peer.parties.push(party.to_string());
+                }
+            }
+            let label = peer.label();
+            for entry in &mut self.endpoints {
+                if entry.stage == stage && entry.name == peer.name {
+                    entry.label.clone_from(&label);
+                }
+            }
+            (peer.name.clone(), label)
+        } else if let Some(party) = source {
+            (party.to_string(), party.to_string())
+        } else {
+            return;
+        };
+        self.endpoints.push(party::External {
             stage,
-            endpoint: location.name.clone(),
-            name: peer.name.clone(),
-            label: peer.label(),
+            endpoint: endpoint.to_string(),
+            name,
+            label,
         });
     }
 }

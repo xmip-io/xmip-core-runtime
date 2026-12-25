@@ -86,3 +86,61 @@ fn the_configured_witness_alone_gets_links_from_both_stores() {
         }
     }
 }
+
+#[test]
+fn receive_sources_keep_their_own_links_and_group_on_the_bound_machine() {
+    let mut peers = Peers::default();
+    let mut document = configure::parse_toml(
+        "[service]\nname='test'\ncluster_name='Example'\nnode_name='A'\n\
+         [[receive_locations]]\nname='Orders'\n\
+         address='file:///in'\nfrom_party='Supplier'\n",
+    )
+    .expect("location");
+    let location = &mut document.receive_locations[0];
+    peers.record(Stage::Receive, "Orders", location);
+    assert_eq!(peers.endpoints[0].name, "Supplier");
+    location.external_peer = Some(configure::ExternalPeer {
+        name: "Remote".into(),
+        parties: Vec::new(),
+    });
+    peers.record(Stage::Receive, "Invoices", location);
+    location.from_party = None;
+    location.accept.party = vec!["Partner".into()];
+    peers.record(Stage::Receive, "Quotes", location);
+    for peer in &peers.endpoints[1..] {
+        assert_eq!(peer.name, "Remote");
+        assert_eq!(peer.label, "Remote\nSupplier, Partner");
+    }
+    location.external_peer = None;
+    location.accept.party.push("Supplier".into());
+    peers.record(Stage::Receive, "Shared", location);
+    assert_eq!(peers.endpoints.len(), 3);
+}
+
+#[test]
+fn configured_inbound_links_show_the_declared_sources_on_their_own_endpoints() {
+    let cluster = configure::fixture::test_cluster();
+    let map = publication(&cluster.path, &cluster.text)
+        .expect("configured publication")
+        .topology
+        .expect("topology");
+    let designs = configure::applications(&cluster.text).expect("designs");
+    let mut checked = 0;
+    for design in &designs {
+        for location in &design.receive_locations {
+            let Some(name) = design.source_party(location) else {
+                continue;
+            };
+            let shown = map.links.iter().any(|link| {
+                (link.over.is_empty() || link.over.contains(&location.name))
+                    && map
+                        .nodes
+                        .iter()
+                        .any(|item| item.id == link.from && item.label.contains(name))
+            });
+            assert!(shown, "{} is received from {name}", location.name);
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+}

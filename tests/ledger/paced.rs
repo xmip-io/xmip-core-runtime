@@ -121,6 +121,7 @@ fn serve(test: &str, waiting: Waiting, fails: bool, pace: Pace, stop_at_last: bo
         let location = Receiving {
             configured: configure::ConfiguredLocation {
                 connection: None,
+                from_party: None,
                 external_peer: None,
                 name: "In".to_string(),
                 start: true,

@@ -187,6 +187,7 @@ impl FarEnd {
                 name: name.to_string(),
                 start: true,
                 address: "far-end://".to_string(),
+                from_party: None,
                 external_peer: None,
                 secret: None,
                 party: None,
