@@ -81,6 +81,7 @@ impl Drop for Telling {
         }
         let reason = "its carrying thread panicked before the receive cycle ended";
         let carried = Carried {
+            unconfirmed: None,
             arrived: Arrived::Failed {
                 reason: reason.to_string(),
             },

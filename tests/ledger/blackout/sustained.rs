@@ -10,9 +10,34 @@ use std::time::Duration;
 use xcore::lock::Locked;
 use xmip_core_runtime::fixture::FarEnd;
 use xmip_core_runtime::ledger::CHUNK;
-use xmip_core_runtime::message_path::{ReceiveCycle, carry};
+use xmip_core_runtime::message_path::{AttemptedPublication, ReceiveCycle, carry};
 
 const WINDOW: usize = 64;
+
+#[test]
+fn a_lost_reply_is_distinct_from_an_absent_publication() {
+    use super::super::receive_cycle::on_runtime;
+    use super::super::sending::interleaving;
+    use xmip_core_runtime::fixture::Operation;
+
+    let (fault, storage) = interleaving();
+    on_runtime(&storage, CHUNK, |runtime, pickup, gate| {
+        fault.fail(Operation::Publish, 1);
+        let absent = carry(runtime, pickup, gate, order(1));
+        assert_eq!(absent.cycle(), ReceiveCycle::Failed);
+        let attempt = absent.unconfirmed.expect("attempted");
+        assert!(!attempt.recovered(storage.as_ref()).expect("absent"));
+
+        fault.disconnect_after_publish();
+        let lost = carry(runtime, pickup, gate, order(1));
+        assert_eq!(lost.cycle(), ReceiveCycle::Failed);
+        let attempt = lost.unconfirmed.expect("attempted");
+        assert!(attempt.recovered(storage.as_ref()).expect("committed"));
+        assert_eq!(attempt.journeys.len(), 1);
+        assert_eq!(waiting(runtime), attempt.journeys);
+        assert_eq!(fault.asked_times(Operation::Publish), 2);
+    });
+}
 
 pub(super) fn verify(storage: Arc<dyn XmipStorage>, outage: Duration, failover: impl FnOnce()) {
     let (ready, active) = channel();
@@ -27,11 +52,12 @@ pub(super) fn verify(storage: Arc<dyn XmipStorage>, outage: Duration, failover: 
             }));
             let sending = sender(node(), far, out(|_| {}));
             let mut accepted = Vec::new();
-            let mut pending = VecDeque::new();
+            let mut pending = VecDeque::<(usize, Option<AttemptedPublication>)>::new();
             let mut offered = 0;
             let limit = STARTED * 2 + outage;
             let cadence = outage / u32::try_from(WINDOW * 4).expect("sample count");
             let mut failures = 0;
+            let mut recovered = 0;
             let mut longest = Duration::ZERO;
             on_node(
                 &storage,
@@ -53,11 +79,27 @@ pub(super) fn verify(storage: Arc<dyn XmipStorage>, outage: Duration, failover: 
                             // Keep new input distinct. Only retry retained orders after
                             // the controller has proved a two-copy write.
                             let retry = remaining.is_some().then(|| pending.pop_front()).flatten();
-                            let number = retry.unwrap_or_else(|| {
-                                let next = offered;
-                                offered += 1;
-                                next
-                            });
+                            let number = match retry {
+                                Some((number, Some(attempt)))
+                                    if attempt
+                                        .recovered(storage.as_ref())
+                                        .expect("settle the original Publication before retry") =>
+                                {
+                                    let [id] = attempt.journeys.as_slice() else {
+                                        panic!("one recovered Journey")
+                                    };
+                                    eprintln!("order {number} recovered as {id} after lost reply");
+                                    accepted.push((number, *id));
+                                    recovered += 1;
+                                    *remaining.as_mut().expect("after recovery") -= 1;
+                                    continue;
+                                }
+                                Some((number, _)) => number,
+                                None => {
+                                    offered += 1;
+                                    offered - 1
+                                }
+                            };
                             let index = u32::try_from(number).expect("order number");
                             let result = carry(runtime, pickup, gate, order(index));
                             if result.cycle() == ReceiveCycle::Failed {
@@ -66,7 +108,7 @@ pub(super) fn verify(storage: Arc<dyn XmipStorage>, outage: Duration, failover: 
                                     "Receive failed outside failover: {:?}",
                                     result.arrived
                                 );
-                                pending.push_back(number);
+                                pending.push_back((number, result.unconfirmed));
                                 failures += 1;
                                 let left = limit.saturating_sub(last.elapsed());
                                 let wait = if outage.is_zero() {
@@ -106,8 +148,10 @@ pub(super) fn verify(storage: Arc<dyn XmipStorage>, outage: Duration, failover: 
                             assert!(failures > 1, "no sustained input during outage");
                         }
                         eprintln!(
-                            "{} acknowledged, Receive retries: {failures}, longest gap {longest:?}",
-                            accepted.len()
+                            "{} acknowledged, {recovered} recovered after lost reply, \
+                             {} Receive retries, longest gap {longest:?}",
+                            accepted.len() - recovered,
+                            failures - recovered
                         );
                         let drain = Instant::now();
                         loop {

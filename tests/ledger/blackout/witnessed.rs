@@ -130,8 +130,15 @@ fn exercise(remote: Option<usize>, loss: Loss) {
         assert_eq!(pair.settled(), survivor);
         direct_recovery::finish(|| pair.connect(), Route::Single, false, expected);
     } else {
+        // A replacement may take longer than a Storage request. Keep the
+        // witness renewing while a local commit waits for the second disk.
+        let default_outage = if loss == Loss::StandbyDisk {
+            super::timings().timeout * 2
+        } else {
+            Duration::ZERO
+        };
         let outage = std::env::var("XMIP_TEST_STORAGE_OUTAGE_SECONDS")
-            .map_or(Duration::ZERO, |value| {
+            .map_or(default_outage, |value| {
                 Duration::from_secs(value.parse().expect("outage seconds"))
             });
         super::sustained::verify(pair.connect(), outage, || {

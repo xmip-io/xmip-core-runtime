@@ -167,7 +167,13 @@ pub struct Carried {
     /// The Journeys its Publication wrote to the Ledger, one per matched
     /// Subscription; none where it was refused, failed or matched nothing.
     pub journeys: Vec<Journey>,
+    /// Original identifiers to reconcile after Storage recovery, before a
+    /// source retries a failed single-Message Publication. Never an acknowledgement.
+    pub unconfirmed: Option<AttemptedPublication>,
 }
+
+mod attempted;
+pub use attempted::AttemptedPublication;
 
 impl Carried {
     /// How the receive cycle ended: whether to acknowledge the sender.
@@ -227,37 +233,42 @@ pub(crate) fn carry_reserved(
         if let Some(summary) = &staged.summary {
             return Carried {
                 held: summary.held,
+                unconfirmed: None,
                 arrived,
                 journeys: Vec::new(),
             };
         }
         return match batch::publish(runtime, pickup, gate, staged, children) {
             Ok((held, journeys)) => Carried {
+                unconfirmed: None,
                 arrived,
                 held,
                 journeys,
             },
             Err(reason) => Carried {
+                unconfirmed: None,
                 arrived: Arrived::Failed { reason },
                 held: 0,
                 journeys: Vec::new(),
             },
         };
     }
-    let (arrived, published) = published(runtime, pickup, gate, arrived);
-    let Some(Published {
-        journeys,
-        holding,
-        lined,
-        durable,
-    }) = published
-    else {
+    let mut unconfirmed = None;
+    let (arrived, published) = published(runtime, pickup, gate, arrived, &mut unconfirmed);
+    let Some((message, published)) = published else {
         return Carried {
+            unconfirmed,
             arrived,
             held: 0,
             journeys: Vec::new(),
         };
     };
+    let Published {
+        journeys,
+        holding,
+        lined,
+        durable,
+    } = published;
     // Handed on as soon as it is decided, so a send that holds its far end
     // back is written while the Ledger syncs (ADR-0018, amendment
     // 2026-10-20); the cycle itself ends once the Publication is durable.
@@ -273,6 +284,7 @@ pub(crate) fn carry_reserved(
     if let Err(why) = durable.wait() {
         let reason = format!("Xmip Storage did not keep the Publication: {why}");
         return Carried {
+            unconfirmed: Some(AttemptedPublication::new(message, &journeys)),
             arrived: Arrived::Failed { reason },
             held: 0,
             journeys: Vec::new(),
@@ -280,6 +292,7 @@ pub(crate) fn carry_reserved(
     }
     pickup.published(&holding);
     Carried {
+        unconfirmed: None,
         arrived,
         held: holding.holds().len(),
         journeys,
@@ -295,14 +308,20 @@ fn published(
     pickup: &Pickup,
     gate: &ReceiveGate,
     arrived: Arrived,
-) -> (Arrived, Option<Published>) {
+    unconfirmed: &mut Option<AttemptedPublication>,
+) -> (Arrived, Option<(xcore::MessageId, Published)>) {
     if matches!(arrived, Arrived::Refused { .. } | Arrived::Failed { .. }) {
         return (arrived, None);
     }
     let publisher = publisher(runtime);
-    match plan(&publisher, pickup, gate, &arrived)
-        .and_then(|(write, planned)| ledger::commit(&publisher, write, planned))
-    {
+    match plan(&publisher, pickup, gate, &arrived).and_then(|(write, mut planned)| {
+        let message = write.message.message;
+        if let Err(reason) = ledger::commit(&publisher, write, &mut planned) {
+            *unconfirmed = Some(AttemptedPublication::new(message, &planned.journeys));
+            return Err(reason);
+        }
+        Ok((message, planned))
+    }) {
         Ok(written) => (arrived, Some(written)),
         Err(reason) => (Arrived::Failed { reason }, None),
     }

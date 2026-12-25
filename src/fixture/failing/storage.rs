@@ -92,9 +92,16 @@ impl XmipStorage for Failing {
     fn publish(&self, publication: Publication) -> Result<(Vec<Claim>, Durable)> {
         let asked = self.asked(Operation::Publish)?;
         let lost = self.lost.locked().take();
-        if let Some(meanwhile) = lost {
+        if let Some(reply) = lost {
             self.beneath.publish(publication.clone())?.1.wait()?;
-            meanwhile();
+            match reply {
+                super::LostReply::Retry(meanwhile) => meanwhile(),
+                super::LostReply::Disconnect => {
+                    return Err(PersistError::Unreachable {
+                        reason: "connection lost after Publication".to_string(),
+                    });
+                }
+            }
         }
         let answer = self.beneath.publish(publication);
         self.answered(Operation::Publish, asked, answer)

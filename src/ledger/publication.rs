@@ -157,7 +157,7 @@ pub fn publish(
     unmatched: &Unmatched<'_>,
     body: impl FnOnce() -> Vec<u8>,
 ) -> Result<Published, String> {
-    let (publication, planned) = plan(
+    let (publication, mut planned) = plan(
         publisher,
         pickup,
         (location, received),
@@ -166,7 +166,8 @@ pub fn publish(
         unmatched,
         body,
     )?;
-    commit(publisher, publication, planned)
+    commit(publisher, publication, &mut planned)?;
+    Ok(planned)
 }
 
 pub(crate) fn plan(
@@ -275,8 +276,8 @@ pub(crate) fn plan(
 pub(crate) fn commit(
     publisher: &Publisher<'_>,
     publication: Publication,
-    mut planned: Published,
-) -> Result<Published, String> {
+    planned: &mut Published,
+) -> Result<(), String> {
     publisher.send.carry_crossed(publisher.storage);
     let id = publication.message.message;
     let (holds, durable) = publisher.storage.publish(publication).map_err(|why| {
@@ -285,7 +286,7 @@ pub(crate) fn commit(
     })?;
     publisher.send.confirmed(&mut planned.lined, &holds);
     planned.durable = durable;
-    Ok(planned)
+    Ok(())
 }
 
 /// The audit record of a Publication (`runtime-model.md` section 9: *every

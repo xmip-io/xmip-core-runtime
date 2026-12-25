@@ -57,6 +57,11 @@ pub enum Operation {
 /// caller's.
 pub type Interleaved = Box<dyn FnOnce() + Send>;
 
+enum LostReply {
+    Retry(Interleaved),
+    Disconnect,
+}
+
 /// Xmip Storage that fails on demand, as a Storage node that does not
 /// answer: each operation told to fail does so the number of times it was
 /// told, as `PersistError::Unreachable`, and every other call passes
@@ -71,7 +76,7 @@ pub struct Failing {
     to_fail: Mutex<BTreeMap<Operation, u32>>,
     before: Mutex<BTreeMap<Operation, Interleaved>>,
     after: Mutex<BTreeMap<Operation, Interleaved>>,
-    lost: Mutex<Option<Interleaved>>,
+    lost: Mutex<Option<LostReply>>,
     /// Whether every wait on queues is answered at once with none moved,
     /// as a Storage node that ends each wait early would.
     at_once: AtomicBool,
@@ -124,7 +129,12 @@ impl Failing {
     /// the next Storage node when one does not answer, and that answer is
     /// the one given.
     pub fn lose_answer(&self, meanwhile: Interleaved) {
-        *self.lost.locked() = Some(meanwhile);
+        *self.lost.locked() = Some(LostReply::Retry(meanwhile));
+    }
+
+    /// Lose the connection after a durable Publication with no automatic retry.
+    pub fn disconnect_after_publish(&self) {
+        *self.lost.locked() = Some(LostReply::Disconnect);
     }
 
     /// Run `first` once, the next time `operation` is asked, before it is
