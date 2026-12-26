@@ -22,7 +22,7 @@ use std::str::FromStr;
 use action::{Act, MESSAGE};
 use journey::{Journey, JourneyMessageRef};
 use persist::storage::{AuditEntry, DeadEntry, Replay, Replayed, dead_message_queue};
-use route::{Promoted, publish};
+use route::Promoted;
 use xaudit::audit_record::AuditRecord;
 use xcore::told::told;
 use xcore::{
@@ -85,7 +85,7 @@ impl Pickup {
             .promoted
             .iter()
             .fold(Promoted::new(), |promoted, one| {
-                promoted.set(&one.name, &one.value)
+                promoted.set(one.name.as_str(), &one.value)
             });
         let (subscriptions, large): (Vec<route::Subscription>, Vec<bool>) = self
             .lock()
@@ -108,12 +108,8 @@ impl Pickup {
                 .zip(&large)
                 .any(|(subscription, large)| *large && &subscription.destination == to)
         };
-        let routing = crate::sending::large_only(
-            publish(&promoted, &subscriptions),
-            length,
-            self.ceiling,
-            takes,
-        );
+        let routing =
+            crate::sending::large_only((&promoted, &subscriptions), length, self.ceiling, takes);
         let ids = UuidV7Generator;
         let held = JourneyMessageRef {
             message_id: id,

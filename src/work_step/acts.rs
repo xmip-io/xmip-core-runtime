@@ -309,13 +309,13 @@ fn plan(
         stream_id: published.sections()[0].stream.id(),
     };
     let mut opened = Vec::new();
-    for evaluation in routing.evaluations.iter().filter(|e| e.matched()) {
-        let name = &evaluation.subscription_id;
-        let cause = match &evaluation.destination {
+    for matched in &routing.matches {
+        let name = &matched.subscription_id;
+        let cause = match &matched.destination {
             Subscriber::WorkProcess(process) => ChainCause::process(name, process),
             _ => ChainCause::subscription(name),
         };
-        for to in pickup.reaches(name, &evaluation.destination) {
+        for to in pickup.reaches(name, &matched.destination) {
             let id = JourneyId::new(runtime.ids.next_u128());
             let mut journey = Journey::following(id, from, cause.clone(), ChainLimit::DEFAULT)
                 .map_err(|refused| refused.to_string())?
@@ -328,7 +328,7 @@ fn plan(
                 journey,
                 subscription: name.clone(),
                 to,
-                group: crate::ledger::through(&evaluation.destination),
+                group: crate::ledger::through(&matched.destination),
             });
         }
     }

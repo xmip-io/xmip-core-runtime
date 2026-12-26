@@ -98,7 +98,7 @@ pub(crate) fn through(
         let work = match &arrived {
             Arrived::Routed { work, routing, .. } => {
                 summary.routed += 1;
-                for hit in routing.evaluations.iter().filter(|hit| hit.matched()) {
+                for hit in &routing.matches {
                     *summary
                         .routes
                         .entry(hit.subscription_id.clone())

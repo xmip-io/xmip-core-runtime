@@ -61,16 +61,9 @@ pub(crate) fn entry(
                 .collect()
         }),
         declines: routing
-            .evaluations
-            .iter()
-            .filter(|evaluation| !evaluation.matched())
-            .map(|evaluation| {
-                let why = evaluation
-                    .outcome
-                    .reason()
-                    .unwrap_or("its filter did not hold");
-                Named::new(&evaluation.subscription_id, why)
-            })
+            .declines()
+            .into_iter()
+            .map(|(subscription, why)| Named::new(subscription, why))
             .collect(),
         body,
     }

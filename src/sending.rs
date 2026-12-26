@@ -30,7 +30,7 @@ use configure::application::destination_words;
 use configure::{ConfiguredLocation, DesignedSendPort, SendPortGroup};
 use persist::storage::named;
 use resilience::{Attempt, Decision, Guard, judged};
-use route::{Routing, Subscriber};
+use route::{Promoted, Routing, Subscriber, Subscription, publish, publish_unless};
 use transport::Transport;
 use xcore::Failure;
 
@@ -276,24 +276,24 @@ impl Sends {
     }
 }
 
-/// `routing` of a Message of `length` bytes: where it is over `ceiling`, a
-/// large Message, every match at a destination `takes` says takes no large
-/// Messages is declined, in words naming it and the switch it lacks
+/// A Message of `length` bytes and `promoted` properties routed over
+/// `subscriptions`: where it is over `ceiling`, a large Message, every match
+/// at a destination `takes` says takes no large Messages is declined, in words naming it and the switch it lacks
 /// ([`Ceiling::taken_by`]), so one no such destination takes is a Dead
 /// Message saying why — never a send that fails halfway (open problem 256).
 /// The one rule, for a receive cycle's routing, a Work Process's and a
 /// Replay's.
 #[must_use]
 pub fn large_only(
-    routing: Routing,
+    (promoted, subscriptions): (&Promoted, &[Subscription]),
     length: u64,
     ceiling: Ceiling,
     takes: impl Fn(&Subscriber) -> bool,
 ) -> Routing {
     if length <= ceiling.bytes() {
-        return routing;
+        return publish(promoted, subscriptions);
     }
-    routing.declining(|to| {
+    publish_unless(promoted, subscriptions, |to| {
         if takes(to) {
             return None;
         }
@@ -360,7 +360,7 @@ mod tests {
 
     use configure::{DesignedSendPort, Retry};
     use resilience::Guard;
-    use route::Subscriber;
+    use route::{Promoted, Subscriber};
 
     use super::{Sends, guards};
     use crate::budget::{Ceiling, Lane};
@@ -493,8 +493,8 @@ mod tests {
         ];
         let ceiling = Ceiling::of(1000);
         let routed = |length: u64| {
-            let routing = route::publish(&route::Promoted::new(), &subscriptions);
-            super::large_only(routing, length, ceiling, |to| sends.takes_large(to))
+            let published = (&Promoted::new(), subscriptions.as_slice());
+            super::large_only(published, length, ceiling, |to| sends.takes_large(to))
         };
 
         let at = routed(1000);
@@ -515,8 +515,11 @@ mod tests {
             words("the Send Port 'Out'"),
             words("the Send Port Group 'Both'"),
         );
+        let untaken = [subscriptions[0].clone(), subscriptions[2].clone()];
+        let nowhere = (&Promoted::new(), untaken.as_slice());
+        let none = super::large_only(nowhere, 1001, ceiling, |to| sends.takes_large(to));
         assert_eq!(
-            over.declines(),
+            none.declines(),
             vec![("out", port.as_str()), ("both", group.as_str())]
         );
         let lane = |port: &str| sends.lane(&Subscriber::SendPort(port.to_string()));

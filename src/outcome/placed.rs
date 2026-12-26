@@ -84,8 +84,8 @@ impl Placed {
     }
 
     pub(super) fn routes_for(&self, place: usize, routing: &Routing) {
-        for evaluation in routing.evaluations.iter().filter(|one| one.matched()) {
-            self.route_count(place, &evaluation.subscription_id, 1);
+        for matched in &routing.matches {
+            self.route_count(place, &matched.subscription_id, 1);
         }
     }
 

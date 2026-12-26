@@ -93,13 +93,13 @@ pub(crate) fn opened(
     ids: &dyn IdGenerator,
 ) -> Vec<Opened> {
     let mut opened = Vec::new();
-    for evaluation in routing.evaluations.iter().filter(|e| e.matched()) {
-        let name = &evaluation.subscription_id;
-        let cause = match &evaluation.destination {
+    for matched in &routing.matches {
+        let name = &matched.subscription_id;
+        let cause = match &matched.destination {
             Subscriber::WorkProcess(process) => ChainCause::process(name, process),
             Subscriber::SendPort(_) | Subscriber::SendGroup(_) => ChainCause::subscription(name),
         };
-        let group = through(&evaluation.destination);
+        let group = through(&matched.destination);
         let open = |cause: ChainCause, group: Option<String>, to: Subscriber| {
             let mut journey =
                 Journey::matched(JourneyId::new(ids.next_u128()), cause).holding(held);
@@ -116,7 +116,7 @@ pub(crate) fn opened(
         };
         // Every Send Port it reaches but the last given a copy of its cause
         // and its Group, in their order; the last takes them.
-        let mut reaches = pickup.reaches(name, &evaluation.destination);
+        let mut reaches = pickup.reaches(name, &matched.destination);
         let last = reaches.pop();
         for to in reaches {
             opened.push(open(cause.clone(), group.clone(), to));

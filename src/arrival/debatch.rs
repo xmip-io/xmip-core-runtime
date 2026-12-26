@@ -357,7 +357,7 @@ pub(super) fn receive(
                         promoted,
                         ..
                     } => {
-                        let bytes = size_of_val(routing.evaluations.as_slice());
+                        let bytes = routing.held();
                         let values = promoted
                             .names()
                             .into_iter()

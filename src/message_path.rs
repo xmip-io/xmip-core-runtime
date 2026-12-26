@@ -131,7 +131,7 @@ impl Runtime<'_> {
     #[must_use]
     pub fn route(&self, promoted: &route::Promoted, length: u64) -> route::Routing {
         crate::sending::large_only(
-            route::publish(promoted, self.subscriptions),
+            (promoted, self.subscriptions),
             length,
             self.budget.ceiling,
             |to| self.sends.takes_large(to),
