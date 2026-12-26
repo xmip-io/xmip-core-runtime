@@ -147,10 +147,21 @@ pub fn admitted(
     let (Some(who), None) = (who, role) else {
         return admitted_as(who, role.unwrap_or_default(), method, asked);
     };
+    let why = withheld();
     Err(format!(
         "REFUSED. {who} may not {act} {target}: no role on this node is granted {who}; \
-         check the directory membership and cluster scope (ADR-0009)"
+         {why} (ADR-0009)"
     ))
+}
+
+/// Why no role is granted: what the installed directory says of itself, where
+/// it withholds every one, or what to look at.
+fn withheld() -> String {
+    #[cfg(feature = "node")]
+    if let Some(why) = configure::directory::withheld() {
+        return why;
+    }
+    "check the directory membership and cluster scope".into()
 }
 
 /// [`admitted`] for a caller holding `role`.

@@ -68,7 +68,8 @@ impl Grants {
         if !cluster.trim().is_empty() && grants.account(&account) >= Some(required) {
             return Ok(());
         }
-        Err(format!("{} required on this cluster", required.word()))
+        let why = configure::directory::withheld().map_or_default(|why| format!(": {why}"));
+        Err(format!("{} required on this cluster{why}", required.word()))
     }
 
     /// The shortcut is available only in explicitly isolated sessions.
