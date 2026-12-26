@@ -143,11 +143,17 @@ fn handshake(
     });
     // bounded: the browser connects on loopback on the thread above, or fails
     let (tcp, _) = socket.accept().expect("accepted");
-    let within = Some(Duration::from_secs(5));
-    tcp.set_read_timeout(within).expect("bounded");
-    tcp.set_write_timeout(within).expect("bounded");
-    let (_, recorded) =
-        tls::possession::handshaken(tcp, Arc::clone(host), binding).expect("handshaken");
+    let within = Duration::from_secs(5);
+    tcp.set_read_timeout(Some(within)).expect("bounded");
+    tcp.set_write_timeout(Some(within)).expect("bounded");
+    let (_, recorded) = tls::possession::handshaken(
+        tcp,
+        Arc::clone(host),
+        binding,
+        tls::bounded::deadline(within),
+        (within, &|| false),
+    )
+    .expect("handshaken");
     #[expect(
         clippy::let_underscore_must_use,
         reason = "the word finds nobody only once the browser ended, which its join says"

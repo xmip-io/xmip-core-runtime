@@ -34,7 +34,10 @@
 //! another of its sequence, waits on what holds it — the Instance as it
 //! read it, each key it correlates by that no Instance holds, the
 //! sequence's head — and is taken up the moment any node moves one
-//! ([`Turned::Waits`]; 2026-11-12).
+//! ([`Turned::Waits`]; 2026-11-12). One thing is waited for on a thread, its
+//! claim given back first: room in the node's batch allowance for a split
+//! other work leaves none for ([`Turned::NoRoom`]; 2026-12-25), as a carry
+//! waits for its own.
 //!
 //! **A turn that panics ends Failed with what it said** (2026-11-12): caught
 //! under its claim and written as a flow's uncaught error is, and its place

@@ -49,6 +49,7 @@ mod secret;
 mod wait;
 
 pub use act::Outcome;
+pub(crate) use asking::Unanswered;
 pub(crate) use cluster::Waited;
 pub use cluster::{Clustered, Follows};
 
@@ -257,8 +258,8 @@ impl Remote {
         }
     }
 
-    /// One call on the asking connection, made again once on a fresh one
-    /// where the connection held was lost meanwhile. A node that does not
+    /// One call that only reads on the asking connection, made again once on
+    /// a fresh one where the connection held was lost meanwhile. A node that does not
     /// answer is told to every follower and from then on recovered by the
     /// follow's loop, which this starts: a read meanwhile says unreachable
     /// at once rather than try again (ADR-0052, note of 2026-10-05).
@@ -268,6 +269,7 @@ impl Remote {
         message: &serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         self.asked_for(method, message, None)
+            .map_err(|unanswered| unanswered.to_string())
     }
 
     /// The same, for the caller the node's handle `caller` names where this
@@ -277,26 +279,24 @@ impl Remote {
         method: &str,
         message: &serde_json::Value,
         caller: Option<u64>,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<serde_json::Value, Unanswered> {
+        let unreachable = |why: String| format!("{} unreachable: {why}", self.shared.address);
         let state = self.state();
         if !state.reachable && state.told > 0 {
-            return Err(format!(
-                "{} unreachable: {}",
-                self.shared.address, state.reason
-            ));
+            return Err(Unanswered::Lost(unreachable(state.reason)));
         }
         self.shared
             .called(method, message, caller)
-            .map_err(|(lost, why)| {
-                if !lost {
-                    return why;
+            .map_err(|unanswered| {
+                if matches!(unanswered, Unanswered::Refused(_)) {
+                    return unanswered;
                 }
                 self.shared.tell(|state| {
                     state.reachable = false;
-                    state.reason.clone_from(&why);
+                    state.reason = unanswered.to_string();
                 });
                 self.followed();
-                format!("{} unreachable: {why}", self.shared.address)
+                unanswered.worded(unreachable)
             })
     }
 }

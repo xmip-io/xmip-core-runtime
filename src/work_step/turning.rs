@@ -42,32 +42,14 @@ mod claim;
 mod history;
 mod order;
 mod publications;
+mod turned;
 pub(super) mod written;
+
+pub use turned::Turned;
 
 /// The most acts one turn carries out: a flow that keeps asking for work
 /// without waiting is stopped, never run forever.
 const MOST_ACTS: usize = 10_000;
-
-/// How a turn ended.
-#[derive(Debug)]
-pub enum Turned {
-    /// Written: the Instance moved on.
-    Done,
-    /// No longer at its queued place, or failed there: nothing was tried.
-    Gone,
-    /// Not now, its claim given back, `why`: another holds it, its Stream does not head its
-    /// sequence, no step of its Instance waits for it, its Instance moved on since it was read,
-    /// or another Instance took a key it starts by — taken again, it joins that one. And `on`,
-    /// what it waits on: a sequence's head, the Instance as it read it, each key it correlates
-    /// by that no Instance holds — taken up the moment any node moves one, at once where one
-    /// moved already (open problem 46, 2026-11-12); none where another holds it, or it is no
-    /// Message to take a turn of.
-    Waits { why: String, on: Vec<Position> },
-    /// Written Failed with why, kept in its queue for an operator.
-    Failed(String),
-    /// Xmip Storage did not take it, in words.
-    Unwritten(String),
-}
 
 /// The Message `held` names by its Journey, of `running`'s queue, taken a turn of on one
 /// Storage node: its claim, its reads, the Streams it splits and its write (`Runtime::over`).
@@ -224,6 +206,15 @@ fn claimed(
             }
         }
         Ok(None) => release(taking.why.to_string(), taking.on),
+        // Other work holds the room its split needs: nothing is wrong with
+        // the Message, so all it made is let go of and it is taken again.
+        Err((_, why)) if let Some(needs) = taking.made.needs => {
+            drop(taking);
+            match release(why, Vec::new()) {
+                Turned::Waits { why, .. } => Turned::NoRoom { why, needs },
+                ended => ended,
+            }
+        }
         Err((work, why)) => {
             let outcome = taking.fail(work, &why);
             if matches!(outcome, Turned::Failed(_)) {

@@ -1,7 +1,9 @@
 //! Read one Stream incrementally. Small children can accompany the final write.
 //! Larger inputs use private Ledger Streams between framing and publication.
+mod allowance;
 mod framing;
 mod through;
+use allowance::Allowance;
 use context::IdentityFacts;
 use framing::{Framing, read, visit};
 use message::{Message, MessageSection};
@@ -27,8 +29,7 @@ pub struct Staged {
     streams: Vec<Kept>,
     memory: Option<Vec<stream::Stream>>,
     finished: AtomicBool,
-    budget: Arc<crate::budget::Budget>,
-    charged: AtomicU64,
+    allowance: Allowance,
     started: Instant,
     renewed: AtomicU64,
 }
@@ -44,15 +45,17 @@ impl std::fmt::Debug for Staged {
 
 impl Staged {
     pub(crate) fn charge(&self, bytes: usize) -> Result<(), String> {
-        self.budget.try_charge(bytes as u64).map_err(|held| {
-            format!(
-                "Debatch metadata exceeds available node memory \
-                 ({held} bytes held, {bytes} requested, {} allowed)",
-                self.budget.most()
-            )
-        })?;
-        self.charged.fetch_add(bytes as u64, Ordering::Relaxed);
-        Ok(())
+        self.allowance.charge(bytes)
+    }
+
+    /// What it holds of the node's batch allowance.
+    pub(crate) fn held(&self) -> u64 {
+        self.allowance.held()
+    }
+
+    /// What it would have held of the allowance where it was refused some.
+    pub(crate) fn wanted(&self) -> Option<u64> {
+        self.allowance.wanted()
     }
 
     pub(crate) fn keep(&self) -> Result<(), String> {
@@ -158,7 +161,6 @@ fn inline_chunk(stream: &stream::Stream) -> Result<StreamChunk, String> {
 
 impl Drop for Staged {
     fn drop(&mut self) {
-        self.budget.release(self.charged.load(Ordering::Relaxed));
         xcore::told::told(self.clear(), "temporary Debatch Streams discarded");
     }
 }
@@ -172,8 +174,7 @@ impl Staged {
             streams: Vec::new(),
             memory: None,
             finished: AtomicBool::new(false),
-            budget: Arc::clone(&runtime.budget.batches),
-            charged: AtomicU64::new(0),
+            allowance: Allowance::of(&runtime.budget.batches),
             started: Instant::now(),
             renewed: AtomicU64::new(0),
         }
@@ -187,8 +188,7 @@ impl Staged {
         unit: Option<&str>,
         mut accept: impl FnMut(Message, &Self) -> Result<(), String>,
     ) -> Result<Result<(), Outcomes>, String> {
-        let available = self.budget.most().saturating_sub(self.budget.held());
-        let window = runtime.budget.chunk.min(available / 2);
+        let window = runtime.budget.chunk.min(self.allowance.left() / 2);
         let small = parent.length() <= gate.map_or(window, |g| window.min(g.ceiling.bytes()));
         if !runtime.budget.debatch_persist.unwrap_or(!small) {
             self.memory = Some(Vec::new());

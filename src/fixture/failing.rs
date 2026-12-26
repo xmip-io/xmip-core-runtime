@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use xcore::lock::Locked;
 
 use persist::PersistError;
-use persist::storage::XmipStorage;
+use persist::storage::{Durable, XmipStorage};
 use xcore::JourneyId;
 
 mod storage;
@@ -22,6 +22,8 @@ mod storage;
 pub enum Operation {
     ReadProcessPopulation,
     Publish,
+    /// Whether an input was published (`XmipStorage::has_publication`).
+    HasPublication,
     ReadHeld,
     ReadHeads,
     ReadInstanceFor,
@@ -223,5 +225,39 @@ impl Failing {
             then();
         }
         answer
+    }
+
+    /// `publication` asked of the Storage beneath by `publish`, its answer lost
+    /// where it was told to be.
+    fn publishing<P: Clone, T>(
+        &self,
+        publication: P,
+        publish: impl Fn(P) -> Result<(T, Durable), PersistError>,
+    ) -> Result<(T, Durable), PersistError> {
+        let asked = self.asked(Operation::Publish)?;
+        let lost = self.lost.locked().take();
+        if let Some(reply) = lost {
+            publish(publication.clone())?.1.wait()?;
+            match reply {
+                LostReply::Retry(meanwhile) => meanwhile(),
+                LostReply::Disconnect => {
+                    return Err(PersistError::Unreachable {
+                        reason: "connection lost after Publication".to_string(),
+                    });
+                }
+            }
+        }
+        let answer = publish(publication);
+        self.answered(Operation::Publish, asked, answer)
+    }
+
+    // Refusal happens before the operation. Record the answer even on failure.
+    fn measured<T>(
+        &self,
+        operation: Operation,
+        run: impl FnOnce() -> Result<T, PersistError>,
+    ) -> Result<T, PersistError> {
+        let asked = self.asked(operation)?;
+        self.answered(operation, asked, run())
     }
 }

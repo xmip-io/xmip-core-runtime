@@ -35,7 +35,9 @@ use audit_file::FileSink;
 use authenticate::x509::Chain;
 use expression::Expression;
 use node::{Capability, NodeRole};
-use persist::storage::{ActOutcome, ActRecord, Position, Waiter, Watched, XmipStorage};
+use persist::storage::{
+    ActOutcome, ActRecord, AdministrationStorage, Position, Waiter, Watched, XmipStorage,
+};
 use route::Subscriber;
 use xaudit::program_audit::ProgramAudit;
 use xcore::fastest::FIVE;

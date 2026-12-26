@@ -77,6 +77,18 @@ pub const UNKNOWN_CALLER: &str =
 /// What every refusal of a call by the node opens with.
 pub const REFUSED_CALL: &str = "the node refused the call";
 
+/// Whether `method` only reads, or leaves what the node holds as it was:
+/// what may be asked again where an answer was lost. Every other — an act, a
+/// secret set, a caller vouched for or let go — may have been done, and is
+/// written once.
+#[must_use]
+pub fn reads(method: &str) -> bool {
+    matches!(
+        method,
+        PUBLICATION | WAIT | CLUSTER | CLUSTER_WAIT | SECRETS | AUDIT | NONCES
+    )
+}
+
 /// The path a method is called at.
 #[must_use]
 pub fn path(method: &str) -> String {

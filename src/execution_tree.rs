@@ -494,7 +494,10 @@ address = "C:/out"
     fn a_location_with_an_empty_address_is_refused() {
         let source = node().replace("address = \"C:/in\"", "address = \"\"");
         let error = configure::parse_toml(&source).expect_err("refused before startup");
-        assert_eq!(error, "Location 'orders-in' requires an address or connection");
+        assert_eq!(
+            error,
+            "Location 'orders-in' requires an address or connection"
+        );
     }
 
     #[test]

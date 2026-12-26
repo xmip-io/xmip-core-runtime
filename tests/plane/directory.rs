@@ -13,6 +13,10 @@ use super::{certified, endpoint};
 
 #[test]
 fn installed_access() {
+    let cluster = configure::fixture::test_cluster();
+    let (name, other) = (cluster.name.as_str(), cluster.other());
+    let own = cluster.node_scope(0);
+    let elsewhere = own.replacen(name, &other, 1);
     let account = running_as().expect("local identity");
     let policy = OperateConfiguration {
         operators: vec![account.clone(), "CN=human".into(), "*".into()],
@@ -30,7 +34,7 @@ fn installed_access() {
                 .env_remove("XMIP_DIRECTORY_CHECKPOINT")
                 .env_remove("XMIP_DIRECTORY_ID")
                 .env_remove("XMIP_DIRECTORY_SNAPSHOT")
-                .env("XMIP_HOSTED_CLUSTER", "alpha")
+                .env("XMIP_HOSTED_CLUSTER", name)
                 .env_remove("XMIP_INSTALLATION_MODE")
                 .env("XMIP_TEST_DIRECTORY_CASE", case);
             if case == "installed" {
@@ -43,7 +47,7 @@ expires = 9223372036854775807
 [[bindings]]
 group_id = "id1"
 scope = "Cluster"
-cluster = "alpha"
+cluster = "{name}"
 role = "Administrator"
 [[members]]
 account = '{account}'
@@ -62,18 +66,18 @@ groups = ["id1"]
         }
         return;
     };
-    let grants = Grants::for_node("alpha", &policy).expect("node");
+    let grants = Grants::for_node(name, &policy).expect("node");
     assert_eq!(Grants::hosted(&policy).expect("hosted"), grants);
     assert_eq!(
-        Grants::require_account("alpha", Role::Administrator).is_ok(),
+        Grants::require_account(name, Role::Administrator).is_ok(),
         scenario == "installed"
     );
-    assert!(Grants::require_account("beta", Role::Developer).is_err());
+    assert!(Grants::require_account(&other, Role::Developer).is_err());
     let expected = (scenario == "installed").then_some(Role::Administrator);
     assert_eq!(grants.account(&account), expected);
     assert_eq!(grants.account("*"), None);
     assert_eq!(
-        Grants::for_node("beta", &policy)
+        Grants::for_node(&other, &policy)
             .expect("other")
             .account(&account),
         None
@@ -94,13 +98,9 @@ groups = ["id1"]
     let local = endpoint::surface(&called);
     assert_eq!(local.publication().is_ok(), expected.is_some());
     let secret = ("partner", "password", "example");
-    let (outcome, _) = local
-        .set_secret(0, "xmip:///beta/node/one", secret)
-        .expect("answer");
+    let (outcome, _) = local.set_secret(0, &elsewhere, secret).expect("answer");
     assert_eq!(outcome, Outcome::Denied);
-    let (outcome, _) = local
-        .set_secret(0, "xmip:///alpha/node/one", secret)
-        .expect("answer");
+    let (outcome, _) = local.set_secret(0, &own, secret).expect("answer");
     assert_eq!(
         outcome,
         if expected.is_some() {
@@ -129,24 +129,22 @@ groups = ["id1"]
             + &format!("\n[[members]]\ncertificate_sha256 = '{digest}'\ngroups = ['id1']\n");
         std::fs::write(&path, &granted).expect("grant");
         assert!(remote.publication().is_ok());
-        let set = |target| remote.set_secret(0, target, secret).expect("reply").0;
-        assert_eq!(set("xmip:///beta/node/one"), Outcome::Denied);
-        assert_eq!(set("xmip:///alpha/node/one"), Outcome::Refused);
+        let set = |target: &str| remote.set_secret(0, target, secret).expect("reply").0;
+        assert_eq!(set(&elsewhere), Outcome::Denied);
+        assert_eq!(set(&own), Outcome::Refused);
         let observer = granted
             .replace("issued = 1", "issued = 2")
             .replace("Administrator", "Observer");
         std::fs::write(&path, &observer).expect("downgrade");
         assert!(local.publication().is_ok());
-        assert!(Grants::require_account("alpha", Role::Developer).is_err());
-        let (result, _) = local
-            .set_secret(0, "xmip:///alpha/node/one", secret)
-            .expect("answer");
+        assert!(Grants::require_account(name, Role::Developer).is_err());
+        let (result, _) = local.set_secret(0, &own, secret).expect("answer");
         assert_eq!(result, Outcome::Denied);
-        assert_eq!(set("xmip:///alpha/node/one"), Outcome::Denied);
+        assert_eq!(set(&own), Outcome::Denied);
         assert!(remote.publication().is_ok());
         let revoked = observer
             .replace("issued = 2", "issued = 3")
-            .replace("alpha", "beta");
+            .replace(name, &other);
         std::fs::write(&path, revoked).expect("revoke");
         assert!(local.publication().is_err());
         assert!(remote.publication().is_err());
@@ -154,7 +152,7 @@ groups = ["id1"]
             .replace("issued = 1", "issued = 4")
             .replace("9223372036854775807", "5");
         std::fs::write(&path, expired).expect("expired");
-        assert_eq!(set("xmip:///alpha/node/one"), Outcome::Denied);
+        assert_eq!(set(&own), Outcome::Denied);
         assert!(monitor.publication().is_ok());
         std::fs::write(&path, first).expect("attempt rollback");
         assert!(local.publication().is_err());

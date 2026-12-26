@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use persist::storage::{TurnRead, XmipStorage, named, statement};
+use xcore::latency::spread;
 use xmip_core_runtime::work_step::{Turned, turn_due};
 
 use super::loopback::over_the_wire;
@@ -66,6 +67,13 @@ fn compare(store: &dyn XmipStorage, path: &str, width: usize) {
 }
 
 fn report(path: &str, width: usize, stage: &str, mut samples: Vec<Duration>) {
+    if stage == "combined" {
+        let took = spread(&format!("combined {path} keys={width}"), samples.clone());
+        assert!(
+            took.fastest_of_five < Duration::from_millis(1),
+            "{path} {width} keys"
+        );
+    }
     samples.sort_unstable();
     let us = |percent: usize| samples[samples.len() * percent / 100].as_secs_f64() * 1e6;
     say(&format!(
@@ -74,9 +82,6 @@ fn report(path: &str, width: usize, stage: &str, mut samples: Vec<Duration>) {
         us(95),
         us(99)
     ));
-    if stage == "combined" {
-        assert!(samples[0] < Duration::from_millis(1), "{path} {width} keys");
-    }
 }
 
 fn measure(path: &str, storage: &Arc<dyn XmipStorage>) {

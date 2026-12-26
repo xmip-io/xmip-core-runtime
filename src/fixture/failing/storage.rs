@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use persist::PersistError;
 use persist::storage::{
-    ActOutcome, ActRecord, AdministrationKind, AdministrationRecord, AuditEntry, Claim, Claimed,
-    DeadEntry, DeadQueue, DuePart, DueQueue, Durable, FailedQueue, HandOn, Head, HeldQueue,
-    JourneyRecord, KeptAudit, MessageRecord, Moved, Position, Publication, Query, Replay, Replayed,
-    StreamChunk, StreamRecord, Waiter, XmipStorage,
+    ActOutcome, ActRecord, AdministrationKind, AdministrationRecord, AdministrationStorage,
+    AuditEntry, Claim, Claimed, DeadEntry, DeadQueue, DuePart, DueQueue, Durable, FailedQueue,
+    HandOn, Head, HeldQueue, JourneyRecord, KeptAudit, MessageRecord, Moved, Position, Publication,
+    Query, Replay, Replayed, StreamChunk, StreamRecord, Waiter, XmipStorage,
 };
 use xcore::lock::Locked;
 use xcore::{AuditId, JourneyId, MessageId, StreamId};
@@ -18,36 +18,6 @@ use xcore::{AuditId, JourneyId, MessageId, StreamId};
 use super::{Failing, Operation};
 
 type Result<T> = std::result::Result<T, PersistError>;
-
-impl Failing {
-    fn publishing<P: Clone, T>(
-        &self,
-        publication: P,
-        publish: impl Fn(P) -> Result<(T, Durable)>,
-    ) -> Result<(T, Durable)> {
-        let asked = self.asked(Operation::Publish)?;
-        let lost = self.lost.locked().take();
-        if let Some(reply) = lost {
-            publish(publication.clone())?.1.wait()?;
-            match reply {
-                super::LostReply::Retry(meanwhile) => meanwhile(),
-                super::LostReply::Disconnect => {
-                    return Err(PersistError::Unreachable {
-                        reason: "connection lost after Publication".to_string(),
-                    });
-                }
-            }
-        }
-        let answer = publish(publication);
-        self.answered(Operation::Publish, asked, answer)
-    }
-
-    // Refusal happens before the operation. Record the answer even on failure.
-    fn measured<T>(&self, operation: Operation, run: impl FnOnce() -> Result<T>) -> Result<T> {
-        let asked = self.asked(operation)?;
-        self.answered(operation, asked, run())
-    }
-}
 
 impl XmipStorage for Failing {
     fn read_process_population(
@@ -113,6 +83,12 @@ impl XmipStorage for Failing {
 
     fn publish(&self, publication: Publication) -> Result<(Vec<Claim>, Durable)> {
         self.publishing(publication, |p| self.beneath.publish(p))
+    }
+
+    fn has_publication(&self, message: MessageId) -> Result<bool> {
+        self.measured(Operation::HasPublication, || {
+            self.beneath.has_publication(message)
+        })
     }
 
     fn read_checkpoint(&self, key: [u8; 32]) -> Result<Option<Vec<u8>>> {
@@ -330,6 +306,20 @@ impl XmipStorage for Failing {
         self.beneath.read_kept_audit_chunk(id, stream, index)
     }
 
+    fn write_crossings(&self, crossings: &[persist::storage::CrossingRecord]) -> Result<()> {
+        self.beneath.write_crossings(crossings)
+    }
+
+    fn read_crossings(&self) -> Result<Vec<persist::storage::CrossingRecord>> {
+        self.beneath.read_crossings()
+    }
+
+    fn query(&self, query: &Query) -> Result<Vec<u128>> {
+        self.beneath.query(query)
+    }
+}
+
+impl AdministrationStorage for Failing {
     fn write_administration(&self, record: &AdministrationRecord) -> Result<()> {
         self.measured(Operation::WriteAdministration, || {
             self.beneath.write_administration(record)
@@ -371,14 +361,6 @@ impl XmipStorage for Failing {
         self.beneath.read_members()
     }
 
-    fn write_crossings(&self, crossings: &[persist::storage::CrossingRecord]) -> Result<()> {
-        self.beneath.write_crossings(crossings)
-    }
-
-    fn read_crossings(&self) -> Result<Vec<persist::storage::CrossingRecord>> {
-        self.beneath.read_crossings()
-    }
-
     fn ask_act(&self, act: &ActRecord) -> Result<ActRecord> {
         self.beneath.ask_act(act)
     }
@@ -389,9 +371,5 @@ impl XmipStorage for Failing {
 
     fn read_acts(&self, node: &str, page: (u64, u32), open: bool) -> Result<Vec<ActRecord>> {
         self.beneath.read_acts(node, page, open)
-    }
-
-    fn query(&self, query: &Query) -> Result<Vec<u128>> {
-        self.beneath.query(query)
     }
 }

@@ -4,8 +4,9 @@
 use observe::pressure;
 use persist::storage::{client, standby};
 use schedule::pace::{RECEIVE_BACKOFF, RECEIVE_DRAIN, RECEIVE_POLL, RECEIVE_SWEEP};
-use xcluster::timing;
 use xcore::settings::Settings;
+
+mod sync;
 
 use super::favor::FAVORS;
 use super::row::{choice, count, duration, measured, optional};
@@ -337,67 +338,17 @@ pub const TUNING: &Settings = &Settings {
              call while the node it is asked of takes it; past it the asker is told the act is \
              asked, and its node takes it as soon as it runs.",
         ),
-        duration(
-            "sync_beat",
-            timing::BEAT,
-            "How often an idle sync link says it is alive.",
-        ),
-        duration(
-            "sync_silence",
-            timing::SILENCE,
-            "How long a sync link may say nothing before it is taken for broken.",
-        ),
-        duration(
-            "sync_handshake",
-            timing::HANDSHAKE,
-            "How long a sync link's TLS handshake may take: in all, however it is read, where \
-             the sync listener answers it; each read where the node links to another.",
-        ),
-        duration(
-            "sync_watch",
-            timing::WATCH,
-            "How often a sync link waiting to read looks whether its side is ending.",
-        ),
-        duration(
-            "sync_connect",
-            timing::CONNECT,
-            "The most a connect to another member's sync listener waits.",
-        ),
-        duration(
-            "sync_write",
-            timing::WRITE,
-            "The most a sync link's write waits on a node that does not read.",
-        ),
-        duration(
-            "sync_retry",
-            timing::RETRY,
-            "The first wait before a member that could not be reached is tried again, \
-             doubled each time it is not.",
-        ),
-        duration(
-            "sync_retry_most",
-            timing::RETRY_MOST,
-            "The longest wait before a member that could not be reached is tried again.",
-        ),
-        duration(
-            "sync_follow",
-            timing::FOLLOW,
-            "How often the cluster's members are read again when nothing says they changed.",
-        ),
-        count(
-            "sync_connections",
-            (1, 65_536),
-            timing::CONNECTIONS,
-            "The connections the node's sync listener answers at once; one past them is closed \
-             as it is accepted.",
-        ),
-        count(
-            "sync_handshakes",
-            (1, 4096),
-            timing::HANDSHAKES,
-            "The connections to the sync listener that may be in their handshake at once; one \
-             past them is closed as it is accepted.",
-        ),
+        sync::BEAT,
+        sync::SILENCE,
+        sync::HANDSHAKE,
+        sync::WATCH,
+        sync::CONNECT,
+        sync::WRITE,
+        sync::RETRY,
+        sync::RETRY_MOST,
+        sync::FOLLOW,
+        sync::CONNECTIONS,
+        sync::HANDSHAKES,
         duration(
             "connect_retransmit",
             net::RETRANSMISSION.first,

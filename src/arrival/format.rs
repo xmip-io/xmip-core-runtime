@@ -42,6 +42,12 @@ fn parameters_valid(text: &str) -> bool {
         return true;
     };
     loop {
+        // A parameter may be empty: `text/plain;` and `a/b; ;c=d` are well
+        // formed (RFC 9110 5.6.6).
+        rest = rest.trim_start_matches([';', ' ', '\t']);
+        if rest.is_empty() {
+            return true;
+        }
         let Some((name, value)) = rest.split_once('=') else {
             return false;
         };
@@ -93,4 +99,34 @@ fn parse(value: &ScalarValue) -> Result<(), Refused> {
         return Err(Refused::Format("invalid Content-Type"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_parameter_is_well_formed_and_a_nameless_or_valueless_one_is_not() {
+        for text in [
+            "text/plain",
+            "text/plain;",
+            "text/plain; ",
+            "text/plain;;",
+            "text/plain; ;charset=utf-8",
+            "text/plain;charset=utf-8;",
+            "text/plain;charset=\"utf-8\"; ;",
+        ] {
+            assert!(parameters_valid(text), "{text}");
+        }
+        for text in [
+            "text/plain;charset",
+            "text/plain;=utf-8",
+            "text/plain;charset=",
+            "text/plain;charset=;",
+            "text/plain;charset=utf-8;boundary",
+            "text/plain;charset=utf-8, text/html;",
+        ] {
+            assert!(!parameters_valid(text), "{text}");
+        }
+    }
 }

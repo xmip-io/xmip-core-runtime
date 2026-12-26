@@ -22,6 +22,7 @@ mod failing;
 mod lines;
 mod published;
 mod signed;
+mod steps;
 
 pub use authority::Authority;
 pub use drain::{Drain, Stall};
@@ -29,6 +30,7 @@ pub use failing::{Failing, Interleaved, Operation};
 pub use lines::{Lines, LinesUnits};
 pub use published::{published, subscription};
 pub use signed::{configuration_folder, started, unsigned, write_signed};
+pub use steps::steps;
 
 /// A test's Journey written with the Ledger's production metadata rules.
 #[must_use]

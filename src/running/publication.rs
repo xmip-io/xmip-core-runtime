@@ -94,15 +94,11 @@ use node::Stage;
 use node::artifact::{self, ArtifactKind};
 use observe::topology::draw;
 use observe::topology::window::Window;
-use observe::{
-    Count, FailedMessages, Health, HealthRecord, PauseState, Publication, Snapshot, Sustained,
-    now_unix_nanos,
-};
-
-use std::collections::BTreeMap;
+use observe::{Health, HealthRecord, PauseState, Publication, Snapshot, Sustained, now_unix_nanos};
 
 use super::Running;
 
+mod counted;
 mod drawn;
 mod overdue;
 mod pressed;
@@ -110,8 +106,9 @@ mod staged;
 mod stopped;
 mod traffic;
 
-use crate::{capability_registry::Load, pickup::PUBLISHED, send_step::PortFigures};
-use drawn::{Seen, counts, drawn};
+use crate::{capability_registry::Load, pickup::PUBLISHED};
+use counted::failed_messages;
+use drawn::{Seen, drawn};
 pub(crate) use staged::Started;
 use staged::{not_started_records, stage_records};
 pub use stopped::stopped;
@@ -384,49 +381,21 @@ impl Running {
             .with_topology(Some(topology))
             .with_naming(Some(self.naming()))
     }
-
-    /// What [`counts`] says the node counted, recorded at `now`.
-    fn count(&self, snapshot: &mut Snapshot, node: &str, now: i64) {
-        let figures = self.send.figures();
-        let placed = self.tally.placed_counts();
-        let tally = self.tally.outcomes();
-        let mut measured = counts(node, tally, figures, &placed, &self.locations);
-        measured.push((
-            node.to_owned(),
-            observe::Counted::PublisherStartedNs,
-            self.publisher_started_ns,
-        ));
-        for (scope, counted, value) in measured {
-            snapshot.record_count(Count {
-                scope,
-                counted,
-                value,
-                window_start_unix_nanos: now,
-                window_end_unix_nanos: now,
-                observed_unix_nanos: now,
-            });
-        }
-    }
-}
-
-/// The Messages that failed at every Send Port of `figures`, each as
-/// [`PortFigures::published`] says it — a Port with none now among them.
-fn failed_messages(node: &str, figures: &BTreeMap<String, PortFigures>) -> Vec<FailedMessages> {
-    let published = figures
-        .iter()
-        .map(|(port, figures)| figures.published(node, port));
-    published.collect()
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use super::drawn::counts;
     use super::staged::BLOCKED_SEVERITY;
     use super::*;
     use crate::budget::Lane;
     use crate::outcome::Outcomes;
+    use crate::send_step::PortFigures;
     use node::Stage;
     use observe::topology::link_id;
-    use observe::{Counted, FailedMessage, Relation, Topology};
+    use observe::{Count, Counted, FailedMessage, Relation, Topology};
 
     #[test]
     fn one_message_sent_through_a_send_port_measures_one_at_the_node() {

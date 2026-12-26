@@ -1,224 +1,175 @@
 //! Keep a live Receive and Send path across the loss of a witnessed writer.
-//! The caller owns the Storage processes. The producer owns the receipt list.
+//! The caller owns the Storage processes. The producer drops files, and the
+//! Receive Location that serves them settles every claim by itself, as a
+//! node's does: nothing here asks the Ledger what became of a file.
+use super::super::drained::location;
+use super::super::file_claims::{dropped_in, names};
 use super::super::receive_cycle::{node, on_node};
-use super::super::sending::{dispatching, journey, onward, order, out, sender, taking, waiting};
-use super::{Arc, Instant, STARTED, XmipStorage};
+use super::super::sending::{dispatching, journey, onward, out, sender, taking, until, waiting};
+use super::super::stopped::Stop;
+use super::{Arc, Instant, STARTED, XmipStorage, directory};
 use journey::JourneyState;
-use std::collections::VecDeque;
-use std::sync::mpsc::{RecvTimeoutError, TryRecvError, channel};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 use xcore::lock::Locked;
 use xmip_core_runtime::fixture::FarEnd;
 use xmip_core_runtime::ledger::CHUNK;
-use xmip_core_runtime::message_path::{AttemptedPublication, ReceiveCycle, carry};
+use xmip_core_runtime::message_path::ReceiveCycle;
+use xmip_core_runtime::stopping::Stopping;
 
+/// Orders delivered before the writer is lost, and again after it is back.
 const WINDOW: usize = 64;
 
-#[test]
-fn a_lost_reply_is_distinct_from_an_absent_publication() {
-    use super::super::receive_cycle::on_runtime;
-    use super::super::sending::interleaving;
-    use xmip_core_runtime::fixture::Operation;
+/// How many files the producer keeps ahead of what was delivered, so files
+/// lie in the drop directory whenever the writer goes.
+const AHEAD: usize = 8;
 
-    let (fault, storage) = interleaving();
-    on_runtime(&storage, CHUNK, |runtime, pickup, gate| {
-        fault.fail(Operation::Publish, 1);
-        let absent = carry(runtime, pickup, gate, order(1));
-        assert_eq!(absent.cycle(), ReceiveCycle::Failed);
-        let attempt = absent.unconfirmed.expect("attempted");
-        assert!(!attempt.recovered(storage.as_ref()).expect("absent"));
+/// Each delivery: the Journey its far end was given it under, and its body.
+type Records = Mutex<Vec<(String, Vec<u8>)>>;
 
-        fault.disconnect_after_publish();
-        let lost = carry(runtime, pickup, gate, order(1));
-        assert_eq!(lost.cycle(), ReceiveCycle::Failed);
-        let attempt = lost.unconfirmed.expect("attempted");
-        assert!(attempt.recovered(storage.as_ref()).expect("committed"));
-        assert_eq!(attempt.journeys.len(), 1);
-        assert_eq!(waiting(runtime), attempt.journeys);
-        assert_eq!(fault.asked_times(Operation::Publish), 2);
-    });
+/// The producer, and the controller it tells once traffic is steady and
+/// hears once two copies are written again.
+struct Producer<'a> {
+    place: &'a Path,
+    records: &'a Arc<Records>,
+    ready: Sender<()>,
+    restored: Receiver<()>,
+    limit: Duration,
 }
 
-pub(super) fn verify(storage: Arc<dyn XmipStorage>, outage: Duration, failover: impl FnOnce()) {
+impl Producer<'_> {
+    /// Drop files until [`WINDOW`] more than were dropped at the recovery are
+    /// delivered: how many, and the longest wait between two deliveries.
+    fn run(self) -> (usize, Duration) {
+        let (mut offered, mut target) = (0, None);
+        let (mut last, mut seen, mut longest) = (Instant::now(), 0, Duration::ZERO);
+        let written = self.place.join("written");
+        loop {
+            let delivered = self.records.locked().len();
+            if delivered > seen {
+                if (seen + 1..=delivered).contains(&WINDOW) {
+                    self.ready.send(()).expect("controller");
+                }
+                longest = longest.max(last.elapsed());
+                (last, seen) = (Instant::now(), delivered);
+            }
+            assert!(
+                last.elapsed() < self.limit,
+                "stalled at {seen} of {offered}"
+            );
+            if target.is_some_and(|target| delivered >= target) {
+                return (offered, longest);
+            }
+            if offered < delivered + AHEAD && target.is_none_or(|target| offered < target) {
+                std::fs::write(&written, format!("order {offered}")).expect("written");
+                let name = self.place.join("in").join(format!("{offered:06}.txt"));
+                std::fs::rename(&written, name).expect("dropped");
+                offered += 1;
+                continue;
+            }
+            match self.restored.recv_timeout(Duration::from_millis(1)) {
+                Ok(()) => target = Some(offered + WINDOW),
+                Err(RecvTimeoutError::Timeout) => (),
+                // The controller spoke its one word and went.
+                Err(RecvTimeoutError::Disconnected) => {
+                    assert!(target.is_some(), "controller stopped");
+                    std::thread::yield_now();
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn verify(storage: &Arc<dyn XmipStorage>, outage: Duration, failover: impl FnOnce()) {
+    let place = directory("sustained");
+    let drop_directory = place.join("in");
+    std::fs::create_dir(&drop_directory).expect("drop directory");
     let (ready, active) = channel();
     let (resume, restored) = channel();
+    let records = Arc::new(Records::default());
     std::thread::scope(|scope| {
-        let load = scope.spawn(move || {
-            let (far, bytes) = FarEnd::answering(taking());
-            let records = Arc::new(std::sync::Mutex::new(Vec::new()));
-            let target = Arc::clone(&records);
-            let far = far.recording(Box::new(move |key, body| {
-                target.locked().push((key.to_string(), body.to_vec()));
-            }));
-            let sending = sender(node(), far, out(|_| {}));
-            let mut accepted = Vec::new();
-            let mut pending = VecDeque::<(usize, Option<AttemptedPublication>)>::new();
-            let mut offered = 0;
-            let limit = STARTED * 2 + outage;
-            let cadence = outage / u32::try_from(WINDOW * 4).expect("sample count");
-            let mut failures = 0;
-            let mut recovered = 0;
-            let mut longest = Duration::ZERO;
-            on_node(
-                &storage,
-                (CHUNK, &onward()),
-                sending,
-                |runtime, pickup, gate| {
-                    dispatching(runtime, |_| {
-                        let mut last = Instant::now();
-                        let mut remaining = None;
-                        loop {
-                            if remaining.is_none() {
-                                match restored.try_recv() {
-                                    Ok(()) => remaining = Some(WINDOW + pending.len()),
-                                    Err(TryRecvError::Disconnected) => panic!("controller stopped"),
-                                    Err(TryRecvError::Empty) => (),
-                                }
-                            }
-                            assert!(last.elapsed() < limit, "stalled Receive");
-                            // Keep new input distinct. Only retry retained orders after
-                            // the controller has proved a two-copy write.
-                            let retry = remaining.is_some().then(|| pending.pop_front()).flatten();
-                            let number = match retry {
-                                Some((number, Some(attempt)))
-                                    if attempt
-                                        .recovered(storage.as_ref())
-                                        .expect("settle the original Publication before retry") =>
-                                {
-                                    let [id] = attempt.journeys.as_slice() else {
-                                        panic!("one recovered Journey")
-                                    };
-                                    eprintln!("order {number} recovered as {id} after lost reply");
-                                    accepted.push((number, *id));
-                                    recovered += 1;
-                                    *remaining.as_mut().expect("after recovery") -= 1;
-                                    continue;
-                                }
-                                Some((number, _)) => number,
-                                None => {
-                                    offered += 1;
-                                    offered - 1
-                                }
-                            };
-                            let index = u32::try_from(number).expect("order number");
-                            let result = carry(runtime, pickup, gate, order(index));
-                            if result.cycle() == ReceiveCycle::Failed {
-                                assert!(
-                                    accepted.len() >= WINDOW && remaining.is_none(),
-                                    "Receive failed outside failover: {:?}",
-                                    result.arrived
-                                );
-                                pending.push_back((number, result.unconfirmed));
-                                failures += 1;
-                                let left = limit.saturating_sub(last.elapsed());
-                                let wait = if outage.is_zero() {
-                                    left
-                                } else {
-                                    cadence.min(left)
-                                };
-                                match restored.recv_timeout(wait) {
-                                    Ok(()) => remaining = Some(WINDOW + pending.len()),
-                                    Err(RecvTimeoutError::Timeout) if !outage.is_zero() => (),
-                                    _ => panic!("controller did not confirm recovery"),
-                                }
-                                continue;
-                            }
-                            assert_eq!(result.cycle(), ReceiveCycle::Completed);
-                            let [item] = result.journeys.as_slice() else {
-                                panic!("one Journey")
-                            };
-                            accepted.push((number, item.journey_id()));
-                            longest = longest.max(last.elapsed());
-                            last = Instant::now();
-                            if accepted.len() == WINDOW {
-                                ready.send(()).expect("controller");
-                            }
-                            if let Some(left) = &mut remaining {
-                                *left -= 1;
-                                if *left == 0 {
-                                    break;
-                                }
-                            }
-                        }
-                        assert!(pending.is_empty());
-                        assert_eq!(accepted.len(), offered);
-                        if outage.is_zero() {
-                            assert!(failures <= 1, "retried before Storage recovery");
-                        } else if outage > STARTED {
-                            assert!(failures > 1, "no sustained input during outage");
-                        }
-                        eprintln!(
-                            "{} acknowledged, {recovered} recovered after lost reply, \
-                             {} Receive retries, longest gap {longest:?}",
-                            accepted.len() - recovered,
-                            failures - recovered
-                        );
-                        let drain = Instant::now();
-                        loop {
-                            let pending = waiting(runtime);
-                            if pending.is_empty() {
-                                break;
-                            }
-                            if drain.elapsed() > STARTED / 3 {
-                                eprintln!(
-                                    "{} receipts, {} waiting",
-                                    bytes.locked().len(),
-                                    pending.len()
-                                );
-                                for id in pending.iter().take(4) {
-                                    let item = journey(storage.as_ref(), *id);
-                                    eprintln!(
-                                        "{id} {:?} {:?}",
-                                        item.state,
-                                        accepted.iter().find(|(_, v)| v == id)
-                                    );
-                                }
-                                panic!("Send queue did not drain");
-                            }
-                            std::thread::sleep(STARTED / 1000);
-                        }
-                    });
-                    assert_eq!(waiting(runtime), [] as [xcore::JourneyId; 0]);
-                },
-            );
-            let mut expected = Vec::new();
-            accepted.sort_unstable_by_key(|(number, _)| *number);
-            for (index, (number, id)) in accepted.iter().enumerate() {
-                assert_eq!(*number, index, "missing or repeated source order");
-                let item = journey(storage.as_ref(), *id);
-                assert_eq!(item.state, JourneyState::Completed);
-                assert_eq!(item.send_port.as_deref(), Some("Out"));
-                expected.push((id.to_string(), format!("order {index}").into_bytes()));
-            }
-            let mut actual = records.locked();
-            actual.sort_unstable();
-            expected.sort_unstable();
-            assert!(
-                expected.windows(2).all(|pair| pair[0].0 != pair[1].0),
-                "reused Journey ID"
-            );
-            let attempts = actual.len();
-            let repeats = actual.windows(2).filter(|pair| pair[0] == pair[1]).count();
-            let extra = actual
-                .iter()
-                .filter(|row| expected.binary_search(row).is_err())
-                .count();
-            let lost = expected
-                .iter()
-                .filter(|row| actual.binary_search(row).is_err())
-                .count();
-            eprintln!(
-                "{attempts} sends, {repeats} repeat keys, {extra} unexpected, {lost} missing"
-            );
-            assert_eq!(lost, 0, "missing acknowledged Journeys");
-            assert_eq!(extra, 0, "unexpected Journey or payload");
-            assert_eq!(repeats, 0, "confirmed Stream sent again");
-            assert_eq!(*actual, expected);
-            eprintln!("{} receipts reconciled", accepted.len());
-        });
+        let producer = Producer {
+            place: &place,
+            records: &records,
+            ready,
+            restored,
+            limit: STARTED * 2 + outage,
+        };
+        let load = scope.spawn(|| served(storage, &drop_directory, producer));
         active.recv_timeout(STARTED).expect("sustained input");
         failover();
         resume.send(()).expect("producer");
-        load.join().expect("traffic");
+        let (offered, failures) = load.join().expect("traffic");
+        if outage > STARTED {
+            assert!(failures > 1, "no sustained input during outage");
+        }
+        reconciled(storage.as_ref(), &records.locked(), offered);
     });
+}
+
+/// The Receive Location over `place` and the send step running while
+/// `producer` does: how many files it dropped, and how many receives failed.
+fn served(storage: &Arc<dyn XmipStorage>, place: &Path, producer: Producer<'_>) -> (usize, usize) {
+    let (far, _) = FarEnd::answering(taking());
+    let records = Arc::clone(producer.records);
+    let far = far.recording(Box::new(move |key, body| {
+        records.locked().push((key.to_string(), body.to_vec()));
+    }));
+    let sending = sender(node(), far, out(|_| {}));
+    let (failures, stopping) = (AtomicUsize::new(0), Stopping::default());
+    on_node(
+        storage,
+        (CHUNK, &onward()),
+        sending,
+        |runtime, pickup, gate| {
+            let transport = Box::new(dropped_in(place, storage, 1));
+            let location = location("file:///in", transport, gate);
+            dispatching(runtime, |_| {
+                std::thread::scope(|scope| {
+                    let serving = scope.spawn(|| {
+                        std::thread::scope(|pool| {
+                            location.serve(pool, runtime, pickup, &stopping, |carried| {
+                                if carried.cycle() == ReceiveCycle::Failed {
+                                    failures.fetch_add(1, Ordering::Relaxed);
+                                }
+                            })
+                        })
+                    });
+                    let stop = Stop::of(&stopping);
+                    let (offered, longest) = producer.run();
+                    until(|| waiting(runtime).is_empty(), "the Send queue drained");
+                    until(|| names(place).is_empty(), "every claim settled");
+                    drop(stop);
+                    serving.join().expect("served").expect("never stopped");
+                    let failures = failures.load(Ordering::Relaxed);
+                    eprintln!(
+                        "{offered} files, {failures} failed receives, longest gap {longest:?}"
+                    );
+                    (offered, failures)
+                })
+            })
+            .0
+        },
+    )
+}
+
+/// Every file delivered once, under one Journey, which completed.
+fn reconciled(storage: &dyn XmipStorage, records: &[(String, Vec<u8>)], offered: usize) {
+    let mut delivered = BTreeMap::<&[u8], Vec<&str>>::new();
+    for (key, body) in records {
+        delivered.entry(body).or_default().push(key);
+        let item = journey(storage, key.parse().expect("a Journey ID"));
+        assert_eq!(item.state, JourneyState::Completed);
+        assert_eq!(item.send_port.as_deref(), Some("Out"));
+    }
+    for index in 0..offered {
+        let body = format!("order {index}").into_bytes();
+        let keys = delivered.remove(body.as_slice()).unwrap_or_default();
+        assert_eq!(keys.len(), 1, "order {index} delivered under {keys:?}");
+    }
+    assert!(delivered.is_empty(), "unexpected payloads: {delivered:?}");
 }

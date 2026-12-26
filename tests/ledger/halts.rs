@@ -1,32 +1,81 @@
-//! Xmip Storage that stops a receive at its Publication, so a kill lands
-//! after the Stream's chunks and before anything of the Publication.
+//! Xmip Storage that stops a receive at one place, so a kill lands there:
+//! at its Publication, after the Stream's chunks and before anything of the
+//! Publication; or at the release of its children, after the seal decided
+//! that a streamed Debatch is delivered and before any child is published.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use persist::PersistError;
 use persist::storage::{
-    ActOutcome, ActRecord, AdministrationKind, AdministrationRecord, AuditEntry, Claim, DeadEntry,
-    DeadQueue, DuePart, DueQueue, Durable, FailedQueue, HandOn, Head, HeldQueue, JourneyRecord,
-    KeptAudit, MessageRecord, Moved, Position, Publication, Query, Replay, Replayed, StreamChunk,
-    StreamRecord, Waiter, XmipStorage,
+    ActOutcome, ActRecord, AdministrationKind, AdministrationRecord, AdministrationStorage,
+    AuditEntry, Claim, DeadEntry, DeadQueue, DuePart, DueQueue, Durable, FailedQueue, HandOn, Head,
+    HeldQueue, JourneyRecord, KeptAudit, MessageRecord, Moved, Position, Publication, Query,
+    Replay, Replayed, StreamChunk, StreamRecord, Waiter, XmipStorage,
 };
 use xcore::{AuditId, JourneyId, MessageId, StreamId};
 
 use super::child_process::held_until_killed;
 use super::say;
 
-/// Xmip Storage that lets every Stream chunk through and halts the receive
-/// at its Publication, before anything of it is written, until the process
-/// is killed.
-struct HaltsAtPublication(Arc<dyn XmipStorage>);
-
-/// `storage` halting every receive at its Publication.
-pub(crate) fn halting(storage: Arc<dyn XmipStorage>) -> Arc<dyn XmipStorage> {
-    Arc::new(HaltsAtPublication(storage))
+/// Where [`halting`] stops a receive.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum At {
+    /// Before anything of its Publication is written.
+    Publication,
+    /// Once its children are sealed, before the first is released.
+    Release,
 }
 
-impl XmipStorage for HaltsAtPublication {
+/// Xmip Storage that lets every Stream chunk through and halts the receive
+/// at one place, until the process is killed.
+struct Halts(Arc<dyn XmipStorage>, At);
+
+/// `storage` halting every receive at `at`.
+pub(crate) fn halting(storage: Arc<dyn XmipStorage>, at: At) -> Arc<dyn XmipStorage> {
+    Arc::new(Halts(storage, at))
+}
+
+impl XmipStorage for Halts {
+    fn prepare_chunk(
+        &self,
+        piece: StreamChunk,
+        end: Option<StreamRecord>,
+    ) -> Result<(), PersistError> {
+        self.0.prepare_chunk(piece, end)
+    }
+
+    fn prepare_child(
+        &self,
+        parent: MessageId,
+        index: u64,
+        child: Publication,
+        chunk: StreamChunk,
+    ) -> Result<(), PersistError> {
+        self.0.prepare_child(parent, index, child, chunk)
+    }
+
+    fn renew_records(&self, parent: MessageId) -> Result<(), PersistError> {
+        self.0.renew_records(parent)
+    }
+
+    fn discard_record(&self, parent: MessageId, stream: StreamId) -> Result<(), PersistError> {
+        self.0.discard_record(parent, stream)
+    }
+
+    fn has_publication(&self, message: MessageId) -> Result<bool, PersistError> {
+        self.0.has_publication(message)
+    }
+
+    fn seal_children(&self, parent: MessageId, count: u64) -> Result<(), PersistError> {
+        self.0.seal_children(parent, count)
+    }
+
+    fn release_through(&self, _parent: MessageId) -> Result<bool, PersistError> {
+        say("sealed");
+        held_until_killed()
+    }
+
     fn receive_input(&self, input: persist::storage::ReceiveInput) -> Result<bool, PersistError> {
         let at = match &input {
             persist::storage::ReceiveInput::Append(chunk, ..) => Some((chunk.stream, chunk.index)),
@@ -41,11 +90,14 @@ impl XmipStorage for HaltsAtPublication {
 
     fn publish_source(
         &self,
-        _source: Option<[u8; 32]>,
-        _digest: [u8; 32],
-        _input: Option<persist::storage::ReceiveStreams>,
+        source: Option<[u8; 32]>,
+        digest: [u8; 32],
+        input: Option<persist::storage::ReceiveStreams>,
         publication: persist::storage::SourceWrite,
     ) -> Result<(Option<Vec<Claim>>, Durable), PersistError> {
+        if self.1 == At::Release {
+            return self.0.publish_source(source, digest, input, publication);
+        }
         let persist::storage::SourceWrite::One(one) = publication else {
             return Err(PersistError::Failed {
                 reason: "expected a single Message".into(),
@@ -84,6 +136,9 @@ impl XmipStorage for HaltsAtPublication {
     }
 
     fn publish(&self, publication: Publication) -> Result<(Vec<Claim>, Durable), PersistError> {
+        if self.1 == At::Release {
+            return self.0.publish(publication);
+        }
         say(&format!("halting {}", publication.message.message.value()));
         held_until_killed()
     }
@@ -234,6 +289,23 @@ impl XmipStorage for HaltsAtPublication {
         self.0.read_kept_audit_chunk(id, stream, index)
     }
 
+    fn write_crossings(
+        &self,
+        crossings: &[persist::storage::CrossingRecord],
+    ) -> Result<(), PersistError> {
+        self.0.write_crossings(crossings)
+    }
+
+    fn read_crossings(&self) -> Result<Vec<persist::storage::CrossingRecord>, PersistError> {
+        self.0.read_crossings()
+    }
+
+    fn query(&self, query: &Query) -> Result<Vec<u128>, PersistError> {
+        self.0.query(query)
+    }
+}
+
+impl AdministrationStorage for Halts {
     fn write_administration(&self, record: &AdministrationRecord) -> Result<(), PersistError> {
         self.0.write_administration(record)
     }
@@ -277,17 +349,6 @@ impl XmipStorage for HaltsAtPublication {
         self.0.read_members()
     }
 
-    fn write_crossings(
-        &self,
-        crossings: &[persist::storage::CrossingRecord],
-    ) -> Result<(), PersistError> {
-        self.0.write_crossings(crossings)
-    }
-
-    fn read_crossings(&self) -> Result<Vec<persist::storage::CrossingRecord>, PersistError> {
-        self.0.read_crossings()
-    }
-
     fn ask_act(&self, act: &ActRecord) -> Result<ActRecord, PersistError> {
         self.0.ask_act(act)
     }
@@ -307,9 +368,5 @@ impl XmipStorage for HaltsAtPublication {
         open: bool,
     ) -> Result<Vec<ActRecord>, PersistError> {
         self.0.read_acts(node, page, open)
-    }
-
-    fn query(&self, query: &Query) -> Result<Vec<u128>, PersistError> {
-        self.0.query(query)
     }
 }

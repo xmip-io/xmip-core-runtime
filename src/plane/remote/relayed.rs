@@ -23,7 +23,7 @@ use crate::plane::call::UNVOUCH;
 use crate::plane::held;
 #[cfg(feature = "node")]
 use crate::plane::held::Proof;
-use crate::plane::remote::Remote;
+use crate::plane::remote::{Remote, Unanswered};
 use crate::plane::role::{Role, admitted};
 use crate::plane::shared::Shared;
 #[cfg(feature = "node")]
@@ -48,15 +48,15 @@ impl Remote {
         held: u64,
         method: &str,
         message: &Value,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, Unanswered> {
         if held == 0 {
-            return self.asked(method, message);
+            return self.asked_for(method, message, None);
         }
         let Some(proof) = held::proof(held) else {
             return Ok(nobody(method, &no_one()));
         };
         if proof.leaf().is_none() {
-            return self.asked(method, message);
+            return self.asked_for(method, message, None);
         }
         let at = key(&self.shared);
         let Some(node) = proof.vouched_at(at) else {
@@ -146,7 +146,7 @@ fn vouched_by(proof: &Proof, shared: &Arc<Shared>, message: &Value) {
             }
             None => proof.refused(at, said(&answer).to_string()),
         },
-        Err((_, why)) => proof.refused(at, why),
+        Err(unanswered) => proof.refused(at, unanswered.to_string()),
     }
 }
 
@@ -166,10 +166,7 @@ fn unvouch(shared: &Weak<Shared>, node: u64) {
         .name("xmip-operate-unvouch".to_string())
         .spawn(move || {
             let unvouched = shared.called(UNVOUCH, &json!({ "caller": node }), None);
-            told(
-                unvouched.map_err(|(_, why)| why),
-                "a node told a caller it vouched for is let go",
-            );
+            told(unvouched, "a node told a caller it vouched for is let go");
         });
     told(spawned, "a node's telling of a caller let go did not start");
 }

@@ -30,7 +30,6 @@
 //! the [`Presentation`] the departure records and every surface shows.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use authenticate::present::Presenters;
@@ -38,53 +37,13 @@ use configure::presenting::{Holder, OWN, Presents};
 use configure::{ConfiguredLocation, PartyConfiguration};
 use send::SendLevel;
 use transport::{Form, Frame, Presented, Presenting, Secured};
-use xcore::{Failure, Mechanism, Purpose, Secret, SecretKind, SecretName, Secrets};
+use xcore::{Mechanism, Purpose, SecretName, Secrets};
 
 use crate::execution_tree::ExecutionTree;
 
-/// Xmip's own certificate: the node's `[operate]` certificate chain and its
-/// key, read from their files as each connection is made, so a certificate
-/// renewed in place reaches the next connection.
-#[derive(Debug)]
-pub struct OwnCertificate {
-    certificate: PathBuf,
-    key: PathBuf,
-}
+mod own_certificate;
 
-impl OwnCertificate {
-    /// The `[operate]` certificate and key the configuration at `base`'s
-    /// document names; none where it names no pair.
-    #[must_use]
-    pub fn configured(
-        operate: Option<&configure::OperateConfiguration>,
-        base: &Path,
-    ) -> Option<Self> {
-        let operate = operate?;
-        Some(Self {
-            certificate: base.join(operate.certificate.as_deref()?),
-            key: base.join(operate.key.as_deref()?),
-        })
-    }
-}
-
-impl Secrets for OwnCertificate {
-    fn secret(&self, name: &SecretName) -> Result<Option<Secret>, Failure> {
-        let read = |path: &Path| {
-            std::fs::read(path).map_err(|failed| {
-                Failure::retryable(format!(
-                    "Xmip's own certificate, [operate], could not be read from {}: {failed}",
-                    path.display()
-                ))
-            })
-        };
-        let mut pem = read(&self.certificate)?;
-        pem.push(b'\n');
-        pem.extend(read(&self.key)?);
-        Secret::new(name.clone(), SecretKind::Certificate, pem)
-            .map(Some)
-            .map_err(Failure::permanent)
-    }
-}
+pub use own_certificate::OwnCertificate;
 
 /// One identity handed to a technology, as it is recorded and shown: never
 /// its secret, only the secret's name.

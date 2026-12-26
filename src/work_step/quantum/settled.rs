@@ -41,11 +41,18 @@ pub(super) fn settled(
         // What it waits on, waited on: its queue read the moment any node
         // moves one (open problem 46, 2026-11-12).
         Turned::Waits { on, .. } if !on.is_empty() => step.wait_on(on, at, Some(queued)),
+        // Its claim is given back, its place here is not: the room is waited
+        // for as a carry waits for its own, one thread a Message.
+        Turned::NoRoom { needs, .. } => runtime.budget.batches.wait_for(*needs),
         _ => {}
     }
     step.took(at, queued, &turned);
     let done = matches!(turned, Turned::Done);
     owning.ended(done);
+    if matches!(turned, Turned::NoRoom { .. }) {
+        step.lock().readings[at].again_now(queued.journey);
+        step.wake.notify_all();
+    }
     // A turn may have ended what a Stream held a sequence for: what waits
     // behind it in either step may go on now.
     if done {
@@ -68,7 +75,7 @@ impl WorkStep {
         let taken = match turned {
             Turned::Done | Turned::Gone | Turned::Failed(_) => Some(TakenUp::Gone),
             Turned::Waits { on, .. } if behind_a_kept_head(on) => Some(TakenUp::Back),
-            Turned::Waits { .. } | Turned::Unwritten(_) => None,
+            Turned::Waits { .. } | Turned::NoRoom { .. } | Turned::Unwritten(_) => None,
         };
         match taken {
             Some(_) if queued.places.is_empty() => {}

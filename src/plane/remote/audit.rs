@@ -12,6 +12,7 @@ impl Remote {
     /// The node's refusal or why it did not answer.
     pub fn audit(&self, caller: u64, query: &[(String, String)]) -> Result<Value, String> {
         self.relayed(caller, AUDIT, &json!({ "query": query }))
+            .map_err(|unanswered| unanswered.to_string())
     }
 }
 

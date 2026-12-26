@@ -79,6 +79,7 @@ mod tests {
             suspension_grace: Duration::from_secs(3),
             ..Tuning::default()
         };
+        let scope = configure::fixture::test_cluster().node_scope(0);
         let check = |now, pending| {
             let mut due = Overdue::new(now, &tuning);
             if pending {
@@ -90,7 +91,7 @@ mod tests {
                 due.process("Approval", 1);
             }
             let mut snapshot = Snapshot::new();
-            due.publish(&mut snapshot, "xmip:///example/node/test", now);
+            due.publish(&mut snapshot, &scope, now);
             snapshot.health_records().count()
         };
         assert_eq!(check(2_000_000_000, true), 0);

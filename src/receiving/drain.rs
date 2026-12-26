@@ -28,15 +28,17 @@
 //! that early closed them away unreceived, the node saying *received 0*
 //! (open problem 84).
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use schedule::pace::Ended;
+use xcore::Clock;
+use xcore::clock::nanos;
 
 use crate::stopping::Stopping;
 
 /// One Location's drain: whether it is one that drains, and once the stop
 /// is raised, until when and whether a receive has found nothing.
-pub(super) struct Drain {
+pub(super) struct Drain<'a> {
     /// The receive waits for what arrives: a polled far end keeps it.
     waits: bool,
     /// Whether the far end of an arrival handed over let go of it: `None`
@@ -46,20 +48,23 @@ pub(super) struct Drain {
     bound: Duration,
     /// When the drain ends at the latest, from the first receive asked
     /// after the stop.
-    until: Option<Instant>,
+    until: Option<i128>,
     /// A receive asked after the stop found nothing, or failed.
     quiet: bool,
+    clock: &'a dyn Clock,
 }
 
-impl Drain {
-    /// The drain of a Location whose receive `waits`, bounded by `bound`.
-    pub(super) const fn new(waits: bool, bound: Duration) -> Self {
+impl<'a> Drain<'a> {
+    /// The drain of a Location whose receive `waits`, bounded by `bound` on
+    /// `clock`.
+    pub(super) const fn new(waits: bool, bound: Duration, clock: &'a dyn Clock) -> Self {
         Self {
             waits,
             let_go: None,
             bound,
             until: None,
             quiet: false,
+            clock,
         }
     }
 
@@ -73,10 +78,11 @@ impl Drain {
         if !self.waits || self.let_go == Some(false) || self.quiet {
             return false;
         }
+        let now = self.clock.monotonic_nanos();
         let until = *self
             .until
-            .get_or_insert_with(|| Instant::now() + self.bound);
-        Instant::now() < until
+            .get_or_insert_with(|| now.saturating_add(nanos(self.bound)));
+        now < until
     }
 
     /// A receive handed over `arrivals`, `let_go` where any's far end let
@@ -97,6 +103,8 @@ impl Drain {
 #[cfg(test)]
 mod tests {
     use schedule::pace::RECEIVE_DRAIN;
+    use xcore::SystemClock;
+    use xcore::clock::Stepped;
 
     use super::*;
 
@@ -108,22 +116,25 @@ mod tests {
 
     #[test]
     fn until_the_stop_every_location_asks() {
-        let mut drain = Drain::new(false, RECEIVE_DRAIN);
+        let mut drain = Drain::new(false, RECEIVE_DRAIN, &SystemClock);
         assert!(drain.asks(&Stopping::default()));
     }
 
     #[test]
     fn after_the_stop_a_waiting_location_drains_unless_its_far_end_keeps_what_it_handed_over() {
         let stopping = stopped();
-        assert!(!Drain::new(false, RECEIVE_DRAIN).asks(&stopping), "polled");
         assert!(
-            Drain::new(true, RECEIVE_DRAIN).asks(&stopping),
+            !Drain::new(false, RECEIVE_DRAIN, &SystemClock).asks(&stopping),
+            "polled"
+        );
+        assert!(
+            Drain::new(true, RECEIVE_DRAIN, &SystemClock).asks(&stopping),
             "nothing handed over yet: callers queued before its first receive"
         );
-        let mut polled = Drain::new(false, RECEIVE_DRAIN);
+        let mut polled = Drain::new(false, RECEIVE_DRAIN, &SystemClock);
         polled.handed(true);
         assert!(!polled.asks(&stopping));
-        let mut drain = Drain::new(true, RECEIVE_DRAIN);
+        let mut drain = Drain::new(true, RECEIVE_DRAIN, &SystemClock);
         drain.handed(false);
         assert!(!drain.asks(&stopping), "a far end that is told keeps it");
         drain.handed(true);
@@ -134,7 +145,7 @@ mod tests {
     fn a_drain_ends_at_the_first_receive_that_finds_nothing() {
         let stopping = stopped();
         for ended in [Ended::Nothing, Ended::Mendable] {
-            let mut drain = Drain::new(true, RECEIVE_DRAIN);
+            let mut drain = Drain::new(true, RECEIVE_DRAIN, &SystemClock);
             drain.handed(true);
             assert!(drain.asks(&stopping));
             drain.received(Ended::Found);
@@ -146,7 +157,7 @@ mod tests {
 
     #[test]
     fn what_a_receive_under_way_at_the_stop_found_does_not_end_the_drain() {
-        let mut drain = Drain::new(true, RECEIVE_DRAIN);
+        let mut drain = Drain::new(true, RECEIVE_DRAIN, &SystemClock);
         drain.handed(true);
         drain.received(Ended::Nothing);
         assert!(drain.asks(&stopped()), "the backlog may have filled since");
@@ -155,13 +166,15 @@ mod tests {
     #[test]
     fn a_drain_ends_at_its_bound_whatever_keeps_arriving() {
         let stopping = stopped();
-        let mut drain = Drain::new(true, Duration::from_millis(1));
+        let clock = Stepped::default();
+        let mut drain = Drain::new(true, RECEIVE_DRAIN, &clock);
         drain.handed(true);
         assert!(drain.asks(&stopping));
-        let began = Instant::now();
-        while drain.asks(&stopping) {
-            drain.received(Ended::Found);
-        }
-        assert!(began.elapsed() < Duration::from_secs(1));
+        clock.pass(RECEIVE_DRAIN.saturating_sub(Duration::from_nanos(1)));
+        drain.received(Ended::Found);
+        assert!(drain.asks(&stopping), "until its bound");
+        clock.pass(Duration::from_nanos(1));
+        drain.received(Ended::Found);
+        assert!(!drain.asks(&stopping));
     }
 }

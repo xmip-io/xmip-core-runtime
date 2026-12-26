@@ -1,6 +1,7 @@
 //! A dead writer, with an independent witness on the authenticated Storage plane.
 mod observer;
 mod partition;
+pub(super) mod sealed;
 
 use observer::Witness;
 
@@ -141,7 +142,7 @@ fn exercise(remote: Option<usize>, loss: Loss) {
             .map_or(default_outage, |value| {
                 Duration::from_secs(value.parse().expect("outage seconds"))
             });
-        super::sustained::verify(pair.connect(), outage, || {
+        super::sustained::verify(&pair.connect(), outage, || {
             failover(&mut pair, remote, (failed, loss), &mut witness, outage);
         });
     }

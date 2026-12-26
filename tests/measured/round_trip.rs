@@ -6,6 +6,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use transport::socket::accept_tcp;
 use xcore::latency::PlainWake;
 use xmip_core_runtime::fixture::Authority;
 
@@ -69,7 +70,7 @@ fn warm_connections_beside_a_thread_wake() {
     let address = listener.local_addr().expect("address");
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            let accept = || bounded(listener.accept().expect("accepted").0);
+            let accept = || bounded(accept_tcp(&listener, Some(PATIENCE)).expect("accepted").0);
             echo(accept());
             echo(tls::server(accept(), host).expect("server"));
         });

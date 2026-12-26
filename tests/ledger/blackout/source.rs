@@ -15,7 +15,11 @@ fn row(queue: &SqliteTransport) -> (receive::ReceivedStream, [u8; 32], Acknowled
     let mut pending = queue.receive().expect("query");
     assert_eq!(pending.len(), 1);
     let row = pending.remove(0);
-    let key = row.source_record().expect("stable row identity");
+    // This test deletes no row, so here a row's name is a durable record, as
+    // a broker's own sequence number is; a Location's table promises none.
+    let name = row.origin_uri.clone();
+    let row = row.with_record(&["queue", &name]);
+    let key = row.source_record().expect("a record");
     let (origin, body, ack) = row.into_parts();
     (receive::ReceivedStream::new(body, origin), key, ack)
 }
@@ -164,6 +168,7 @@ fn ordered_checkpoint_and_journey_survive_both_storage_processes_dying() {
     let input = ReceiveStreams {
         original: stream,
         converted: None,
+        received: None,
         checkpoint: Some(Box::new((scope, "1000-12".into()))),
     };
     let (claims, _) = storage

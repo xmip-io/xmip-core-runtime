@@ -1,5 +1,6 @@
 //! Worker preference, fencing and recovery after a Storage interruption.
 use super::*;
+use persist::storage::AdministrationStorage;
 
 fn ranked(place: usize) -> Arc<preference::Preference> {
     use std::fmt::Write as _;

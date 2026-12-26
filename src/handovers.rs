@@ -50,12 +50,16 @@ mod tests {
 
     #[test]
     fn only_a_first_remote_consumption_in_this_cluster_counts() {
-        let tally = Handovers::new("xmip:///shop", "xmip:///shop/node/out");
-        tally.accept(Some("xmip:///other/node/in".into()), 17);
-        tally.accept(Some("xmip:///shop/node/out".into()), 23);
+        let cluster = configure::fixture::test_cluster();
+        let (own, publisher) = (cluster.node_scope(0), cluster.node_scope(1));
+        let elsewhere = publisher.replacen(&cluster.name, &cluster.other(), 1);
+        let tally = Handovers::new(&cluster.scope(), &own);
+        tally.accept(Some(elsewhere), 17);
+        tally.accept(Some(own), 23);
         tally.accept(None, 29);
-        tally.accept(Some("xmip:///shop/node/in".into()), 3);
-        tally.accept(Some("xmip:///shop/node/in".into()), 8);
-        assert_eq!(tally.snapshot(), Counts::from([("in".into(), (2, 11))]));
+        tally.accept(Some(publisher.clone()), 3);
+        tally.accept(Some(publisher), 8);
+        let counted = Counts::from([(cluster.node(1).name.clone(), (2, 11))]);
+        assert_eq!(tally.snapshot(), counted);
     }
 }

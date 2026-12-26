@@ -108,11 +108,18 @@ impl Write for Stream {
 ///
 /// # Errors
 ///
-/// No pipe there, or none free within `patience`, in words.
+/// No pipe there, none free within `patience`, or one whose owner is neither
+/// this account, the system, the administrators nor the account the node is
+/// installed under, in words. A node's endpoint is named as its service is,
+/// `xmip-<node>`, so the pipe's own name is the service asked for; one
+/// `[operate] local` names otherwise has no service to be known by.
 pub(crate) fn connect(path: &Path, patience: Duration) -> Result<Stream, String> {
+    let service = path
+        .file_name()
+        .map_or_default(|name| name.to_string_lossy().into_owned());
     net::pipe::connect(path, Some(patience))
         .and_then(|pipe| {
-            pipe.verify_operations_owner()?;
+            pipe.verify_operations_owner(&service)?;
             Ok(Stream(pipe))
         })
         .map_err(|error| format!("{}: {error}", path.display()))

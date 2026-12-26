@@ -2,22 +2,20 @@
 //! both the caller's result and the bytes delivered, then read Xmip Audit.
 
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpStream;
 
 use audit_file::FileSink;
 use file::temporary::Folder;
 use net::fixture::unheld;
 use tcp::TcpTransport;
+use transport::LOOPBACK_TIMEOUT;
+use transport::socket::connect_tcp;
 use xaudit::program_audit::ProgramAudit;
 use xmip_core_runtime::fixture::started;
 
 use super::node::{linked, node, path_text, written};
 
 fn post(address: &str, headers: &str, body: &[u8]) -> u16 {
-    let mut client = TcpStream::connect(address).expect("connect");
-    client
-        .set_read_timeout(Some(transport::LOOPBACK_TIMEOUT))
-        .expect("timeout");
+    let mut client = connect_tcp(address, Some(LOOPBACK_TIMEOUT)).expect("connect");
     let length = body.len();
     write!(
         client,

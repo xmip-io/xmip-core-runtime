@@ -2,12 +2,15 @@
 //! identity. Exercise process loss and network faults without orderly handover.
 mod disturbance;
 pub(super) mod mixed;
+mod pair;
 pub(super) mod physical;
 mod source;
 pub(super) use source::{partial, record};
 mod reconcile;
 mod sustained;
 mod witnessed;
+use pair::{Pair, configure};
+pub(super) use witnessed::sealed::receive as sealed;
 
 use persist::Engine;
 use persist::storage::standby::Timings;
@@ -131,105 +134,6 @@ pub(super) fn storage(place: &Path, limit: Option<usize>, elapsed: i64) {
         }
         assert_eq!(command, "status");
         say(&witnessed::status(&node));
-    }
-}
-
-fn configure(child: &mut ChildProcess, listed: &[String], authority: &Authority, name: &str) {
-    child.send(&listed.join(" "));
-    let (cert, key, ca) = authority.pem(name);
-    for pem in [cert, key, ca] {
-        child.send(&pem.replace('\n', "|"));
-    }
-}
-
-struct Pair<'a> {
-    root: &'a Path,
-    authority: Authority,
-    listed: [String; 2],
-    stores: [ChildProcess; 2],
-}
-
-impl<'a> Pair<'a> {
-    fn open(root: &'a Path) -> Self {
-        Self::from_disks(root, [0, 1])
-    }
-
-    fn from_disks(root: &'a Path, disks: [usize; 2]) -> Self {
-        Self::configured(root, disks, Authority::new(), None)
-    }
-
-    fn configured(
-        root: &'a Path,
-        disks: [usize; 2],
-        authority: Authority,
-        witness: Option<String>,
-    ) -> Self {
-        Self::start_stores(root, disks, authority, witness, "blackout-store")
-    }
-
-    fn start_stores(
-        root: &'a Path,
-        disks: [usize; 2],
-        authority: Authority,
-        witness: Option<String>,
-        task: &str,
-    ) -> Self {
-        let mut stores = disks.map(|i| ChildProcess::start(task, &root.join(i.to_string())));
-        let listed = stores.each_mut().map(|child| {
-            child.send("127.0.0.1:0");
-            child.heard("bound ", STARTED)
-        });
-        let mut endpoints = listed.to_vec();
-        endpoints.extend(witness);
-        for child in &mut stores {
-            configure(child, &endpoints, &authority, "storage");
-        }
-        Self {
-            root,
-            authority,
-            listed,
-            stores,
-        }
-    }
-
-    fn settled(&mut self) -> usize {
-        let deadline = Instant::now() + STARTED;
-        loop {
-            let (primary, synced) = self.observe();
-            if let Some(index) = primary
-                && synced
-            {
-                return index;
-            }
-            assert!(Instant::now() < deadline, "no common confirmed position");
-            std::thread::sleep(timings().beat);
-        }
-    }
-
-    fn restart(&mut self, index: usize) {
-        let mut next = ChildProcess::start("blackout-store", &self.root.join(index.to_string()));
-        std::mem::swap(&mut self.stores[index], &mut next);
-        next.killed();
-        let child = &mut self.stores[index];
-        child.send(&self.listed[index]);
-        assert_eq!(child.heard("bound ", STARTED), self.listed[index]);
-        configure(child, &self.listed, &self.authority, "storage");
-    }
-
-    fn spawn(&self, task: &str) -> ChildProcess {
-        let mut worker = ChildProcess::start(task, self.root);
-        configure(&mut worker, &self.listed, &self.authority, "node");
-        worker
-    }
-
-    fn connect(&self) -> Arc<dyn XmipStorage> {
-        client(&self.listed, &self.authority.identity("node"))
-    }
-
-    fn blackout(self) {
-        for child in self.stores {
-            child.killed();
-        }
     }
 }
 

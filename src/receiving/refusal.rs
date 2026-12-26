@@ -16,7 +16,8 @@
 use std::collections::BTreeMap;
 
 use identify::Presented;
-use transport::{Refusal, Turned, TurnedAway, Verdict, arrival_identity};
+use transport::turned::{Turned, TurnedAway, Unclaimed};
+use transport::{Refusal, Verdict, arrival_identity};
 use xcore::told::told;
 use xcore::{ExecutionPhase, Layer, Severity};
 
@@ -115,7 +116,8 @@ impl Receiving {
 
     /// Audit each caller its transport turned away since the last receive,
     /// as a refusal of that caller: the Location, the address it called
-    /// from and why, and how many more there were past those kept
+    /// from and why; each artifact it left where it lies because nothing can
+    /// claim it there, by its name; and how many more there were past those kept
     /// (`transport::turned`). The Location went on serving the others.
     pub(super) fn audit_turned_away(&self, turned: Turned) {
         let Some(audit) = &self.audit else {
@@ -146,9 +148,17 @@ impl Receiving {
             );
             refused(&said, at(Some(arrival_identity::peer(peer))));
         }
+        for Unclaimed { name, why } in turned.artifacts {
+            let said = format!(
+                "the Receive Location '{location}' left '{name}' where it lies: {}",
+                why.message
+            );
+            let named = (context::property::FILE_NAME.to_string(), name);
+            refused(&said, at(Some(named)));
+        }
         if turned.beyond > 0 {
             let said = format!(
-                "the Receive Location '{location}' turned away {} more callers",
+                "the Receive Location '{location}' turned away {} more",
                 turned.beyond
             );
             refused(&said, at(None));

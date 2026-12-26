@@ -18,8 +18,10 @@
 //! a child says — and the child itself; `child_process.rs` a child started,
 //! heard and killed, ended on every path its test takes, a panic and the
 //! test program's own end among them;
-//! `receive_cycle.rs` the receive a child runs; `halts_at_publication.rs`
-//! the Xmip Storage that stops a receive at its Publication; `killed.rs`
+//! `receive_cycle.rs` the receive a child runs; `halts.rs`
+//! the Xmip Storage that stops a receive at its Publication, or a streamed
+//! Debatch at its release; `sealed_debatch.rs` one killed there, its children
+//! delivered once by whoever opens its Storage; `killed.rs`
 //! the two kill tests, and what they read back; `unsynced.rs` a receive
 //! killed between its Publication's answer and its sync, and exactly what
 //! the Ledger holds after; `bounded.rs` a Stream far
@@ -62,6 +64,8 @@
 //! node's byte budget; `roomed.rs` receives taking no more than their pool
 //! and the node have room for, and the bytes carries hold within the node's
 //! budget; `sending.rs` the test node that sends they run, and its far end;
+//! `file_claims.rs` a dropped file whose Publication's reply was lost, its
+//! claim settled by the Ledger's word and never given back on a guess;
 //! `untold.rs` a far end that could not be told, audited once per reason;
 //! `turned_away.rs` a caller past a bound turned away and audited while its
 //! Location serves the next, and a listener that cannot bind stopping it;
@@ -83,7 +87,8 @@
 //! in its sequence's order;
 //! `work_turning.rs` the flows and units they record, hold or panic with,
 //! the node whose Work pool they count, and its step dispatching;
-//! `work_debatch.rs` its Debatch through the one splitting implementation;
+//! `work_debatch.rs` its Debatch through the one splitting implementation,
+//! `work_debatch_room.rs` one waiting for the node's memory;
 //! `work_instances.rs` an order delivered in parts looping back to its wait,
 //! its Instance's own values and history listed, a failed turn retried and
 //! dismissed, over `work_in_parts.rs`'s design and node;
@@ -128,8 +133,9 @@ mod dead_message_queue;
 mod direct_recovery;
 mod drained;
 mod fenced;
+mod file_claims;
 mod group_correlation;
-mod halts_at_publication;
+mod halts;
 mod head_proof;
 mod held;
 mod held_whole;
@@ -143,6 +149,7 @@ mod panicked;
 mod receive_cycle;
 mod roomed;
 mod said;
+mod sealed_debatch;
 mod searched;
 mod send;
 mod send_after_durable;
@@ -169,6 +176,7 @@ mod woken_behind;
 mod work_backlog;
 mod work_bounded;
 mod work_debatch;
+mod work_debatch_room;
 mod work_design;
 mod work_in_parts;
 mod work_instances;
@@ -189,7 +197,7 @@ use rocksdb::RocksDb;
 use secret::{Held, KekName, KeyStore};
 use sqlite::Sqlite;
 
-use halts_at_publication::halting;
+use halts::{At, halting};
 use receive_cycle::receive_until_killed;
 use said::say;
 
@@ -260,6 +268,7 @@ fn child() {
         "blackout-partial" => return blackout::partial(),
         "blackout-record" => return blackout::record(&place),
         "blackout-direct" => return blackout::worker(Route::Single),
+        "blackout-sealed" => return blackout::sealed(),
         "blackout-debatch" => return blackout::debatch(),
         "blackout-work" => return blackout::waiting(),
         _ => child_process::ending_with_its_test(),
@@ -271,7 +280,8 @@ fn child() {
         "group-interrupted" => direct_recovery::publish(&test_node(&place), Route::Group, true),
         "group-sequenced" => direct_recovery::publish(&test_node(&place), Route::Sequenced, true),
         "receive" => receive_until_killed(&test_node(&place)),
-        "halt" => receive_until_killed(&halting(test_node(&place))),
+        "halt" => receive_until_killed(&halting(test_node(&place), At::Publication)),
+        "sealed" => sealed_debatch::seal(&test_node(&place)),
         "publish" => send_killed::publish_until_killed(&test_node(&place)),
         "skipped" => message_act::skipped::fail_in_child(&place),
         "accepted" => send_committed::accepted(&place),

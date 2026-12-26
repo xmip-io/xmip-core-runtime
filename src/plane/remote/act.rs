@@ -7,7 +7,7 @@ use action::ActionId;
 use serde_json::json;
 
 use crate::plane::call::ACT;
-use crate::plane::remote::Remote;
+use crate::plane::remote::{Remote, Unanswered};
 
 /// What an act came to on the node.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -26,6 +26,9 @@ pub enum Outcome {
     /// on, and not taken yet within the door's bound: that node takes it as
     /// soon as it runs (ADR-0014, amendment 2026-11-13).
     Asked,
+    /// Sent, and the node lost before it said what came of it: it may have
+    /// been done. Whoever asked checks the object before asking again.
+    Uncertain,
 }
 
 impl Outcome {
@@ -52,11 +55,12 @@ impl Remote {
     /// caller by (`plane::held`), as that caller, the node vouching for it
     /// (`relayed`); 0 for this side itself: what came of each, in their
     /// order, and the node's sentence. A call the node refuses whole, by
-    /// role or for no action Xmip declares, says so of every object.
+    /// role or for no action Xmip declares, says so of every object; so does
+    /// a call sent and never answered, each [`Outcome::Uncertain`].
     ///
     /// # Errors
     ///
-    /// Why the node did not answer.
+    /// Why the node was not asked: nothing was done.
     pub fn act(
         &self,
         caller: u64,
@@ -69,7 +73,13 @@ impl Remote {
             .map(|(target, expected)| json!({ "target": target, "expected": expected }))
             .collect();
         let message = json!({ "node": node, "action": action.wire(), "objects": asked });
-        let answer = self.relayed(caller, ACT, &message)?;
+        let answer = match self.relayed(caller, ACT, &message) {
+            Ok(answer) => answer,
+            Err(Unanswered::Uncertain(why)) => {
+                return Ok(vec![(Outcome::Uncertain, why); objects.len()]);
+            }
+            Err(unanswered) => return Err(unanswered.to_string()),
+        };
         let one = |answer: &serde_json::Value| {
             (
                 Outcome::of(answer["outcome"].as_str().unwrap_or_default()),

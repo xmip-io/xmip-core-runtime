@@ -224,6 +224,14 @@ impl Budget {
         }
     }
 
+    /// Room for `charge` waited for, at most all it lets be held, and none
+    /// of it held: what work that let go of all it had, so other work could
+    /// finish, waits on before it starts again.
+    pub fn wait_for(&self, charge: u64) {
+        let charge = charge.min(self.most);
+        drop(self.room(|held| held > self.most - charge));
+    }
+
     /// Its state, once `full` no longer says of what it holds that there is
     /// no room: at once where there is, otherwise after holders let go, the
     /// wait counted among those waiting for room in it from its start.
@@ -283,7 +291,7 @@ pub struct NodeBudget {
     pub(crate) batch_persist: Option<bool>,
     pub(crate) debatch_persist: Option<bool>,
     /// Shared allowance for automatic Batch caches and staged Debatch data across both lanes.
-    pub(crate) batches: std::sync::Arc<Budget>,
+    pub batches: std::sync::Arc<Budget>,
 }
 
 impl NodeBudget {

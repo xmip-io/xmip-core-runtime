@@ -100,6 +100,8 @@ struct Asking {
     watched: Watched<Link, Ending, Now>,
     called: Arc<AtomicBool>,
     silence: Arc<AtomicU64>,
+    /// Whether a write was tried since the call in hand began ([`Line::wrote`]).
+    wrote: Arc<AtomicBool>,
 }
 
 impl Read for Asking {
@@ -115,6 +117,8 @@ impl Read for Asking {
 
 impl Write for Asking {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        // Before the write: one that fails may have reached the node.
+        self.wrote.store(true, Ordering::SeqCst);
         self.watched.write(bytes)
     }
 
@@ -128,6 +132,7 @@ pub(crate) struct Line {
     client: BoxedClient<'static>,
     called: Arc<AtomicBool>,
     silence: Arc<AtomicU64>,
+    wrote: Arc<AtomicBool>,
     authority: String,
 }
 
@@ -182,10 +187,12 @@ impl Line {
         watched.silence = Some(silence);
         let called = Arc::new(AtomicBool::new(false));
         let silence = Arc::new(AtomicU64::new(nanos(silence)));
+        let wrote = Arc::new(AtomicBool::new(false));
         let asking = Asking {
             watched,
             called: Arc::clone(&called),
             silence: Arc::clone(&silence),
+            wrote: Arc::clone(&wrote),
         };
         // HTTP/2 compiled in `net`, as it ships (`net::http2::boxed`).
         let now = Box::new(xcore::clock::reading(clock));
@@ -195,6 +202,7 @@ impl Line {
             client,
             called,
             silence,
+            wrote,
             authority,
         })
     }
@@ -223,11 +231,29 @@ impl Line {
         let request = call::request(&self.authority, method, message, caller)?;
         // Silence is counted from the call, not from the last answer.
         self.called.store(true, Ordering::SeqCst);
+        self.wrote.store(false, Ordering::SeqCst);
         let response = self
             .client
             .send(&request)
             .map_err(|failed| failed.message)?;
         call::answered(&response)
+    }
+
+    /// Whether anything of the last call was written, or tried: where not,
+    /// the node cannot have taken it.
+    pub(crate) fn wrote(&self) -> bool {
+        self.wrote.load(Ordering::SeqCst)
+    }
+
+    /// Ask whether the node still answers on this line, one PING there and
+    /// back, before a call that must not be written twice is written on it.
+    ///
+    /// # Errors
+    ///
+    /// The line is lost, in words.
+    pub(crate) fn answers(&mut self) -> Result<(), String> {
+        self.called.store(true, Ordering::SeqCst);
+        self.client.ping().map_err(|failed| failed.message)
     }
 }
 

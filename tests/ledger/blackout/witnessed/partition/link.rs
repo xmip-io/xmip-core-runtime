@@ -4,6 +4,8 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
+use transport::LOOPBACK_TIMEOUT;
+use transport::socket::connect_tcp;
 use xcore::lock::{Locked, Waited};
 
 #[derive(Default)]
@@ -89,11 +91,12 @@ impl Link {
                     break;
                 }
                 let client = incoming.expect("test connection");
-                let Ok(server) = TcpStream::connect(&target) else {
+                let Ok(server) = connect_tcp(&target, Some(LOOPBACK_TIMEOUT)) else {
                     continue;
                 };
                 client.set_nodelay(true).expect("client");
-                server.set_nodelay(true).expect("server");
+                // It forwards for as long as the link stands, however quiet.
+                server.set_read_timeout(None).expect("server");
                 let upstream = Arc::clone(&send);
                 let downstream = Arc::clone(&receive);
                 thread::spawn(move || {
@@ -118,7 +121,7 @@ impl Drop for Link {
         self.request.state.locked().stopped = true;
         self.request.resume();
         self.reply.resume();
-        drop(TcpStream::connect(&self.address));
+        drop(connect_tcp(&self.address, Some(LOOPBACK_TIMEOUT)));
         if let Some(worker) = self.worker.take() {
             drop(worker.join());
         }

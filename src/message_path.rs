@@ -167,16 +167,11 @@ pub struct Carried {
     /// The Journeys its Publication wrote to the Ledger, one per matched
     /// Subscription; none where it was refused, failed or matched nothing.
     pub journeys: Vec<Journey>,
-    /// Original identifiers to reconcile after Storage recovery, before a
-    /// source retries a failed single-Message Publication. Never an acknowledgement.
-    pub unconfirmed: Option<AttemptedPublication>,
 }
 
 mod source;
 pub(crate) use source::Source;
 pub use source::carry_record;
-mod attempted;
-pub use attempted::AttemptedPublication;
 
 impl Carried {
     /// How the receive cycle ended: whether to acknowledge the sender.
@@ -232,6 +227,7 @@ pub(crate) fn carry_reserved(
     runtime.send.crossed().attempted(&attempt, at);
     let mut input = Source::new(record, Arc::clone(runtime.storage));
     input.checkpoint = checkpoint;
+    input.reserved = reserved;
     let mut source = Some(input);
     let arrived = arriving(runtime, gate, received, Some(pickup), reserved, &mut source);
     let arrived = if matches!(arrived, Arrived::Refused { .. })
@@ -251,31 +247,26 @@ pub(crate) fn carry_reserved(
         if let Some(summary) = &staged.summary {
             return Carried {
                 held: summary.held,
-                unconfirmed: None,
                 arrived,
                 journeys: Vec::new(),
             };
         }
         return match batch::publish(runtime, pickup, gate, staged, children, source) {
             Ok((held, journeys)) => Carried {
-                unconfirmed: None,
                 arrived,
                 held,
                 journeys,
             },
             Err(reason) => Carried {
-                unconfirmed: None,
                 arrived: Arrived::Failed { reason },
                 held: 0,
                 journeys: Vec::new(),
             },
         };
     }
-    let mut unconfirmed = None;
-    let (arrived, published) = published(runtime, pickup, gate, arrived, source, &mut unconfirmed);
-    let Some((message, published)) = published else {
+    let (arrived, published) = published(runtime, pickup, gate, arrived, source);
+    let Some(published) = published else {
         return Carried {
-            unconfirmed,
             arrived,
             held: 0,
             journeys: Vec::new(),
@@ -302,7 +293,6 @@ pub(crate) fn carry_reserved(
     if let Err(why) = durable.wait() {
         let reason = format!("Xmip Storage did not keep the Publication: {why}");
         return Carried {
-            unconfirmed: Some(AttemptedPublication::new(message, &journeys)),
             arrived: Arrived::Failed { reason },
             held: 0,
             journeys: Vec::new(),
@@ -310,7 +300,6 @@ pub(crate) fn carry_reserved(
     }
     pickup.published(&holding);
     Carried {
-        unconfirmed: None,
         arrived,
         held: holding.holds().len(),
         journeys,
@@ -327,22 +316,14 @@ fn published(
     gate: &ReceiveGate,
     arrived: Arrived,
     source: Option<Source>,
-    unconfirmed: &mut Option<AttemptedPublication>,
-) -> (Arrived, Option<(xcore::MessageId, Published)>) {
+) -> (Arrived, Option<Published>) {
     if matches!(arrived, Arrived::Refused { .. } | Arrived::Failed { .. }) {
         return (arrived, None);
     }
     let publisher = publisher(runtime);
     match plan(&publisher, pickup, gate, &arrived).and_then(|(write, mut planned)| {
-        let message = write.message.message;
-        match ledger::commit(&publisher, write, &mut planned, source) {
-            Ok(true) => Ok(Some((message, planned))),
-            Ok(false) => Ok(None),
-            Err(reason) => {
-                *unconfirmed = Some(AttemptedPublication::new(message, &planned.journeys));
-                Err(reason)
-            }
-        }
+        ledger::commit(&publisher, write, &mut planned, source)
+            .map(|fresh| fresh.then_some(planned))
     }) {
         Ok(written) => (arrived, written),
         Err(reason) => (Arrived::Failed { reason }, None),

@@ -19,6 +19,7 @@ use xcore::{JourneyId, MessageId};
 
 use super::keys::promoted;
 use super::running::{Running, Thrown};
+use crate::budget::Budget;
 use crate::ledger::{Opened, journey_record, message_record};
 use crate::message_path::Runtime;
 use crate::pickup::{Pickup, Totals};
@@ -33,6 +34,9 @@ pub(super) struct Made {
     new: Vec<u128>,
     pub(super) records: Vec<MessageRecord>,
     pub(super) plan: Plan,
+    /// What the turn needs of the node's batch allowance, where a split was
+    /// refused some that other work holds at the moment.
+    pub(super) needs: Option<u64>,
 }
 
 /// Keep sibling plans apart until the flow accepts each Done event.
@@ -74,6 +78,16 @@ impl Made {
                 message,
                 queued_for_write: false,
             });
+    }
+
+    /// A split stopped, what it had made let go of, `wanted` what it would
+    /// have held of the allowance: what the whole turn needs then kept,
+    /// unless even a node doing nothing else has less.
+    fn stopped(&mut self, wanted: Option<u64>, budget: &Budget) {
+        let staged: u64 = self.staged.iter().map(crate::arrival::Staged::held).sum();
+        self.needs = wanted
+            .map(|wanted| wanted.saturating_add(staged))
+            .filter(|needs| *needs <= budget.most());
     }
 
     fn add(&mut self, message: Message) -> u128 {
@@ -159,26 +173,33 @@ pub(super) fn work(
             }
             Err(thrown) => Err(thrown),
         },
-        Work::Debatch(call) => match debatch(runtime, running, call, &message, |child, stage| {
-            if let Some(output) = direct.as_mut() {
-                promoted(&running.gathering, &child)?;
-                let record = message_record(&child);
-                stage.charge(record.body.len())?;
-                plan(runtime, output.pickup, output.plan, output.source, &child)?;
-                made.records.push(record);
-            } else {
-                stage.charge(child.record().len())?;
-                let id = made.add(child);
-                arrivals.push(arrival(running, id, made)?);
-            }
-            Ok(())
-        })? {
-            Ok(stage) => {
-                made.staged.push(stage);
+        Work::Debatch(call) => {
+            let split = debatch(runtime, running, call, &message, |child, stage| {
+                if let Some(output) = direct.as_mut() {
+                    promoted(&running.gathering, &child)?;
+                    let record = message_record(&child);
+                    stage.charge(record.body.len())?;
+                    plan(runtime, output.pickup, output.plan, output.source, &child)?;
+                    made.records.push(record);
+                } else {
+                    stage.charge(child.record().len())?;
+                    let id = made.add(child);
+                    arrivals.push(arrival(running, id, made)?);
+                }
                 Ok(())
+            });
+            match split {
+                Ok(Ok(stage)) => {
+                    made.staged.push(stage);
+                    Ok(())
+                }
+                Ok(Err(thrown)) => Err(thrown),
+                Err((why, wanted)) => {
+                    made.stopped(wanted, &runtime.budget.batches);
+                    return Err(why);
+                }
             }
-            Err(thrown) => Err(thrown),
-        },
+        }
     };
     match outcome {
         Ok(()) => Ok(Event::Done {
@@ -199,21 +220,25 @@ pub(super) fn work(
 /// a summary line, then each failed record's block, for the flow's scopes.
 ///
 /// # Errors
-/// A Section that could not be read, or a part Xmip Storage did not take.
+/// A Section that could not be read, a part Xmip Storage did not take, or
+/// no room left in the node's batch allowance: with it, what the split would
+/// have held (`Staged::wanted`).
 fn debatch(
     runtime: &Runtime<'_>,
     running: &Running,
     call: &Call,
     message: &Message,
     accept: impl FnMut(Message, &crate::arrival::Staged) -> Result<(), String>,
-) -> Result<Result<crate::arrival::Staged, Thrown>, String> {
+) -> Result<Result<crate::arrival::Staged, Thrown>, (String, Option<u64>)> {
     let mut split = match running.units.splitter(call) {
         Ok(split) => split,
         Err(thrown) => return Ok(Err(thrown)),
     };
     let unit = format!("unit '{}' of '{}'", call.unit, call.module);
     let mut staged = crate::arrival::Staged::new(runtime, message);
-    let parts = staged.checked(runtime, None, message, split.as_mut(), Some(&unit), accept)?;
+    let parts = staged
+        .checked(runtime, None, message, split.as_mut(), Some(&unit), accept)
+        .map_err(|why| (why, staged.wanted()))?;
     Ok(parts.map(|()| staged).map_err(|failures| Thrown {
         code: crate::split::REFUSED.to_string(),
         reason: failures.to_string(),

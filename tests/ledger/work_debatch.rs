@@ -62,7 +62,7 @@ const SPLITS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   </bpmn:process>
 </bpmn:definitions>"#;
 
-fn splits(standard: bool) -> Running {
+pub(super) fn splits(standard: bool) -> Running {
     let source = if standard {
         SPLITS.replace(
             r#"<xmip:debatch module="Units" unit="Lines"/>"#,
@@ -94,7 +94,7 @@ fn splits(standard: bool) -> Running {
     .expect("it runs")
 }
 
-fn routes() -> Vec<Subscription> {
+pub(super) fn routes() -> Vec<Subscription> {
     let route = |name: &str, to: Subscriber, filter: &str| {
         Subscription::new(name, to, Expression::parse(filter).expect("compiles"))
     };

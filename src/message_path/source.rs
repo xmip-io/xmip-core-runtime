@@ -11,6 +11,8 @@ use xcore::StreamId;
 
 pub(crate) struct Source {
     pub(super) checkpoint: Option<Box<([u8; 32], String)>>,
+    /// The Message its transport's claim named, for recovery to ask about.
+    pub(super) reserved: Option<xcore::MessageId>,
     key: Option<[u8; 32]>,
     digest: [u8; 32],
     early: Option<[u8; 32]>,
@@ -26,6 +28,7 @@ impl Source {
     pub(super) fn new(key: Option<[u8; 32]>, storage: Arc<dyn XmipStorage>) -> Self {
         Self {
             checkpoint: None,
+            reserved: None,
             key,
             digest: [0; 32],
             early: None,
@@ -156,6 +159,7 @@ impl Source {
                 checkpoint: self.checkpoint.clone(),
                 original,
                 converted: if single { self.payload.get() } else { None },
+                received: self.reserved,
             });
         let answer = self
             .storage
