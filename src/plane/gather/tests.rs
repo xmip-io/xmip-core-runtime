@@ -20,6 +20,8 @@ use observe::{
 
 use super::{Gathered, Heard, Said, reached};
 
+mod standing;
+
 /// Where the members are reached, as the System Tests' roll says it.
 const AT: &str = "real, at the local endpoint";
 
@@ -41,6 +43,7 @@ fn heard(place: usize, said: Said) -> Arc<Heard> {
         node: test_cluster().node(place).name.clone(),
         at: AT.to_string(),
         said,
+        last: None,
     })
 }
 

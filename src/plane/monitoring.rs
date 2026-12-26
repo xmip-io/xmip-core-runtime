@@ -34,7 +34,7 @@ use xcore::lock::Locked;
 use xcore::wake::Revision;
 
 use crate::plane::board::{Board, Published};
-use crate::plane::gather::{Gathered, Gatherer, Reach};
+use crate::plane::gather::{Gathered, Gatherer, Reach, Remembered};
 
 /// How long a stop waits for the membership's thread, which may be in a
 /// gatherer's start, before it is left to end alone.
@@ -174,12 +174,13 @@ fn followed(
     reach: &(dyn Fn(&Member) -> Reach + Send + Sync),
 ) {
     let mut previous: Option<Vec<Member>> = None;
+    let remembered = Remembered::default();
     while !shared.stopping() {
         let seen = members.moved().now();
         if let Ok(listed) = members.members()
             && previous.as_ref() != Some(&listed)
         {
-            let gatherer = Gatherer::from_members(root, Some(by), &listed, reach);
+            let gatherer = Gatherer::from_members((root, Some(by)), &listed, reach, &remembered);
             // A stop while it started takes no gatherer from here on: one
             // started meanwhile is let go, never kept.
             let mut current = shared.current.locked();

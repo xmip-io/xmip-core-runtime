@@ -16,6 +16,7 @@ use observe::topology::{draw, relate};
 use observe::{Naming, Snapshot, Topology};
 
 use super::reached::reached;
+use super::remembered::drawing;
 
 /// What a member said when it was last heard.
 #[derive(Clone, Debug)]
@@ -43,6 +44,9 @@ pub struct Heard {
     pub at: String,
     /// What it said.
     pub said: Said,
+    /// Where it said nothing, what it last drew of itself, stilled
+    /// (`Topology::silent`); none where it was never heard publishing.
+    pub last: Option<Topology>,
 }
 
 /// The latest a gatherer heard of every member, and the cluster's view
@@ -141,27 +145,26 @@ impl Gathered {
 
 /// Each of `heard` merged into `view` beneath `root`, its snapshot where it
 /// published and its `<node>/reached` at `now` whatever it said, in order;
-/// what each drew of itself, by its name.
+/// what each drew of itself, by its name, those that answer first, so a
+/// Party facing both is drawn as they see it.
 fn stated<'a>(
     root: &str,
     heard: &'a [Arc<Heard>],
     view: &mut Snapshot,
     now: i64,
 ) -> Vec<(&'a str, &'a Topology)> {
-    heard
+    for one in heard {
+        if let Said::Published { snapshot, .. } = &one.said {
+            view.merge(snapshot);
+        }
+        view.record_health(reached(root, one, now));
+    }
+    let (answering, silent): (Vec<&Arc<Heard>>, Vec<&Arc<Heard>>) = heard
         .iter()
-        .filter_map(|one| {
-            if let Said::Published { snapshot, .. } = &one.said {
-                view.merge(snapshot);
-            }
-            view.record_health(reached(root, one, now));
-            match &one.said {
-                Said::Published {
-                    drawing: Some(drawing),
-                    ..
-                } => Some((one.node.as_str(), drawing)),
-                _ => None,
-            }
-        })
+        .partition(|one| matches!(one.said, Said::Published { .. }));
+    answering
+        .into_iter()
+        .chain(silent)
+        .filter_map(|one| Some((one.node.as_str(), drawing(one)?)))
         .collect()
 }

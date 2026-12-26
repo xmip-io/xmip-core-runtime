@@ -22,18 +22,23 @@
 //! what is heard meanwhile is assembled together, next. A caller with a view
 //! of its own merges what was heard into it instead ([`Gathered::merged`]),
 //! stating each member's `<node>/reached` ([`reached`]) at its own time.
+//!
+//! **A member that says nothing is drawn as it last drew itself**, still
+//! ([`Remembered`]), so nothing on the map moves as a node stops and starts.
 
 mod assembler;
 mod follow;
 mod follower;
 mod gathered;
 mod reached;
+mod remembered;
 
 pub use follow::Follow;
 #[cfg(feature = "node")]
 pub use follow::own;
 pub use gathered::{Gathered, Heard, Said};
 pub use reached::reached;
+pub use remembered::Remembered;
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -104,6 +109,8 @@ struct Gathering {
     /// an opaque id, the roles it declares and its place in `[storage]
     /// nodes`.
     drawn: Vec<relate::Member>,
+    /// What each member last published, for one that says nothing.
+    remembered: Remembered,
     /// The latest heard of each member, none before it was first heard.
     latest: Mutex<Vec<Option<Arc<Heard>>>>,
     /// Raised as each member is heard.
@@ -130,16 +137,21 @@ impl Gatherer {
         membership: &dyn Membership,
         reach: &dyn Fn(&Member) -> Reach,
     ) -> Result<Self, ClusterError> {
-        Ok(Self::from_members(root, by, &membership.members()?, reach))
+        let listed = membership.members()?;
+        let remembered = Remembered::default();
+        Ok(Self::from_members((root, by), &listed, reach, &remembered))
     }
 
-    /// Follow exactly the snapshot the monitor compared with its last one.
+    /// Follow exactly the snapshot the monitor compared with its last one,
+    /// remembering what the gatherer before it did.
     pub(super) fn from_members(
-        root: &str,
-        by: Option<&str>,
+        (root, by): (&str, Option<&str>),
         listed: &[Member],
         reach: &dyn Fn(&Member) -> Reach,
+        remembered: &Remembered,
     ) -> Self {
+        let drawn: Vec<relate::Member> = listed.iter().map(drawn).collect();
+        remembered.only(drawn.iter().map(|one| one.node.as_str()));
         let members: Vec<Followed> = listed
             .iter()
             .map(|member| {
@@ -155,7 +167,8 @@ impl Gatherer {
         let gathering = Arc::new(Gathering {
             root: root.to_string(),
             by: by.map(str::to_string),
-            drawn: listed.iter().map(drawn).collect(),
+            drawn,
+            remembered: remembered.clone(),
             latest: Mutex::new(vec![None; members.len()]),
             members,
             heard: Revision::new(),
@@ -221,11 +234,13 @@ impl Gathering {
 
     /// The member at `at` heard to have said `said`, and the assembler told.
     fn heard(&self, at: usize, said: Said) {
-        let heard = Arc::new(Heard {
+        let heard = Heard {
             node: self.drawn[at].node.clone(),
             at: self.members[at].at.clone(),
             said,
-        });
+            last: None,
+        };
+        let heard = self.remembered.heard(&self.root, heard);
         self.latest.locked()[at] = Some(heard);
         self.heard.raise();
     }
