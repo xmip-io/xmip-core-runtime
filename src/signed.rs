@@ -114,6 +114,21 @@ pub fn signed_beside(
     signed_by_kept(&base.join(AUTHORITY), name, cluster, slice)
 }
 
+/// The folder of the authority [`signed_beside`] keeps beside the
+/// configuration at `configuration`, and its certificate in it, both made
+/// readable by their maker alone, where the node checks its slice by that
+/// certificate as whatever account it runs as; none where no key is there,
+/// for a certificate that came with a slice is placed readable.
+#[must_use]
+pub fn kept_beside(configuration: &Path) -> Option<[PathBuf; 2]> {
+    let base = configuration.parent().unwrap_or_else(|| Path::new("."));
+    let place = base.join(AUTHORITY);
+    place.join(provision::issuer::KEY).is_file().then(|| {
+        let certificate = place.join(provision::issuer::CERTIFICATE);
+        [place, certificate]
+    })
+}
+
 /// `slice`, sliced from the cluster's file `cluster`, signed by the
 /// cluster's authority kept in `place`, made there named `name` where none
 /// is kept yet: the machine deploying an environment signs every node's
