@@ -3,7 +3,8 @@
 use super::{Carried, Pickup, ReceiveGate, ReceivedStream, Runtime, carry_reserved};
 use codec::digest::Sha256;
 use persist::storage::{
-    Claim, Durable, ReceiveInput, SourceWrite, StreamChunk, StreamRecord, XmipStorage,
+    BatchInput, Claim, Durable, ReceiveInput, ReceiveStreams, SourceWrite, StreamChunk,
+    StreamRecord, XmipStorage,
 };
 use std::cell::Cell;
 use std::sync::Arc;
@@ -147,30 +148,55 @@ impl Source {
         Ok(())
     }
 
+    /// The Streams `write` publishes, where the original is whole in the
+    /// Ledger.
+    fn streams(&self, write: &SourceWrite) -> Option<ReceiveStreams> {
+        let single = matches!(write, SourceWrite::One(_));
+        self.original.get().map(|original| ReceiveStreams {
+            checkpoint: self.checkpoint.clone(),
+            original,
+            converted: if single { self.payload.get() } else { None },
+            received: self.reserved,
+        })
+    }
+
+    /// Its Streams are the Ledger's: nothing private is left to discard —
+    /// but, of a Debatch, what was made of its original.
+    fn released(&self, single: bool) {
+        self.original.set(None);
+        if single {
+            self.payload.set(None);
+        }
+    }
+
     pub(crate) fn publish(
         &self,
         write: SourceWrite,
     ) -> Result<(Option<Vec<Claim>>, Durable), persist::PersistError> {
         let single = matches!(write, SourceWrite::One(_));
-        let streams = self
-            .original
-            .get()
-            .map(|original| persist::storage::ReceiveStreams {
-                checkpoint: self.checkpoint.clone(),
-                original,
-                converted: if single { self.payload.get() } else { None },
-                received: self.reserved,
-            });
+        let streams = self.streams(&write);
         let answer = self
             .storage
             .publish_source(self.key, self.digest, streams, write)?;
         if answer.0.is_some() {
-            self.original.set(None);
-            if single {
-                self.payload.set(None);
-            }
+            self.released(single);
         }
         Ok(answer)
+    }
+
+    /// `write` as one input of a batch published whole; `None` where its
+    /// original is not whole in the Ledger.
+    pub(super) fn input(&self, write: SourceWrite) -> Option<BatchInput> {
+        Some(BatchInput {
+            digest: self.digest,
+            streams: self.streams(&write)?,
+            write,
+        })
+    }
+
+    /// The batch it was an input of is published.
+    pub(super) fn in_batch(&self, debatched: bool) {
+        self.released(!debatched);
     }
 }
 

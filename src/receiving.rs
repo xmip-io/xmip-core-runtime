@@ -18,6 +18,7 @@ use xcore::spent::Spent;
 
 use crate::message_path::{Carried, Runtime, carry_reserved};
 
+mod batched;
 mod carrying;
 mod contracts;
 mod drain;
@@ -328,12 +329,20 @@ impl Receiving {
         tell: &mpsc::Sender<(Carried, transport::Result<()>)>,
     ) {
         let turn = Arc::new(Turn::default());
-        for (place, mut arrived) in arrivals.into_iter().enumerate() {
-            let ticket = in_order.then(|| Ticket {
+        let ticket_at = |place| {
+            in_order.then(|| Ticket {
                 turn: Arc::clone(&turn),
                 place,
                 passed: false,
-            });
+            })
+        };
+        if arrivals.len() > 1 && arrivals.iter().all(transport::Arrived::is_batched) {
+            let batch = (arrivals, places);
+            self.carry_batch(pool, runtime, pickup, batch, (ticket_at, tell));
+            return;
+        }
+        for (place, mut arrived) in arrivals.into_iter().enumerate() {
+            let ticket = ticket_at(place);
             let tell = tell.clone();
             let held = places.split(1);
             // Charge the carrying thread's work outside I/O to Xmip.

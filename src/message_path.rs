@@ -21,11 +21,8 @@ use receive::ReceivedStream;
 use route::{Gathering, Subscription};
 use xaudit::origin::Origin;
 use xcore::{Clock, IdGenerator};
-use xfirewall::Direction;
 
-use crate::arrival::arriving;
 use crate::budget::NodeBudget;
-use crate::crossed;
 use crate::dead_message::Unmatched;
 use crate::ledger::{self, Published};
 use crate::outcome::Arrived;
@@ -169,11 +166,24 @@ pub struct Carried {
     pub journeys: Vec<Journey>,
 }
 
+mod crossing;
 mod source;
+mod together;
+use crossing::{crossing, kept_where_refused};
 pub(crate) use source::Source;
 pub use source::carry_record;
+pub use together::carry_together;
 
 impl Carried {
+    /// A cycle that failed for `reason`: nothing of it is kept.
+    const fn failed(reason: String) -> Self {
+        Self {
+            arrived: Arrived::Failed { reason },
+            held: 0,
+            journeys: Vec::new(),
+        }
+    }
+
     /// How the receive cycle ended: whether to acknowledge the sender.
     #[must_use]
     pub const fn cycle(&self) -> ReceiveCycle {
@@ -216,30 +226,12 @@ pub(crate) fn carry_reserved(
     // and its Journeys (the owner, 2026-10-03).
     let statement = persist::storage::statement(runtime.storage);
     let runtime = &runtime.over(&statement);
-    // What reached the node crossed the firewall: one attempt let through.
-    let attempt = crossed::Attempt {
-        direction: Direction::Inbound,
-        address: &received.source_uri,
-        location: &gate.location,
-        refused: false,
-    };
-    let at = runtime.clock.unix_timestamp_nanos();
-    runtime.send.crossed().attempted(&attempt, at);
     let mut input = Source::new(record, Arc::clone(runtime.storage));
     input.checkpoint = checkpoint;
     input.reserved = reserved;
     let mut source = Some(input);
-    let arrived = arriving(runtime, gate, received, Some(pickup), reserved, &mut source);
-    let arrived = if matches!(arrived, Arrived::Refused { .. })
-        && let Some(record) = &source
-        && let Err(why) = record.retain_refusal()
-    {
-        Arrived::Failed {
-            reason: why.to_string(),
-        }
-    } else {
-        arrived
-    };
+    let arrived = crossing(runtime, gate, received, Some(pickup), reserved, &mut source);
+    let arrived = kept_where_refused(arrived, source.as_ref());
     if let Arrived::Debatched {
         staged, children, ..
     } = &arrived
@@ -257,11 +249,7 @@ pub(crate) fn carry_reserved(
                 held,
                 journeys,
             },
-            Err(reason) => Carried {
-                arrived: Arrived::Failed { reason },
-                held: 0,
-                journeys: Vec::new(),
-            },
+            Err(reason) => Carried::failed(reason),
         };
     }
     let (arrived, published) = published(runtime, pickup, gate, arrived, source);
@@ -291,12 +279,7 @@ pub(crate) fn carry_reserved(
         runtime.send.withdrawn(&lined);
     }
     if let Err(why) = durable.wait() {
-        let reason = format!("Xmip Storage did not keep the Publication: {why}");
-        return Carried {
-            arrived: Arrived::Failed { reason },
-            held: 0,
-            journeys: Vec::new(),
-        };
+        return Carried::failed(format!("Xmip Storage did not keep the Publication: {why}"));
     }
     pickup.published(&holding);
     Carried {

@@ -2,6 +2,7 @@
 use super::{Arrived, Pickup, Published, ReceiveGate, Runtime};
 use crate::arrival::Staged;
 use journey::Journey;
+use persist::storage::{Claim, Durable, SourceWrite};
 
 pub(super) fn publish(
     runtime: &Runtime<'_>,
@@ -11,6 +12,61 @@ pub(super) fn publish(
     children: &[Arrived],
     source: Option<super::Source>,
 ) -> Result<(usize, Vec<Journey>), String> {
+    let (plans, decision) = planned(runtime, pickup, gate, stage, children)?;
+    runtime.send.carry_crossed(runtime.storage.as_ref());
+    let answer = match (source, decision) {
+        (Some(record), decision) => record.publish(decision),
+        (None, SourceWrite::Records(parent, writes, ids)) => runtime
+            .storage
+            .publish_records(parent, writes, ids)
+            .map(|(held, durable)| (Some(held), durable)),
+        (None, SourceWrite::Inline(parent, writes, records)) => runtime
+            .storage
+            .publish_inline(parent, writes, records)
+            .map(|(held, durable)| (Some(held), durable)),
+        (None, SourceWrite::One(_) | SourceWrite::Seal(..)) => {
+            withdraw(runtime, &plans);
+            return Err("a Debatch publishes its children together".into());
+        }
+    };
+    let (claims, durable) = answer.map_err(|why| {
+        withdraw(runtime, &plans);
+        why.to_string()
+    })?;
+    durable.wait().map_err(|why| {
+        withdraw(runtime, &plans);
+        why.to_string()
+    })?;
+    let Some(claims) = claims else {
+        withdraw(runtime, &plans);
+        return Ok((0, Vec::new()));
+    };
+    stage.committed();
+    Ok(handed(
+        runtime,
+        pickup,
+        (children, plans),
+        (&claims, &durable),
+    ))
+}
+
+/// What each of `plans` lined up on this node's Send pool, let go of: its
+/// Publication was not written, or was written by another.
+pub(super) fn withdraw(runtime: &Runtime<'_>, plans: &[Published]) {
+    for plan in plans {
+        runtime.send.withdrawn(&plan.lined);
+    }
+}
+
+/// The Publication of each of `children`, and the one decision that writes
+/// them all under `stage`'s parent; none of them lined up where it fails.
+pub(super) fn planned(
+    runtime: &Runtime<'_>,
+    pickup: &Pickup,
+    gate: &ReceiveGate,
+    stage: &Staged,
+    children: &[Arrived],
+) -> Result<(Vec<Published>, SourceWrite), String> {
     use codec::form::Form;
     let publisher = super::publisher(runtime);
     let mut scratch = Vec::new();
@@ -21,11 +77,7 @@ pub(super) fn publish(
     )?;
     let mut plans = Vec::<Published>::with_capacity(children.len());
     let mut writes = Vec::with_capacity(children.len());
-    let withdraw = |plans: &[Published]| {
-        for plan in plans {
-            runtime.send.withdrawn(&plan.lined);
-        }
-    };
+    let withdraw = |plans: &[Published]| withdraw(runtime, plans);
     for child in children {
         stage.keep().inspect_err(|_| withdraw(&plans))?;
         let (write, plan) =
@@ -38,51 +90,34 @@ pub(super) fn publish(
             .inspect_err(|_| withdraw(&plans))?;
         writes.push(write);
     }
-    runtime.send.carry_crossed(runtime.storage.as_ref());
     let records = stage.inline().inspect_err(|_| withdraw(&plans))?;
-    let (claims, durable) = if let Some(record) = source {
-        use persist::storage::SourceWrite;
-        let decision = if records.is_empty() {
-            SourceWrite::Records(stage.parent, writes, stage.ids())
-        } else {
-            SourceWrite::Inline(stage.parent, writes, records)
-        };
-        record.publish(decision)
-    } else if records.is_empty() {
-        runtime
-            .storage
-            .publish_records(stage.parent, writes, stage.ids())
-            .map(|(held, durable)| (Some(held), durable))
+    let decision = if records.is_empty() {
+        SourceWrite::Records(stage.parent, writes, stage.ids())
     } else {
-        runtime
-            .storage
-            .publish_inline(stage.parent, writes, records)
-            .map(|(held, durable)| (Some(held), durable))
-    }
-    .map_err(|why| {
-        withdraw(&plans);
-        why.to_string()
-    })?;
-    durable.wait().map_err(|why| {
-        withdraw(&plans);
-        why.to_string()
-    })?;
-    let Some(claims) = claims else {
-        withdraw(&plans);
-        return Ok((0, Vec::new()));
+        SourceWrite::Inline(stage.parent, writes, records)
     };
-    stage.committed();
+    Ok((plans, decision))
+}
+
+/// Each of `children`, published as its plan says, handed to the steps that
+/// carry it on: how many of its Messages are held, and the Journeys opened.
+pub(super) fn handed(
+    runtime: &Runtime<'_>,
+    pickup: &Pickup,
+    (children, plans): (&[Arrived], Vec<Published>),
+    (claims, durable): (&[Claim], &Durable),
+) -> (usize, Vec<Journey>) {
     let mut journeys = Vec::new();
     let mut held = 0;
     for (child, mut plan) in children.iter().zip(plans) {
-        runtime.send.confirmed(&mut plan.lined, &claims);
+        runtime.send.confirmed(&mut plan.lined, claims);
         if let Arrived::Routed { work, facts, .. } = child {
             for &(_, queue) in &plan.lined.queued {
                 runtime.work.ask(queue);
             }
             runtime
                 .send
-                .handed(plan.lined, &plan.journeys, work, facts, &durable);
+                .handed(plan.lined, &plan.journeys, work, facts, durable);
         } else {
             runtime.send.withdrawn(&plan.lined);
         }
@@ -90,5 +125,5 @@ pub(super) fn publish(
         held += plan.holding.holds().len();
         journeys.extend(plan.journeys);
     }
-    Ok((held, journeys))
+    (held, journeys)
 }

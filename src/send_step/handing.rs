@@ -19,7 +19,7 @@ use crate::sequence::{Heads, Positions, Queued, TakenUp};
 pub(super) fn handing(
     runtime: &Runtime<'_>,
     (to, queue): (&Subscriber, u128),
-    found: &mut Vec<Ready>,
+    ready: &dyn Fn(Ready),
 ) -> Option<()> {
     let step = runtime.send;
     // Taken up to wait beside the send ahead of it (`super::beside`).
@@ -60,7 +60,7 @@ pub(super) fn handing(
     let mut goes = goes.into_iter();
     while let Some(queued) = goes.next() {
         let entry = Entry::handed(queued);
-        if offer(runtime, (to, queue), entry, (None, true), found).is_none() {
+        if offer(runtime, (to, queue), entry, (None, true), ready).is_none() {
             // No place: it and the rest handed over kept again, and handed
             // over once one frees (`super::admission`).
             for left in goes {

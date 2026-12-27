@@ -112,6 +112,13 @@ impl XmipStorage for Failing {
         })
     }
 
+    fn publish_inputs(
+        &self,
+        inputs: Vec<persist::storage::BatchInput>,
+    ) -> Result<(Vec<Claim>, Durable)> {
+        self.publishing(inputs, |inputs| self.beneath.publish_inputs(inputs))
+    }
+
     fn read_held(&self, queue: u128, from: u64, most: u32) -> Result<HeldQueue> {
         let second = (from == 0 && most == 2)
             .then(|| self.asked(Operation::ReadSecond))

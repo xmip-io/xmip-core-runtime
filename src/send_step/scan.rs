@@ -57,19 +57,22 @@ use crate::sequence::{Met, Positions, Queued, TakenUp};
 /// over unclaimed, the queue woken for its due time ([`Due`]); a read to
 /// the end of what is due forgets every place passed over that is gone
 /// from it.
+///
+/// Each is told by `ready` the moment it is found, never kept until the read
+/// ends: on a Sequential Send Port each is claimed here before the next is
+/// read, a disk's sync and a standby's receipt each beside a witness, and
+/// until 2026-12-27 the first of a page of 64 waited for the last (open
+/// problem 718).
 pub(super) fn scan(
     runtime: &Runtime<'_>,
     to: &Subscriber,
     queue: u128,
     woken: Option<(Woken, i128)>,
     (read, whole): (bool, bool),
-) -> Vec<Ready> {
-    let mut found = Vec::new();
-    let Some(()) = handing(runtime, (to, queue), &mut found) else {
-        return found;
-    };
-    if !read {
-        return found;
+    ready: &dyn Fn(Ready),
+) {
+    if handing(runtime, (to, queue), ready).is_none() || !read {
+        return;
     }
     runtime.send.reconcile_receipt();
     let mut waits = Due::of(to.name());
@@ -94,7 +97,7 @@ pub(super) fn scan(
         (to, queue, from),
         &mut waits,
         (woken, &read),
-        &mut found,
+        ready,
     );
     runtime.send.went(queue, went.fresh());
     // Read to its end, it read every retry the queue keeps, whatever it
@@ -102,7 +105,6 @@ pub(super) fn scan(
     runtime
         .send
         .waited(queue, (waits, began), matches!(went, Went::End(_)));
-    found
 }
 
 /// How a read of a queue went, for where its reads go on from
@@ -133,14 +135,14 @@ impl Went {
 }
 
 /// [`scan`]'s reading of `queue` from `from`, the retries it found not yet
-/// due kept in `waits`, under `read`, what it found to send added to
-/// `found`: how its read went.
+/// due kept in `waits`, under `read`, each it found to send told by
+/// `ready`: how its read went.
 fn scanning(
     runtime: &Runtime<'_>,
     (to, queue, from): (&Subscriber, u128, (u64, u64)),
     waits: &mut Due,
     (woken, read): (Option<(Woken, i128)>, &ScanRead<'_>),
-    found: &mut Vec<Ready>,
+    ready: &dyn Fn(Ready),
 ) -> Went {
     let step = runtime.send;
     let whole = from == (0, 0);
@@ -184,7 +186,7 @@ fn scanning(
             } else {
                 let entry = Entry::read(&held, steps.clone(), reading.took());
                 let met = (Some((read, began)), false);
-                match offer(runtime, (to, queue), entry, met, found) {
+                match offer(runtime, (to, queue), entry, met, ready) {
                     Some(mut ahead) => heads.append(&mut ahead),
                     // What is due since it was held comes first, in its
                     // places' order: one stopped at is the first not passed.
@@ -248,7 +250,7 @@ impl Entry {
 /// it was not `handed` over, met by what the step keeps of its queue's
 /// heads (`crate::sequence::Heads`), kept there where it waits behind one —
 /// each head newly found ahead of it said — and passed; else admitted to a
-/// place in the Send pool and claimed, its claim taken on a send thread or,
+/// place in the Send pool, told by `ready` and claimed, its claim taken on a send thread or,
 /// on a Destination naming a Correlation, here, so the places it takes
 /// follow its queue's order. `None` where the pool has no place for it.
 pub(super) fn offer(
@@ -256,7 +258,7 @@ pub(super) fn offer(
     (to, queue): (&Subscriber, u128),
     entry: Entry,
     (read, handed): (Option<(&ScanRead<'_>, u64)>, bool),
-    found: &mut Vec<Ready>,
+    ready: &dyn Fn(Ready),
 ) -> Option<Positions> {
     let step = runtime.send;
     let Entry {
@@ -372,19 +374,19 @@ pub(super) fn offer(
         match placed(runtime, &unclaimed) {
             Ok(mut departure) => {
                 departure.steps.ready();
-                found.push(Ready::Claimed(Box::new(departure)));
+                ready(Ready::Claimed(Box::new(departure)));
             }
             Err(untaken) => step.untake(&unclaimed.spot, untaken),
         }
     } else {
         // Claimed on a send thread, so a backlog's claims share their
         // commits rather than wait one by one here.
-        found.push(Ready::Unclaimed(Box::new(unclaimed)));
+        ready(Ready::Unclaimed(Box::new(unclaimed)));
     }
     Some(Positions::new())
 }
 
-/// What a scan found to send.
+/// What a scan found to send, told as it is found.
 pub(super) enum Ready {
     /// Under a place admitted, to be claimed and read on a send thread.
     Unclaimed(Box<Unclaimed>),

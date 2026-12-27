@@ -123,14 +123,19 @@ pub fn dispatch<'scope, 'env>(
             }
             // Read wholly, it reads what is due itself, not as a wake left it.
             let wake = wake.filter(|_| !failed).map(|wake| (wake, now));
-            for ready in scan(runtime, to, *queue, wake, (read, all)) {
-                match ready {
+            scan(
+                runtime,
+                to,
+                *queue,
+                wake,
+                (read, all),
+                &|ready| match ready {
                     Ready::Unclaimed(unclaimed) => take(&pool, runtime, settled, *unclaimed),
                     Ready::Claimed(departure) => {
                         pool.run(Box::new(move || sent(runtime, settled, *departure)));
                     }
-                }
-            }
+                },
+            );
         }
         if all {
             next_scan = now.saturating_add(nanos(step.scan));
