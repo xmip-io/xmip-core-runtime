@@ -530,6 +530,7 @@ mod tests {
             settings: configure::LocationSettings::default(),
             contract_settings: configure::LocationSettings::default(),
             accept: configure::Accept::default(),
+            limits: configure::ReceiveLimits::default(),
             prepare: Vec::new(),
             transform: None,
             promote: None,

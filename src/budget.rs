@@ -41,6 +41,7 @@ use xcore::lock::Locked;
 
 use xcore::wake::Wake;
 
+use crate::flow::Limited;
 use crate::pressure::{Gauge, Pools};
 use crate::tuning::Tuning;
 
@@ -288,6 +289,8 @@ pub struct NodeBudget {
     /// Each of its pools' threads at work against its most, kept as each
     /// pool is made (ADR-0076 clause 1).
     pub pools: Pools,
+    /// How much each of its Receive Locations takes each second.
+    pub limited: Limited,
     pub(crate) batch_persist: Option<bool>,
     pub(crate) debatch_persist: Option<bool>,
     /// Shared allowance for automatic Batch caches and staged Debatch data across both lanes.
@@ -329,6 +332,7 @@ impl NodeBudget {
             chunk,
             ceiling,
             pools: Pools::default(),
+            limited: Limited::default(),
             batch_persist: tuning.batch_persist,
             debatch_persist: tuning.debatch_persist,
             batches: std::sync::Arc::new(Budget::new(held.max(received))),

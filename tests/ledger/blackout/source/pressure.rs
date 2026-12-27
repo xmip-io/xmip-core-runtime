@@ -1,4 +1,4 @@
-//! Fill the receipt index and mix accepted retries with new inputs.
+//! Mix accepted retries with inputs their far end let go of half-way.
 use super::*;
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,7 +19,8 @@ impl xcore::IdGenerator for Sequence {
     }
 }
 
-// One chunk and one lookahead. On the third read the first chunk is durable.
+// Once its bytes are read the first chunk is durable, and the next read ends
+// the input: its far end is gone, or the worker is killed.
 struct Probe {
     remaining: usize,
     interrupt: bool,
@@ -29,7 +30,7 @@ impl Read for Probe {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if self.remaining == 0 && !buf.is_empty() {
             if !self.interrupt {
-                return Err(io::Error::other("full Ledger read past the lookahead"));
+                return Err(io::Error::other("the far end let go"));
             }
             say("staged input");
             held_until_killed()
@@ -72,7 +73,7 @@ fn converted(storage: &dyn persist::storage::XmipStorage) {
         bytes,
     };
     storage
-        .receive_input(ReceiveInput::Append(chunk, Some(end), None))
+        .receive_input(ReceiveInput::Append(chunk, Some(end)))
         .expect("private conversion");
 }
 
@@ -92,7 +93,7 @@ pub(crate) fn partial() {
 }
 
 #[test]
-fn backpressure_and_private_cleanup_survive_sustained_redelivery_and_blackout() {
+fn private_cleanup_survives_sustained_redelivery_and_blackout() {
     let place = directory("source-pressure");
     let ids = Sequence(AtomicU64::new(1000));
     let interrupted = StreamId::new(500);
@@ -109,7 +110,7 @@ fn backpressure_and_private_cleanup_survive_sustained_redelivery_and_blackout() 
             if pass == 2 {
                 "blackout-aged"
             } else {
-                "blackout-limited"
+                "blackout-store"
             },
         );
         pair.settled();
@@ -131,13 +132,8 @@ fn backpressure_and_private_cleanup_survive_sustained_redelivery_and_blackout() 
             }
             for key in 20..52 {
                 let fresh = ids.stream();
-                let blocked = carry_record(&runtime, pickup, gate, probe(false), [key; 32]);
-                assert_eq!(blocked.cycle(), ReceiveCycle::Failed);
-                assert!(
-                    format!("{:?}", blocked.arrived).contains("receipt limit"),
-                    "{:?}",
-                    blocked.arrived
-                );
+                let cut = carry_record(&runtime, pickup, gate, probe(false), [key; 32]);
+                assert_eq!(cut.cycle(), ReceiveCycle::Failed, "{:?}", cut.arrived);
                 let duplicate = ids.stream();
                 let retry = carry_record(&runtime, pickup, gate, order(42), [7; 32]);
                 assert_eq!(retry.cycle(), ReceiveCycle::Completed);

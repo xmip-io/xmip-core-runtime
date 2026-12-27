@@ -1,8 +1,10 @@
 //! What arrival asks of a Receive Location: the gate it holds, read from its
 //! configuration once, as the node starts.
 
+use std::time::Duration;
+
 use authenticate::{Acceptance, Authenticator};
-use configure::{ConfiguredLocation, PartyConfiguration};
+use configure::{ConfiguredLocation, PartyConfiguration, ReceiveLimits};
 use receive::IdentityPolicy;
 
 use crate::budget::{Ceiling, Lane};
@@ -36,6 +38,9 @@ pub struct ReceiveGate {
     /// Messages, it and its Receive Port switched on (open problem 256;
     /// `crate::budget::Lane`), the small lane otherwise.
     pub lane: Lane,
+    /// How long the receipt of an arrival is kept at least: a record its
+    /// source sends again within it is known (`receipts_kept`).
+    pub receipts_kept: Duration,
 }
 
 impl ReceiveGate {
@@ -93,6 +98,7 @@ impl ReceiveGate {
                 points: vec![Point::receive_location(&configured.name)],
                 ceiling: Ceiling::node(&Tuning::default()),
                 lane: Lane::Small,
+                receipts_kept: configured.limits.receipts_kept(),
             })
         } else {
             Err(problems)
@@ -112,6 +118,7 @@ impl ReceiveGate {
             points: vec![Point::receive_location(location)],
             ceiling: Ceiling::node(&Tuning::default()),
             lane: Lane::Small,
+            receipts_kept: ReceiveLimits::DEFAULT_RECEIPTS,
         }
     }
 

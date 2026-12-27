@@ -39,6 +39,7 @@ pub use gate::ReceiveGate;
 const HELD: Duration = Duration::from_secs(1);
 
 use crate::budget::Held;
+use crate::flow::Pacing;
 use crate::pickup::Pickup;
 use crate::pool::{Limits, Pool};
 use crate::stopping::Stopping;
@@ -185,6 +186,8 @@ impl Receiving {
         let resource = format!("receive-pool/{}", self.configured.name);
         let gauge = runtime.budget.pools.gauge(&resource);
         let pool = Pool::new(scope, limits, &gauge);
+        let flows = runtime.budget.limited.start(&self.configured);
+        let paced = (Arc::clone(&flows.bytes), stopping.clone());
         // Ordered: nothing may be carrying when the transport is asked
         // again. Unordered: up to one less than the pool's most, so the
         // next receive's arrival has a thread.
@@ -253,12 +256,14 @@ impl Receiving {
             // lane's carry budget both have room for; the rest stay at the
             // far end. With none in the lane, this waits for a carry to end.
             // Commit in order. A later publication must never jump over a failed record.
+            // Nor more than this second has room for (`crate::flow`).
             let room = if checkpoint.is_some() {
                 1
             } else {
                 limits.most.max(1) - carrying.count
             };
             let lane = runtime.budget.lane(self.gate.lane);
+            let room = flows.messages.room(room, stopping);
             let places = lane.carries.hold_up_to(room as u64);
             let began = runtime.clock.monotonic_nanos();
             let most = usize::try_from(places.charge()).unwrap_or(1);
@@ -275,8 +280,9 @@ impl Receiving {
                 Ok(arrivals) => {
                     drain.handed(arrivals.iter().any(|arrived| !arrived.defers()));
                     carrying.count += arrivals.len();
+                    flows.messages.take(arrivals.len() as u64);
                     let carried = (arrivals, places, ordered, checkpoint);
-                    self.carry_all(&pool, runtime, pickup, carried, &tell);
+                    self.carry_all(&pool, runtime, pickup, carried, (&tell, &paced));
                     Ended::Found
                 }
                 // One that may mend, as a secret not set yet, is said once
@@ -326,7 +332,7 @@ impl Receiving {
             bool,
             Option<[u8; 32]>,
         ),
-        tell: &mpsc::Sender<(Carried, transport::Result<()>)>,
+        (tell, paced): (&mpsc::Sender<(Carried, transport::Result<()>)>, &Pacing),
     ) {
         let turn = Arc::new(Turn::default());
         let ticket_at = |place| {
@@ -337,13 +343,14 @@ impl Receiving {
             })
         };
         if arrivals.len() > 1 && arrivals.iter().all(transport::Arrived::is_batched) {
-            let batch = (arrivals, places);
+            let batch = (arrivals, places, paced);
             self.carry_batch(pool, runtime, pickup, batch, (ticket_at, tell));
             return;
         }
         for (place, mut arrived) in arrivals.into_iter().enumerate() {
             let ticket = ticket_at(place);
             let tell = tell.clone();
+            let paced = paced.clone();
             let held = places.split(1);
             // Charge the carrying thread's work outside I/O to Xmip.
             let spent = Spent::begin();
@@ -352,7 +359,7 @@ impl Receiving {
                 let reserved = arrived.reserved_message;
                 let record = arrived.source_record();
                 let position = checkpoint.zip(arrived.take_position()).map(Box::new);
-                let (received, acknowledgement) = received::received(arrived);
+                let (received, acknowledgement) = received::received(arrived, &paced);
                 let telling = Telling {
                     tell: Some(tell),
                     ticket,

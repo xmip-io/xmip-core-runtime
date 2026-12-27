@@ -16,9 +16,15 @@ use transport::{Acknowledgement, Arrived};
 use xcore::Arriving;
 use xcore::spent::ReadOnIo;
 
+use crate::flow::{Paced, Pacing};
+
 /// `arrived` as the message path reads it, and the acknowledgement its far
-/// end is told by once the receive cycle ends.
-pub(super) fn received(mut arrived: Arrived) -> (ReceivedStream, Acknowledgement) {
+/// end is told by once the receive cycle ends: its body read no faster than its
+/// Location's limit of `bytes` a second, until `stopping` is raised.
+pub(super) fn received(
+    mut arrived: Arrived,
+    (bytes, stopping): &Pacing,
+) -> (ReceivedStream, Acknowledgement) {
     let headers = arrived.take_headers();
     let observed = arrived.take_observed();
     let arriving = arrived.arriving();
@@ -26,7 +32,8 @@ pub(super) fn received(mut arrived: Arrived) -> (ReceivedStream, Acknowledgement
     // Each read from the transport is the payload's I/O, and its closing
     // there — a file let go of — apart from Xmip's own share
     // (`xcore::spent`).
-    let body = ReadOnIo::new(body);
+    // Its waits for its Location's limit are the payload's too.
+    let body = ReadOnIo::new(Paced::new(body, bytes, stopping));
 
     let mut received = match arriving {
         Arriving::Pushed => ReceivedStream::new(body, origin_uri),
@@ -46,6 +53,10 @@ pub(super) fn received(mut arrived: Arrived) -> (ReceivedStream, Acknowledgement
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+
+    use crate::flow::{Counts, Flow};
+    use crate::stopping::Stopping;
     use context::property::{HTTP_AUTHORIZATION, PEER_ADDRESS};
     use transport::Headers;
     use xcore::ScalarValue;
@@ -62,7 +73,10 @@ mod tests {
         .observing_peer(peer)
         .detected();
 
-        let (received, _) = received(arrived);
+        let clock: Arc<dyn xcore::Clock> = Arc::new(xcore::SystemClock);
+        let bytes = Arc::new(Flow::new(Counts::Bytes, "in", 1_000, clock));
+
+        let (received, _) = received(arrived, &(bytes, Stopping::default()));
 
         assert_eq!(received.arriving, Arriving::Detected);
         assert_eq!(received.source_uri, "http://192.0.2.10:4711/in");

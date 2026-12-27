@@ -10,6 +10,7 @@ use super::telling::Telling;
 use super::turn::Ticket;
 use super::{Receiving, received};
 use crate::budget::Held;
+use crate::flow::Pacing;
 use crate::message_path::{Carried, Runtime, carry_together};
 use crate::pickup::Pickup;
 use crate::pool::Pool;
@@ -22,7 +23,7 @@ impl Receiving {
         pool: &Pool<'_, 'env>,
         runtime: &'env Runtime<'env>,
         pickup: &'env Pickup,
-        (arrivals, places): (Vec<transport::Arrived>, Held<'env>),
+        (arrivals, places, paced): (Vec<transport::Arrived>, Held<'env>, &Pacing),
         (ticket_at, tell): (
             impl Fn(usize) -> Option<Ticket>,
             &mpsc::Sender<(Carried, transport::Result<()>)>,
@@ -32,7 +33,7 @@ impl Receiving {
             .into_iter()
             .enumerate()
             .map(|(place, arrived)| {
-                let (received, acknowledgement) = received::received(arrived);
+                let (received, acknowledgement) = received::received(arrived, paced);
                 let telling = Telling {
                     tell: Some(tell.clone()),
                     ticket: ticket_at(place),

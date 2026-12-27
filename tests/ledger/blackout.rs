@@ -76,7 +76,7 @@ fn timings() -> Timings {
     }
 }
 
-pub(super) fn storage(place: &Path, limit: Option<usize>, elapsed: i64) {
+pub(super) fn storage(place: &Path, elapsed: i64) {
     let listener = TcpListener::bind(line()).expect("loopback");
     let bound = listener.local_addr().expect("address");
     say(&format!("bound {bound}"));
@@ -101,12 +101,6 @@ pub(super) fn storage(place: &Path, limit: Option<usize>, elapsed: i64) {
         Arc::<disturbance::Offset>::clone(&clock),
     )
     .expect("storage");
-    if let Some(limit) = limit {
-        node.configure_receipts(persist::storage::ReceiptPolicy {
-            limit,
-            window: None,
-        });
-    }
     if let Some(address) = witness {
         node.require_witness(&address, 17, &identity)
             .expect("witness");

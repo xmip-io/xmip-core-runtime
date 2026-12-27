@@ -63,16 +63,10 @@ fn queue_redelivery_survives_receiver_and_storage_process_loss() {
     pair.settled();
     pair.blackout();
 
-    // Bring both disks back with room only for the existing receipt.
-    let mut full = Pair::start_stores(
-        &place,
-        [0, 1],
-        super::Authority::new(),
-        None,
-        "blackout-limited",
-    );
-    full.settled();
-    let storage = full.connect();
+    // Both disks brought back, the row delivered again is known.
+    let mut again = Pair::open(&place);
+    again.settled();
+    let storage = again.connect();
     on_runtime(&storage, 2, |runtime, pickup, gate| {
         let queue = SqliteTransport::new(place.join("inbox.sqlite"));
         let (input, key, pending) = row(&queue);
@@ -80,17 +74,10 @@ fn queue_redelivery_survives_receiver_and_storage_process_loss() {
         assert_eq!(retry.cycle(), ReceiveCycle::Completed);
         assert_eq!(retry.journeys.len(), 0);
         pending.acknowledge(Verdict::Failed).expect("lost reply");
-        let blocked = carry_record(runtime, pickup, gate, order(43), [9; 32]);
-        assert_eq!(
-            blocked.cycle(),
-            ReceiveCycle::Failed,
-            "{:?}",
-            blocked.arrived
-        );
         assert_eq!(waiting(runtime), [xcore::JourneyId::new(id)]);
     });
     drop(storage);
-    full.blackout();
+    again.blackout();
 
     let mut reopened = Pair::open(&place);
     reopened.settled();
@@ -134,7 +121,9 @@ fn queue_redelivery_survives_receiver_and_storage_process_loss() {
 
 #[test]
 fn ordered_checkpoint_and_journey_survive_both_storage_processes_dying() {
-    use persist::storage::{ReceiveInput, ReceiveStreams, StreamChunk, StreamDigest, StreamRecord};
+    use persist::storage::{
+        Receipt, ReceiveInput, ReceiveStreams, StreamChunk, StreamDigest, StreamRecord,
+    };
     let place = directory("ordered-checkpoint");
     let mut pair = Pair::open(&place);
     pair.settled();
@@ -159,7 +148,6 @@ fn ordered_checkpoint_and_journey_survive_both_storage_processes_dying() {
                 bytes,
             },
             Some(record),
-            None,
         ))
         .expect("stage");
     let mut publication = persist::fixture::crowd::publication(1..2);
@@ -172,7 +160,15 @@ fn ordered_checkpoint_and_journey_survive_both_storage_processes_dying() {
         checkpoint: Some(Box::new((scope, "1000-12".into()))),
     };
     let (claims, _) = storage
-        .publish_source(Some([1; 32]), digest, Some(input), publication.into())
+        .publish_source(
+            Some(Receipt {
+                source: [1; 32],
+                kept: std::time::Duration::from_hours(24),
+            }),
+            digest,
+            Some(input),
+            publication.into(),
+        )
         .expect("commit");
     assert!(claims.is_some());
     drop(storage);

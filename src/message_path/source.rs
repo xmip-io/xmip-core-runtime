@@ -3,7 +3,7 @@
 use super::{Carried, Pickup, ReceiveGate, ReceivedStream, Runtime, carry_reserved};
 use codec::digest::Sha256;
 use persist::storage::{
-    BatchInput, Claim, Durable, ReceiveInput, ReceiveStreams, SourceWrite, StreamChunk,
+    BatchInput, Claim, Durable, Receipt, ReceiveInput, ReceiveStreams, SourceWrite, StreamChunk,
     StreamRecord, XmipStorage,
 };
 use std::cell::Cell;
@@ -14,9 +14,11 @@ pub(crate) struct Source {
     pub(super) checkpoint: Option<Box<([u8; 32], String)>>,
     /// The Message its transport's claim named, for recovery to ask about.
     pub(super) reserved: Option<xcore::MessageId>,
+    /// The transport's record key, and once its Location and its Party are
+    /// known the receipt it is kept by.
     key: Option<[u8; 32]>,
+    receipt: Option<Receipt>,
     digest: [u8; 32],
-    early: Option<[u8; 32]>,
     storage: Arc<dyn XmipStorage>,
     writing: Cell<Option<StreamId>>,
     original: Cell<Option<StreamId>>,
@@ -31,8 +33,8 @@ impl Source {
             checkpoint: None,
             reserved: None,
             key,
+            receipt: None,
             digest: [0; 32],
-            early: None,
             storage,
             writing: Cell::new(None),
             original: Cell::new(None),
@@ -60,22 +62,16 @@ impl Source {
         Some(hash.finish())
     }
 
-    pub(crate) fn known_party(
-        &mut self,
-        cluster: &str,
-        gate: &ReceiveGate,
-        party: Option<xcore::PartyId>,
-    ) {
-        self.early = self.scoped(cluster, gate, party);
-    }
-
     pub(crate) fn scope(
         &mut self,
         cluster: &str,
         gate: &ReceiveGate,
         party: Option<xcore::PartyId>,
     ) {
-        self.key = self.early.or_else(|| self.scoped(cluster, gate, party));
+        self.receipt = self.scoped(cluster, gate, party).map(|source| Receipt {
+            source,
+            kept: gate.receipts_kept,
+        });
     }
 
     pub(crate) fn received(&mut self, digest: [u8; 32]) {
@@ -127,14 +123,9 @@ impl Source {
     ) -> Result<(), persist::PersistError> {
         self.progress()?;
         let id = chunk.stream;
-        let key = if chunk.index == 0 && self.original.get().is_none() {
-            self.early
-        } else {
-            None
-        };
         let finished = end.as_ref().map(|record| record.digest);
         self.storage
-            .receive_input(ReceiveInput::Append(chunk, end, key))?;
+            .receive_input(ReceiveInput::Append(chunk, end))?;
         if let Some(hash) = finished {
             self.writing.set(None);
             if self.original.get().is_none() {
@@ -177,7 +168,7 @@ impl Source {
         let streams = self.streams(&write);
         let answer = self
             .storage
-            .publish_source(self.key, self.digest, streams, write)?;
+            .publish_source(self.receipt, self.digest, streams, write)?;
         if answer.0.is_some() {
             self.released(single);
         }

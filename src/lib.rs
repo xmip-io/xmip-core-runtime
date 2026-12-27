@@ -53,6 +53,8 @@ pub mod ffi;
 )]
 pub mod fixture;
 #[cfg(feature = "node")]
+pub mod flow;
+#[cfg(feature = "node")]
 pub mod generation;
 #[cfg(feature = "node")]
 mod handovers;

@@ -6,7 +6,9 @@
 //!   its far end until there is room — across two Locations, the node's
 //!   carries at once never pass its budget, whatever each pool allows;
 //! - what the carries hold is held within the node's byte budget: large
-//!   Streams on two Locations, what this process allocated counted.
+//!   Streams on two Locations, what this process allocated counted;
+//! - a Location takes no more Messages and no more bytes a second than its
+//!   limits say (open problem 698).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -85,12 +87,15 @@ impl Transport for Backlog {
         self.counts.asked.locked().push(most);
         let mut left = self.left.locked();
         let taken: Vec<u64> = (0..most).map_while(|_| left.pop_front()).collect();
+        // Counted before the list is let go of: whoever finds it empty finds
+        // what was taken untold.
+        let before = self.counts.untold.fetch_add(taken.len(), Ordering::AcqRel);
+        let now = before + taken.len();
+        self.counts.most_untold.fetch_max(now, Ordering::AcqRel);
         drop(left);
         Ok(taken
             .into_iter()
             .map(|item| {
-                let now = self.counts.untold.fetch_add(1, Ordering::AcqRel) + 1;
-                self.counts.most_untold.fetch_max(now, Ordering::AcqRel);
                 let (counts, left) = (Arc::clone(&self.counts), Arc::clone(&self.left));
                 let told = Acknowledgement::deferred(move |verdict| {
                     if verdict != Verdict::Accepted {
@@ -129,6 +134,7 @@ fn location(name: &str, backlog: Backlog, gate: &ReceiveGate, most: usize) -> Re
             settings: configure::LocationSettings::default(),
             contract_settings: configure::LocationSettings::default(),
             accept: configure::Accept::default(),
+            limits: configure::ReceiveLimits::default(),
             prepare: Vec::new(),
             transform: None,
             promote: None,
@@ -294,4 +300,65 @@ fn held_within_the_node_byte_budget() {
     // the Streams, all of them whole, it is a few hundredths.
     let room = budget + 2 * 1024 * 1024;
     assert!(most < room, "{most} bytes held at once, {room} allowed");
+}
+
+/// How long one Location within `limits` took to carry `items` Streams of `length` bytes each.
+fn limited(
+    test: &str,
+    limits: &configure::ReceiveLimits,
+    (items, length): (usize, u64),
+) -> Duration {
+    let at = directory(test);
+    let storage = test_node(&at.join("node"));
+    let counts = Arc::new(Counts::default());
+    let sender = Sender {
+        sends: Sends::default(),
+        tuning: Tuning::default(),
+        node: node(),
+        audit: None,
+    };
+    let mut took = Duration::ZERO;
+    on_node(
+        &storage,
+        (CHUNK, &onward()),
+        sender,
+        |runtime, pickup, gate| {
+            let backlog = Backlog::of(items, length, &counts);
+            let backlogged = backlog.left();
+            let mut one = location("Limited", backlog, gate, 10);
+            one.configured.limits = limits.clone();
+            let left = || format!("{} left at the far end", backlogged.locked().len());
+            let began = std::time::Instant::now();
+            served(runtime, pickup, &[one], &left, || {
+                backlogged.locked().is_empty() && counts.untold.load(Ordering::Acquire) == 0
+            });
+            took = began.elapsed();
+        },
+    );
+    took
+}
+
+/// Open problem 698: a limit slows a Location and refuses nothing. One
+/// second's worth goes at once, and what is past it takes its time.
+#[test]
+fn a_location_takes_no_more_messages_a_second_than_its_limit() {
+    let limits = configure::ReceiveLimits {
+        messages_per_second: Some(100),
+        ..Default::default()
+    };
+    let took = limited("limited-messages", &limits, (250, 16));
+    eprintln!("LIMITED 250 Messages at 100 a second: {took:?}");
+    assert!(took >= Duration::from_secs(1), "{took:?}");
+}
+
+#[test]
+fn one_large_stream_is_read_no_faster_than_its_locations_limit() {
+    const MB: u64 = 1_000_000;
+    let limits = configure::ReceiveLimits {
+        bytes_per_second: Some(4 * MB),
+        ..Default::default()
+    };
+    let took = limited("limited-bytes", &limits, (1, 10 * MB));
+    eprintln!("LIMITED 10 MB at 4 MB a second: {took:?}");
+    assert!(took >= Duration::from_secs(1), "{took:?}");
 }

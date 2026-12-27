@@ -101,7 +101,7 @@ impl XmipStorage for Failing {
 
     fn publish_source(
         &self,
-        source: Option<[u8; 32]>,
+        source: Option<persist::storage::Receipt>,
         digest: [u8; 32],
         input: Option<persist::storage::ReceiveStreams>,
         publication: persist::storage::SourceWrite,

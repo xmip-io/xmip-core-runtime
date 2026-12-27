@@ -12,7 +12,7 @@
 //! is published only where a Location takes large Messages.
 
 use node::Stage;
-use observe::{Counted, Snapshot, Sustained, Unit};
+use observe::{Counted, HealthRecord, Snapshot, Sustained, Unit};
 
 use super::super::Running;
 use crate::budget::Lane;
@@ -46,6 +46,17 @@ impl Running {
         for (resource, gauge) in self.budget.pools.each() {
             let read = (Unit::Threads, gauge.read(now));
             record(snapshot, (node, &resource), read, (now, &mut *sustained));
+        }
+        for flow in self.budget.limited.each() {
+            let mood = flow.mood(sustained.limits().window);
+            let scope = format!("{node}/{}/{}", pressure::SEGMENT, flow.resource());
+            snapshot.record_health(HealthRecord {
+                scope,
+                health: mood.health,
+                severity: mood.severity,
+                evidence: mood.evidence,
+                observed_unix_nanos: now,
+            });
         }
         let takes = |stage: Stage, lane: Lane| {
             let mut started = self.locations.iter();
