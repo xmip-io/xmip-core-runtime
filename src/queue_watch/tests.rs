@@ -80,6 +80,7 @@ fn taken_out(storage: &dyn XmipStorage, queue: u128, id: u128) {
         cleared: Vec::new(),
         waits: None,
         kept_for_nanos: None,
+        audit: None,
         hop: None,
     });
     assert!(handed.expect("handed on").0);

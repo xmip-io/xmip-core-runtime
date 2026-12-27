@@ -88,6 +88,7 @@ fn let_go(storage: &dyn XmipStorage, holder: u128) {
         cleared: Vec::new(),
         waits: None,
         kept_for_nanos: None,
+        audit: None,
         hop: None,
     };
     assert!(storage.hand_on(hand_on).expect("handed on").0);

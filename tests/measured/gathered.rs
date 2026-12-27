@@ -198,6 +198,7 @@ fn heard(root: &str, member: &Drawn, primary: Option<&str>, round: u64) -> Arc<H
             drawing: Some(drawing),
             naming: None,
         },
+        last: None,
     })
 }
 

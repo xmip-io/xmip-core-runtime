@@ -17,6 +17,7 @@ use xcore::told::told;
 use super::Departure;
 use super::steps::Step;
 use crate::departure::{Departed, depart_to, said};
+use crate::ledger::{delivered, journey_record};
 use crate::message_path::Runtime;
 use crate::outcome::Measured;
 use crate::sending::Destination;
@@ -277,8 +278,9 @@ pub(super) fn abandoned(runtime: &Runtime<'_>, departure: &mut Departure, why: &
 /// tried, `outcome`, and its tries; its place let go of where it completed,
 /// or, Failed, entered in its queue's index of failed Messages with
 /// `outcome` as why, or, waiting, its due time `kept` from now kept at its
-/// place; its claim ended. Where it was written, its durability, what the
-/// Storage node's batch worked for it (`Durable::worked`); nothing where the
+/// place; its claim ended; and the pass audited (`crate::ledger::delivered`).
+/// Where it was written, its durability, what the Storage node's batch worked
+/// for it (`Durable::worked`); nothing where
 /// claim was no longer this node's; in words where Xmip Storage did not
 /// take it. The Journey is kept on `departure` as the pass left it, moved
 /// out and back, never copied (2026-11-15): after a hand-on not taken only
@@ -314,9 +316,12 @@ fn written(
     // let go once it is sent, or once it failed, each where a failure lets
     // the rest pass.
     let leaves_point = crate::sequence::let_go(&journey);
+    let (location, to) = (standing_at(runtime, departure), departure.to.name());
+    let sent = (&departure.work.message, to);
+    let audit = delivered(runtime, &journey, sent, location.as_deref());
     let hand_on = HandOn {
         claim: departure.claim.clone(),
-        result: crate::ledger::journey_record(&journey),
+        result: journey_record(&journey),
         messages: Vec::new(),
         next: Vec::new(),
         leaves: (state == JourneyState::Completed)
@@ -333,13 +338,12 @@ fn written(
             after_nanos: nanos(after),
         }),
         kept_for_nanos: None,
-        // The send, done or tried, is a step its Message took, kept as its
-        // hop on this node: the Send Location it went out through — the one
-        // its failover stands at — and its Send Port (open problem 445).
+        audit: audit.map(Box::new),
+        // Its hop on this node, by the Send Location it stands at (problem 445).
         hop: journey.send_port.clone().map(|port| Hop {
             step: HopStep::Sent,
             node: departure.claim.holder.clone(),
-            definition: standing_at(runtime, departure).unwrap_or_else(|| port.clone()),
+            definition: location.unwrap_or_else(|| port.clone()),
             port,
         }),
     };

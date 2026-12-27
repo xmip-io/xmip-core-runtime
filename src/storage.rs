@@ -48,9 +48,11 @@ mod arbitration;
 mod keeping;
 mod opened;
 mod reached;
+mod stopped;
 
 pub use keeping::{Keeping, Kept, domains, keeping};
 pub use reached::Reached;
+pub use stopped::{Databases, stopped};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

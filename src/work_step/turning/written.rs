@@ -182,6 +182,7 @@ pub(in crate::work_step) fn hand_on(claim: &Claim, journey: &Journey, mut made: 
         cleared: Vec::new(),
         waits: None,
         kept_for_nanos: None,
+        audit: None,
         hop: None,
     }
 }

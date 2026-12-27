@@ -83,6 +83,7 @@ fn every_member() -> Gathered {
                 drawing: None,
                 naming: None,
             },
+            last: None,
         }));
     }
     Gathered::assembled(

@@ -123,6 +123,7 @@ pub(crate) fn sent_elsewhere(storage: &dyn XmipStorage, queue: u128, id: Journey
         cleared: Vec::new(),
         waits: None,
         kept_for_nanos: None,
+        audit: None,
         hop: None,
     };
     assert!(storage.hand_on(hand_on).expect("asked").0, "written");

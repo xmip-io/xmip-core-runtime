@@ -43,12 +43,14 @@ use stream::{Content, Stream};
 use xcore::StreamId;
 
 mod audit_chain;
+mod delivery;
 mod publication;
 mod record;
 mod sink;
 pub(crate) use sink::Sink;
 
 pub use audit_chain::verify_audit_chain;
+pub(crate) use delivery::delivered;
 pub use publication::{Opened, Published, Publisher, publish};
 pub(crate) use publication::{commit, opened, plan, through};
 pub(crate) use record::{audit_entry, audited, journey_record, message_record};

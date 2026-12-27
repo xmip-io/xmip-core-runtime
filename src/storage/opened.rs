@@ -173,7 +173,7 @@ type Kept = ([Arc<dyn Engine>; 3], Arc<dyn KeyStore>);
 
 /// The three engines a Storage node keeps its databases in, opened at
 /// their places, and the key store their data keys are sealed in.
-fn engines(
+pub(super) fn engines(
     linked: &Linked,
     [runtime_at, administration_at, audit_at]: &[PathBuf; 3],
     key_store: &str,

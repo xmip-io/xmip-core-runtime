@@ -229,17 +229,24 @@ fn measure(ledger: Ledger) {
         .into_iter()
         .map(|(journey, at)| (journey.to_string(), at))
         .collect();
-    let next_after = spread(
-        "a sender's next Message, from its predecessor's hand-on durable to the far end \
-         taking it",
-        after_hand_on(&posted, &taken, &handed_on),
-    );
-    woke_beside_a_plain_wake(
-        "a sender's next Message after its predecessor's hand-on",
-        next_after.fastest_of_five,
-        usual,
-        1,
-    );
+    let behind = after_hand_on(&posted, &taken, &handed_on);
+    if behind.is_empty() && matches!(ledger, Ledger::Memory) {
+        // In memory every hand-on may be durable before the next Message is
+        // answered: none waited behind one, and there is no wait to hold.
+        super::say("no Message waited behind its predecessor's hand-on");
+    } else {
+        let next_after = spread(
+            "a sender's next Message, from its predecessor's hand-on durable to the far end \
+             taking it",
+            behind,
+        );
+        woke_beside_a_plain_wake(
+            "a sender's next Message after its predecessor's hand-on",
+            next_after.fastest_of_five,
+            usual,
+            1,
+        );
+    }
     // The far end idle while Messages wait for it: before each it takes,
     // from its answer to the one before, where one was accepted and not
     // yet taken; the fastest of five, within the millisecond beyond a
