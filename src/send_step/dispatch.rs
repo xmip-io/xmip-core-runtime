@@ -242,7 +242,7 @@ impl SendStep {
             Ended::Behind => {
                 drop(state);
                 told(
-                    self.storage.release(&departure.claim),
+                    self.given_back(departure),
                     "the claim of a Message found behind given back",
                 );
                 // What it waits behind, its head as read now: where it
@@ -301,7 +301,7 @@ impl SendStep {
             Ended::Untried => {
                 drop(state);
                 told(
-                    self.storage.release(&departure.claim),
+                    self.given_back(departure),
                     "the claim of a Message not tried given back",
                 );
                 state = self.lock();
@@ -365,6 +365,13 @@ impl SendStep {
         settled(departure, ended);
         self.wake.notify_all();
         next
+    }
+
+    /// `departure`'s claim given back, asked while it is surely this node's
+    /// (`super::asking`): whether it was still its to give.
+    fn given_back(&self, departure: &Departure) -> Result<bool, persist::PersistError> {
+        let id = departure.work.journey.journey_id();
+        self.answered(|| self.holds(id), || self.storage.release(&departure.claim))
     }
 
     pub(super) fn failed(&self, problem: &str) {

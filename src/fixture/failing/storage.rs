@@ -185,6 +185,18 @@ impl XmipStorage for Failing {
         self.answered(Operation::WaitQueues, asked, answer)
     }
 
+    /// Told to fail an operation for good, it serves nobody: the wait lasts
+    /// until its waiter stops.
+    fn serving(&self, within: Duration, waiter: &Arc<Waiter>) -> Result<()> {
+        if self.fails_for_good() {
+            waiter.rest(within);
+            return Err(PersistError::Unreachable {
+                reason: "no Storage node serves, as told".to_string(),
+            });
+        }
+        self.beneath.serving(within, waiter)
+    }
+
     fn read_dead(&self, queue: u128, from: u64, most: u32) -> Result<DeadQueue> {
         self.measured(Operation::ReadDead, || {
             self.beneath.read_dead(queue, from, most)
@@ -222,7 +234,7 @@ impl XmipStorage for Failing {
         lease: Duration,
     ) -> Result<(Option<Claim>, Durable)> {
         self.measured(Operation::Claim, || {
-            self.beneath.claim_ahead(journey, holder, token, lease)
+            self.claim_answered(self.beneath.claim_ahead(journey, holder, token, lease))
         })
     }
 

@@ -174,6 +174,10 @@ impl XmipStorage for Halts {
         self.0.wait_queues(seen, wait, waiter)
     }
 
+    fn serving(&self, within: Duration, waiter: &Arc<Waiter>) -> Result<(), PersistError> {
+        self.0.serving(within, waiter)
+    }
+
     fn read_claimed(
         &self,
         queue: u128,

@@ -82,10 +82,15 @@ pub(super) fn delivered(storage: &Arc<dyn XmipStorage>) {
     sending.tuning.send_scan = Duration::from_hours(1);
     on_node(storage, (CHUNK, &onward()), sending, |runtime, _, _| {
         dispatching(runtime, |_| {
-            until(
-                || taken.locked().len() >= CHILDREN,
-                "every child of the sealed Debatch delivered",
-            );
+            // Each child let out is durable first, one after another, so a
+            // busy disk makes them slow: what fails is a next one that never
+            // comes, and it says how many did.
+            for arrived in 1..=CHILDREN {
+                until(
+                    || taken.locked().len() >= arrived,
+                    &format!("child {arrived} of the {CHILDREN} sealed delivered"),
+                );
+            }
         });
         assert_eq!(waiting(runtime), [] as [xcore::JourneyId; 0]);
     });

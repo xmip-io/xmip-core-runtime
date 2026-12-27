@@ -34,6 +34,7 @@ use persist::storage::{DueQueue, Position, Waiter, Watched, XmipStorage};
 use xcore::Clock;
 use xcore::clock::between;
 use xcore::lock::Locked;
+use xcore::wake::Revision;
 
 /// The most of what is due in a queue that moved a wait's answer carries:
 /// a page, as many as the steps read of a queue at once, which read on from
@@ -49,6 +50,8 @@ pub(crate) struct QueueWatch {
     /// When its latest wait was asked, on the step's clock: what it hands
     /// its step was read no earlier.
     asked: Mutex<Option<i128>>,
+    /// Raised as Xmip Storage answers a wait: it serves.
+    answers: Revision,
 }
 
 /// Each more waited on, where the step read it, and the queues to read once
@@ -83,6 +86,7 @@ impl QueueWatch {
             waiter: Arc::new(Waiter::of(node)),
             more: Mutex::default(),
             asked: Mutex::default(),
+            answers: Revision::new(),
         }
     }
 
@@ -91,6 +95,12 @@ impl QueueWatch {
     /// from then on to tell such a page apart (`send_step::settles`).
     pub(crate) fn asked(&self) -> Option<i128> {
         *self.asked.locked()
+    }
+
+    /// Raised each time Xmip Storage answers its wait: what an operation no
+    /// Storage node answered waits on (`send_step::asking`).
+    pub(crate) const fn answers(&self) -> &Revision {
+        &self.answers
     }
 
     /// Stopped: its wait ends now, and no other is asked.
@@ -167,7 +177,11 @@ impl QueueWatch {
             let seen = self.seen(&tails);
             let asked = clock.monotonic_nanos();
             *self.asked.locked() = Some(asked);
-            match storage.wait_queues(&seen, (bound, DUE), &self.waiter) {
+            let answer = storage.wait_queues(&seen, (bound, DUE), &self.waiter);
+            if answer.is_ok() && !self.waiter.is_stopped() {
+                self.answers.raise();
+            }
+            match answer {
                 // Renewed, the rest ends at once.
                 Ok(moved) if moved.is_empty() => {
                     let waited = between(asked, clock.monotonic_nanos());

@@ -256,6 +256,45 @@ fn failover(
     );
 }
 
+/// A primary stopped in order gives its claim back, so its successor is
+/// granted at once and never waits the claim out (open problem 705).
+#[test]
+fn a_planned_stop_hands_over_without_waiting_out_the_witness() {
+    let place = directory("planned-stop");
+    let authority = Authority::new();
+    let identity = authority.identity("storage");
+    let witness = StorageServer::start(
+        test_node(&place.join("witness")),
+        TcpListener::bind("127.0.0.1:0").expect("witness listener"),
+        &identity,
+        &["storage".into()],
+    )
+    .expect("witness");
+    let address = witness.address().to_string();
+    let mut pair = Pair::configured(&place, [0, 1], authority, Some(address));
+    let primary = pair.settled();
+    let start = Instant::now();
+    pair.stores[primary].send("handover");
+    let successor = &mut pair.stores[1 - primary];
+    loop {
+        successor.send("status");
+        let state = successor.heard("state ", STARTED);
+        if state.starts_with("primary ") {
+            break;
+        }
+        assert!(start.elapsed() < STARTED, "no takeover: {state}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let took = start.elapsed();
+    eprintln!("a planned stop handed over within {took:?}");
+    assert!(
+        took < Duration::from_secs(1),
+        "waited the claim out: {took:?}"
+    );
+    pair.blackout();
+    witness.stop();
+}
+
 #[test]
 fn losing_the_witness_fences_the_writer_until_arbitration_returns() {
     let place = directory("without-witness");

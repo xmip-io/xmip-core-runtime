@@ -346,11 +346,13 @@ fn written(
     departure.work.journey = journey;
     // What the node attempted rides the hand-on (`crate::crossed`).
     runtime.send.carry_crossed(runtime.storage.as_ref());
-    match runtime.storage.hand_on(hand_on) {
+    // Asked again while its claim is surely this node's: the successor of a
+    // primary that stopped takes it under the same claim (`super::asking`).
+    let step = runtime.send;
+    let ask = || runtime.storage.hand_on(hand_on.clone());
+    match step.answered(|| step.holds(id), ask) {
         Ok((true, handed)) => {
-            runtime
-                .send
-                .handovers
+            step.handovers
                 .accept(publisher, departure.work.message.length());
             Ok(Some(handed))
         }

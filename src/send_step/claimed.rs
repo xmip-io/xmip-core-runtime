@@ -188,7 +188,12 @@ fn claimed_first(
     let id = place.0;
     let token = runtime.ids.next_u128();
     let asked = step.clock.monotonic_nanos();
-    let claimed = step.storage.claim_ahead(id, &step.node, token, step.lease);
+    // Asked again under the one token, so a claim whose answer was lost is
+    // the claim answered (`super::asking`).
+    let claimed = step.answered(
+        || true,
+        || step.storage.claim_ahead(id, &step.node, token, step.lease),
+    );
     steps.set(Step::Claim, between(asked, step.clock.monotonic_nanos()));
     let (claim, durable) = match claimed {
         Ok((Some(claim), durable)) => (claim, durable),
@@ -207,7 +212,7 @@ fn claimed_first(
     )]
     let _ = durable.wait();
     told(
-        step.storage.release(&claim),
+        step.answered(|| true, || step.storage.release(&claim)),
         "a claim a scan took and did not send on given back",
     );
     match under {

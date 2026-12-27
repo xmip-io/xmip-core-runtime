@@ -218,12 +218,15 @@ fn a_send_whose_claims_word_never_comes_over_the_wire_is_abandoned_and_sent_once
                 || prepared.locked().len() == 1,
                 "written where no reader sees it",
             );
-            told.wait_for(id, "untried");
+            // Abandoned while no word comes; told so once Storage took its
+            // claim back, which it is asked until it answers.
+            until(|| prepared.locked().is_empty(), "abandoned");
             assert!(
                 took(&taken).is_empty(),
                 "abandoned, its far end never saw it"
             );
             hooks.release_syncs();
+            told.wait_for(id, "untried");
             told.wait_for(id, "completed");
         });
     });

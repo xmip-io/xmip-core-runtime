@@ -137,6 +137,7 @@ use crate::stream_share::StreamShare;
 use crate::tuning::Tuning;
 
 mod admission;
+mod asking;
 mod behind;
 mod beside;
 mod claimed;
@@ -224,6 +225,8 @@ pub struct SendStep {
     /// Its watch on its queues, and on what a Message it passed over waits
     /// on, stopped as it closes (`crate::queue_watch`).
     watch: QueueWatch,
+    /// Its wait for a Storage node to serve, where none answers (`asking`).
+    serving: asking::Serving,
     /// By queue it sends from, what it knows of the heads of the sequences
     /// its Messages' Streams hold places in, and of each the Messages kept
     /// behind its head in their order: each head read once, its successor
@@ -289,6 +292,7 @@ impl SendStep {
             // Its own: a Publication this node claims every Message of in
             // the same write does not wake it (`persist::storage::Waiter`).
             watch: QueueWatch::of(node),
+            serving: asking::Serving::default(),
             heads: Mutex::default(),
             crossed: Crossed::new(node),
             handovers: crate::handovers::Handovers::new(cluster, node),
@@ -331,6 +335,7 @@ impl SendStep {
     pub fn close(&self) {
         self.lock().closed = true;
         self.watch.stop();
+        self.serving.stop(&self.watch);
         self.wake.notify_all();
     }
 

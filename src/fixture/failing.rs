@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use xcore::lock::Locked;
@@ -79,6 +79,8 @@ pub struct Failing {
     before: Mutex<BTreeMap<Operation, Interleaved>>,
     after: Mutex<BTreeMap<Operation, Interleaved>>,
     lost: Mutex<Option<LostReply>>,
+    /// How many more claims are taken beneath and their answers lost.
+    lost_claims: AtomicU32,
     /// Whether every wait on queues is answered at once with none moved,
     /// as a Storage node that ends each wait early would.
     at_once: AtomicBool,
@@ -110,6 +112,7 @@ impl Failing {
             before: Mutex::new(BTreeMap::new()),
             after: Mutex::new(BTreeMap::new()),
             lost: Mutex::new(None),
+            lost_claims: AtomicU32::new(0),
             at_once: AtomicBool::new(false),
             counted: Mutex::new(BTreeMap::new()),
             taken: Mutex::new(BTreeMap::new()),
@@ -132,6 +135,27 @@ impl Failing {
     /// the one given.
     pub fn lose_answer(&self, meanwhile: Interleaved) {
         *self.lost.locked() = Some(LostReply::Retry(meanwhile));
+    }
+
+    /// The next `times` claims are taken beneath and their answers lost, as
+    /// by a primary that dies between the two.
+    pub fn lose_claims(&self, times: u32) {
+        self.lost_claims.store(times, Ordering::SeqCst);
+    }
+
+    /// `taken`, a claim's answer from beneath, or that it was lost.
+    fn claim_answered<T>(&self, taken: Result<T, PersistError>) -> Result<T, PersistError> {
+        let lost = self
+            .lost_claims
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            });
+        if lost.is_ok() {
+            return Err(PersistError::Unreachable {
+                reason: "connection lost after the claim".to_string(),
+            });
+        }
+        taken
     }
 
     /// Lose the connection after a durable Publication with no automatic retry.
@@ -180,6 +204,11 @@ impl Failing {
     /// Fail nothing any more.
     pub fn heal(&self) {
         self.lock().clear();
+    }
+
+    /// Whether an operation fails until it is healed.
+    fn fails_for_good(&self) -> bool {
+        self.lock().values().any(|left| *left == u32::MAX)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<Operation, u32>> {
