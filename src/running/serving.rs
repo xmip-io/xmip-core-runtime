@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use authenticate::Authenticator;
 use authorize::Authorizer;
@@ -137,6 +138,14 @@ pub(super) fn serve(served: Served, stopping: Arc<Stopping>, tally: Arc<Tally>) 
                 }
                 let (pickup, stopping) = (&*pickup, &*stopping);
                 serving.spawn(move || pick_up_released(runtime, pickup, stopping));
+                let receiving = &receiving;
+                // A receive that waits on its far end is ended, not waited out.
+                serving.spawn(move || {
+                    while !stopping.wait(Duration::MAX) {}
+                    for location in receiving {
+                        location.transport.stop_waiting();
+                    }
+                });
             });
             runtime.send.close();
             runtime.work.close();

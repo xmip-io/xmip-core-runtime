@@ -136,6 +136,10 @@ impl Transport for Handing {
         transport::Sending::Streamed("it sends nothing")
     }
 
+    fn taking(&self) -> transport::Taking {
+        transport::Taking::Streamed("each body is read as the runtime asks")
+    }
+
     fn send_from(&self, _: &str, _: transport::Outgoing<'_>) -> transport::Result<()> {
         Ok(())
     }

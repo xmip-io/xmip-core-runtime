@@ -14,6 +14,7 @@ use route::{CONTEXT, Gathering, Source, split};
 use transport::{Guard, NodeLocation, NodeStart, Pinned};
 use xcore::settings::Applies;
 
+use self::started::started;
 use crate::capability_registry::{CapabilityRegistry, Load};
 use crate::catalogue::{self, Capability};
 use crate::execution_tree::ExecutionTree;
@@ -22,11 +23,12 @@ use crate::linked::{Linked, LinkedTransport};
 use crate::parties::Parties;
 use crate::presenting::Held;
 use crate::receiving::{ReceiveGate, Receiving};
-use crate::running::publication::location;
+use crate::running::publication::{cluster_location, location};
 use crate::sending::{SendGuards, Sending, Sends};
 pub(crate) use host_services::start_host_services;
 
 mod large;
+mod started;
 
 /// What startup phase 3 found the configuration needs of what was linked.
 pub(crate) struct Checked {
@@ -282,6 +284,7 @@ pub(crate) fn open(
 ) -> Result<(Vec<Receiving>, Sends), Vec<String>> {
     let at = location(&tree.service.cluster_name, &tree.service.node_name);
     let node = NodeStart::new(NodeLocation::new(at), start);
+    let cluster = cluster_location(&tree.service.cluster_name);
     let mut problems = Vec::new();
     let mut built = |location: &ConfiguredLocation, side: Applies| {
         let technology = linked.transport(location)?;
@@ -291,7 +294,21 @@ pub(crate) fn open(
         let resolved = crate::presenting::resolved(location, direction, named, linking);
         let (presentation, presenting) = resolved.map_err(|why| problems.push(why)).ok()?;
         let (turn, presenting) = (tree.tuning.receive_turn, (presenting, &linked.presenters));
-        let on = (&node, guard, pins, sharing, presenting, turn, clock);
+        let stage = match side {
+            Applies::Receive => Stage::Receive,
+            _ => Stage::Send,
+        };
+        let itself = format!("{cluster}/{}", tree.scoped(stage, &location.name));
+        let on = (
+            &node,
+            guard,
+            pins,
+            sharing,
+            presenting,
+            turn,
+            clock,
+            itself.as_str(),
+        );
         match technology.open(location, side, on) {
             Ok(transport) => {
                 if side == Applies::Receive
@@ -370,22 +387,11 @@ pub(crate) fn open(
         points: crate::sequence::destinations(tree).unwrap_or_default(),
         guards,
     };
+    problems.extend(large::taking_large_whole(&receiving));
     problems.extend(large::gathering_large(&sends));
     if problems.is_empty() {
         Ok((receiving, sends))
     } else {
         Err(problems)
     }
-}
-
-/// Every Location the tree starts, with its stage.
-fn started(tree: &ExecutionTree) -> impl Iterator<Item = (&'static str, &ConfiguredLocation)> {
-    tree.receive_locations_to_start
-        .iter()
-        .map(|location| ("Receive Location", location))
-        .chain(
-            tree.send_locations_to_start
-                .iter()
-                .map(|location| ("Send Location", location)),
-        )
 }

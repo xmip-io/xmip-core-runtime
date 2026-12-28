@@ -8,10 +8,11 @@ pub(crate) use pressure::partial;
 use xmip_core_runtime::message_path::{ReceiveCycle, carry, carry_record};
 
 use std::path::Path;
+use transport::arrived::Record;
 use transport::{Acknowledgement, Transport, Verdict};
 use transport_sqlite::SqliteTransport;
 
-fn row(queue: &SqliteTransport) -> (receive::ReceivedStream, [u8; 32], Acknowledgement) {
+fn row(queue: &SqliteTransport) -> (receive::ReceivedStream, Record, Acknowledgement) {
     let mut pending = queue.receive().expect("query");
     assert_eq!(pending.len(), 1);
     let row = pending.remove(0);

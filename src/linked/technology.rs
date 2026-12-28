@@ -165,11 +165,12 @@ pub fn open<T: Configured + Send + Sync + 'static>(
 pub fn built_on<T: Configured>(
     built: T,
     side: Applies,
-    (node, guard, pins, sharing, (presenting, presenters), turn, clock): OnNode<'_>,
+    (node, guard, pins, sharing, (presenting, presenters), turn, clock, location): OnNode<'_>,
 ) -> transport::Result<T> {
     let built = built
         .with_publications(sharing.publications())
         .on_node(node)?
+        .at_location(location)
         .pinned_by(pins)
         .shared_by(sharing)
         .turning_within(turn)

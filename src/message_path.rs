@@ -219,7 +219,7 @@ pub(crate) fn carry_reserved(
     gate: &ReceiveGate,
     received: ReceivedStream,
     reserved: Option<xcore::MessageId>,
-    record: Option<[u8; 32]>,
+    record: Option<transport::arrived::Record>,
     checkpoint: Option<Box<([u8; 32], String)>>,
 ) -> Carried {
     // One statement, one Storage node: the Stream's chunks, the Publication

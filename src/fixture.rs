@@ -240,6 +240,10 @@ impl transport::Transport for FarEnd {
         transport::Sending::Gathered("a test's far end keeps every body it takes whole")
     }
 
+    fn taking(&self) -> transport::Taking {
+        transport::Taking::Whole("a test's far end has the whole Message before it says so")
+    }
+
     fn holds_back(&self) -> Option<&'static str> {
         self.prepared
             .as_ref()

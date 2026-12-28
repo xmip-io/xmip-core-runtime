@@ -46,6 +46,10 @@ impl Transport for LostReply {
         queue(&self.place).sending()
     }
 
+    fn taking(&self) -> transport::Taking {
+        queue(&self.place).taking()
+    }
+
     fn send_from(&self, target: &str, outgoing: Outgoing<'_>) -> transport::Result<()> {
         let key = outgoing.key().expect("Journey delivery key").to_owned();
         if self.irreversible {

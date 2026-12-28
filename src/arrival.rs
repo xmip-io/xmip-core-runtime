@@ -547,6 +547,10 @@ mod tests {
             transport::Sending::Streamed("it reads nothing of what it is sent")
         }
 
+        fn taking(&self) -> transport::Taking {
+            transport::Taking::Streamed("nothing is held, as it finds nothing")
+        }
+
         fn send_from(
             &self,
             _target: &str,

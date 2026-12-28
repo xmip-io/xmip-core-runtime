@@ -171,6 +171,10 @@ impl transport::Transport for Drain {
         transport::Sending::Streamed("it counts each piece of the body as it is read")
     }
 
+    fn taking(&self) -> transport::Taking {
+        transport::Taking::Streamed("nothing is held, as it finds nothing")
+    }
+
     fn send_from(&self, _target: &str, outgoing: transport::Outgoing<'_>) -> transport::Result<()> {
         let mut counted = Counted {
             bytes: 0,

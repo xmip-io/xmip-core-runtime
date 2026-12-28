@@ -23,8 +23,8 @@ thread_local! {
     /// startup runs on the thread that calls it.
     static BENCH: Bench = Bench::default();
     /// Each serial Location built, the sharing its node handed it, and the
-    /// start of the node it was built on.
-    static BUILT: RefCell<Vec<(SerialTransport, usize, u128)>> =
+    /// start of the node it was built on, and the Location it serves.
+    static BUILT: RefCell<Vec<(SerialTransport, usize, u128, String)>> =
         const { RefCell::new(Vec::new()) };
 }
 
@@ -35,8 +35,9 @@ fn benched(address: &str, side: Applies, given: &[(String, Given)], on: OnNode<'
     let bench = BENCH.with(Bench::clone);
     let line = SerialTransport::open(address, side, given)?.opened_by(Arc::new(bench));
     let (sharing, start) = (Arc::as_ptr(on.3).cast::<()>().addr(), on.0.start());
+    let location = on.7.to_string();
     let line = built_on(line, side, on)?;
-    BUILT.with_borrow_mut(|built| built.push((line.clone(), sharing, start)));
+    BUILT.with_borrow_mut(|built| built.push((line.clone(), sharing, start, location)));
     Ok(Box::new(line))
 }
 
@@ -105,6 +106,14 @@ fn two_locations_naming_one_device_on_a_node_share_its_one_port() {
     assert_eq!(bench.opened(), 1, "one port for both");
     running.stop();
     let first = built[0].2;
+    let itself: Vec<String> = built.iter().map(|built| built.3.clone()).collect();
+    assert_ne!(itself[0], itself[1], "each its own Location");
+    for (location, name) in itself.iter().zip(["Meter", "Display"]) {
+        assert!(
+            location.ends_with(&format!("/SendLocation/{name}")),
+            "{location}"
+        );
+    }
     drop(built);
 
     let again = start();
@@ -112,5 +121,9 @@ fn two_locations_naming_one_device_on_a_node_share_its_one_port() {
     assert_eq!(rebuilt.len(), 2, "both serial Send Ports again");
     assert_eq!(rebuilt[0].2, rebuilt[1].2);
     assert_ne!(rebuilt[0].2, first, "another start");
+    let locations = |of: &[(SerialTransport, usize, u128, String)]| {
+        of.iter().map(|built| built.3.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(locations(&rebuilt), itself, "the same at every start");
     again.stop();
 }

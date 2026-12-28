@@ -80,8 +80,8 @@ impl Receiving {
     /// until `stopping` is raised. `each` is told what became of every one.
     ///
     /// The loop asks the transport again after a receive that found nothing
-    /// or failed in a way saying again may mend (a technology's wait running
-    /// out is one), and looks at `stopping` between receives: a node stops
+    /// (a technology's wait running out is one) or failed in a way asking
+    /// again may mend, and looks at `stopping` between receives: a node stops
     /// once each Location's current receive returns, which the technology's
     /// own wait bounds. What arrived before that is carried whole. A
     /// Location whose receive waits and whose far end let go of what it

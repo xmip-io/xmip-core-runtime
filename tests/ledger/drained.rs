@@ -105,6 +105,10 @@ impl Transport for Backlogged {
         transport::Sending::Streamed("it sends nothing")
     }
 
+    fn taking(&self) -> transport::Taking {
+        self.tcp.taking()
+    }
+
     fn send_from(&self, _: &str, _: transport::Outgoing<'_>) -> transport::Result<()> {
         Ok(())
     }

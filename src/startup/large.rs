@@ -8,7 +8,7 @@ use node::Stage;
 use route::{Gathering, Subscriber};
 
 use crate::execution_tree::ExecutionTree;
-use crate::receiving::ReceiveGate;
+use crate::receiving::{ReceiveGate, Receiving};
 use crate::sending::Sends;
 use crate::sequence::{Point, PointKind};
 
@@ -81,6 +81,28 @@ pub(super) fn large_points<'a>(
     points
 }
 
+/// Each Receive Location of `receiving` that takes large Messages, refused
+/// where its transport takes each whole before it hands it over — it says so
+/// (`transport::Taking`) — one sentence each: a large Message is read a chunk
+/// at a time, never whole.
+pub(super) fn taking_large_whole(receiving: &[Receiving]) -> Vec<String> {
+    receiving
+        .iter()
+        .filter(|location| location.gate.lane.large())
+        .filter_map(|location| {
+            let because = location.transport.taking().whole()?;
+            Some(format!(
+                "the Receive Location '{}' takes large Messages, and {} takes each Message \
+                 whole before it hands it over: {because}; set {} off, or receive large \
+                 Messages over a transport that reads them as they arrive",
+                location.configured.name,
+                location.transport.name(),
+                configure::port::ALLOW_LARGE_MESSAGE
+            ))
+        })
+        .collect()
+}
+
 /// Each Send Port of `sends` that takes large Messages, refused where a
 /// Send Location it leaves by on this node gathers each Message whole
 /// before it sends — its transport says so (`transport::Sending`) — one
@@ -114,7 +136,11 @@ mod tests {
     use route_content::ContentSource;
 
     use super::*;
+    use authenticate::Acceptance;
+
+    use crate::budget::Lane;
     use crate::fixture::FarEnd;
+    use crate::tuning::Tuning;
     use crate::work_step::ResolvedSet;
 
     /// A Location or Port that takes large Messages is refused where a
@@ -151,6 +177,45 @@ mod tests {
                  parses all of it); a large Message is read a chunk at a time, never whole, so \
                  key it on what the Message carries beside its content, or set \
                  allow_large_message off"
+            ]
+        );
+    }
+
+    /// A Receive Location that takes large Messages is refused where its
+    /// transport takes each whole, in its transport's words; one that takes
+    /// none, or whose transport reads them as they arrive, is not.
+    #[test]
+    fn a_receive_location_taking_large_messages_is_refused_where_its_transport_takes_them_whole() {
+        let at = |name: &str, lane: Lane, streams: bool| {
+            let far = FarEnd::answering(Box::new(|_| Ok(()))).0.at(name);
+            Receiving {
+                configured: far.configured,
+                gate: ReceiveGate {
+                    lane,
+                    ..ReceiveGate::new(name, Acceptance::closed())
+                },
+                transport: if streams {
+                    Box::new(transport_file::FileTransport::new(name))
+                } else {
+                    far.transport
+                },
+                limits: Tuning::default().receive(),
+                pace: Tuning::default().pace(),
+                audit: None,
+            }
+        };
+        let receiving = [
+            at("Queue", Lane::Large, false),
+            at("Small", Lane::Small, false),
+            at("Files", Lane::Large, true),
+        ];
+        assert_eq!(
+            taking_large_whole(&receiving),
+            [
+                "the Receive Location 'Queue' takes large Messages, and far-end takes each \
+                 Message whole before it hands it over: a test's far end has the whole Message \
+                 before it says so; set allow_large_message off, or receive large Messages over \
+                 a transport that reads them as they arrive"
             ]
         );
     }

@@ -1,8 +1,8 @@
 //! How soon a Receive Location asks its transport again
 //! (`runtime-model.md` section 5, *How a receive runs*): a polled one that
 //! found nothing rests its poll interval, one that failed in a way asking
-//! again may mend rests its backoff, one whose receive waits by itself is
-//! asked again at once, and a stop ends a rest the moment it is raised.
+//! again may mend rests its backoff, one whose receive waited by itself for
+//! nothing is asked again at once, and a stop ends a rest the moment it is raised.
 //! Until 2026-10-12 every Location was asked again at once, and an idle
 //! polled one — a drop directory, a table — spun.
 //!
@@ -87,6 +87,10 @@ impl Transport for Idle {
 
     fn sending(&self) -> transport::Sending {
         transport::Sending::Streamed("it sends nothing")
+    }
+
+    fn taking(&self) -> transport::Taking {
+        transport::Taking::Streamed("nothing ever arrives")
     }
 
     fn send_from(&self, _: &str, _: transport::Outgoing<'_>) -> transport::Result<()> {
@@ -206,14 +210,21 @@ fn a_location_whose_receive_waits_is_asked_again_at_once() {
     };
     let quiet = serve("paced-waits", Waiting::Waits("accepts"), false, pace, true);
     assert!(quiet.took < NEVER, "it rested: {:?}", quiet.took);
-    let failed = serve(
-        "paced-waits-ran-out",
-        Waiting::Waits("accepts"),
-        true,
-        pace,
-        true,
-    );
-    assert!(failed.took < NEVER, "it backed off: {:?}", failed.took);
+}
+
+#[test]
+fn a_location_whose_waiting_receive_fails_backs_off() {
+    let pace = Pace {
+        poll: NEVER,
+        backoff: REST,
+        ..Pace::default()
+    };
+    let refused = Waiting::Waits("a broker that refuses connections");
+    let served = serve("paced-waits-refused", refused, true, pace, true);
+    // The stop comes at the last of them, and its drain asks once more at once.
+    let floor = REST * u32::try_from(RECEIVES - 1).expect("few");
+    assert!(served.took >= floor, "{:?} under {floor:?}", served.took);
+    assert!(served.took < NEVER, "it rested its poll: {:?}", served.took);
 }
 
 #[test]

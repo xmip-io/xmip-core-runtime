@@ -49,7 +49,8 @@ pub type Opened = transport::Result<Box<dyn Transport + Send + Sync>>;
 /// the program links, which its own secret goes out by (ADR-0019 clause 3, amendments
 /// 2026-12-03 and 2026-12-04; `crate::presenting`), the most one caller's turn on its receives
 /// takes, `[tuning] receive_turn` (ADR-0018, amendment 2026-11-14), and the node's Clock its
-/// spans count on (ADR-0068).
+/// spans count on (ADR-0068), and the Location itself as the cluster knows it, the same on every
+/// node it runs on (`transport::Configured::at_location`).
 pub type OnNode<'a> = (
     &'a NodeStart,
     Option<&'a Guard>,
@@ -58,6 +59,7 @@ pub type OnNode<'a> = (
     (Option<Presenting>, &'a Presenters),
     Duration,
     &'a Arc<dyn xcore::Clock>,
+    &'a str,
 );
 
 /// The file under a node's data directory its far ends' pinned keys are
@@ -377,7 +379,7 @@ mod tests {
     use super::*;
     use tcp::TcpTransport;
     use transport::Configured;
-    use transport::{Arrivals, Arrived, Directions, Outgoing, Sending, Waiting};
+    use transport::{Arrivals, Arrived, Directions, Outgoing, Sending, Taking, Waiting};
     use xcore::settings::{Read, Settings};
 
     /// A technology whose address names a broker and whose settings name
@@ -402,6 +404,10 @@ mod tests {
         }
         fn sending(&self) -> Sending {
             Sending::Streamed("nothing is held, as nothing is sent")
+        }
+
+        fn taking(&self) -> Taking {
+            Taking::Streamed("nothing is held, as nothing arrives")
         }
         fn send_from(&self, _target: &str, _outgoing: Outgoing<'_>) -> transport::Result<()> {
             Ok(())
@@ -446,6 +452,10 @@ mod tests {
         }
         fn sending(&self) -> Sending {
             Sending::Streamed("nothing is held, as nothing is sent")
+        }
+
+        fn taking(&self) -> Taking {
+            Taking::Streamed("nothing is held, as nothing arrives")
         }
         fn send_from(&self, _target: &str, _outgoing: Outgoing<'_>) -> transport::Result<()> {
             Ok(())

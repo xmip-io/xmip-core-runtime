@@ -113,6 +113,10 @@ impl Transport for Backlog {
         transport::Sending::Streamed("it sends nothing")
     }
 
+    fn taking(&self) -> transport::Taking {
+        transport::Taking::Streamed("it hands over what a test gave it")
+    }
+
     fn send_from(&self, _: &str, _: transport::Outgoing<'_>) -> transport::Result<()> {
         Ok(())
     }

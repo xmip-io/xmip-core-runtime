@@ -8,6 +8,8 @@ use persist::storage::{
 };
 use std::cell::Cell;
 use std::sync::Arc;
+use std::time::Duration;
+use transport::arrived::Record;
 use xcore::StreamId;
 
 pub(crate) struct Source {
@@ -16,7 +18,7 @@ pub(crate) struct Source {
     pub(super) reserved: Option<xcore::MessageId>,
     /// The transport's record key, and once its Location and its Party are
     /// known the receipt it is kept by.
-    key: Option<[u8; 32]>,
+    record: Option<Record>,
     receipt: Option<Receipt>,
     digest: [u8; 32],
     storage: Arc<dyn XmipStorage>,
@@ -28,11 +30,11 @@ pub(crate) struct Source {
 }
 
 impl Source {
-    pub(super) fn new(key: Option<[u8; 32]>, storage: Arc<dyn XmipStorage>) -> Self {
+    pub(super) fn new(record: Option<Record>, storage: Arc<dyn XmipStorage>) -> Self {
         Self {
             checkpoint: None,
             reserved: None,
-            key,
+            record,
             receipt: None,
             digest: [0; 32],
             storage,
@@ -51,7 +53,7 @@ impl Source {
         party: Option<xcore::PartyId>,
     ) -> Option<[u8; 32]> {
         let mut hash = Sha256::new();
-        hash.update(&self.key?);
+        hash.update(&self.record?.key);
         for name in [cluster, &gate.port, &gate.location] {
             hash.update(&(name.len() as u64).to_be_bytes());
             hash.update(name.as_bytes());
@@ -68,10 +70,15 @@ impl Source {
         gate: &ReceiveGate,
         party: Option<xcore::PartyId>,
     ) {
-        self.receipt = self.scoped(cluster, gate, party).map(|source| Receipt {
-            source,
-            kept: gate.receipts_kept,
-        });
+        // What lies on at its source is named again for as long as it does.
+        let kept = if self.record.is_some_and(|record| record.left) {
+            Duration::MAX
+        } else {
+            gate.receipts_kept
+        };
+        self.receipt = self
+            .scoped(cluster, gate, party)
+            .map(|source| Receipt { source, kept });
     }
 
     pub(crate) fn received(&mut self, digest: [u8; 32]) {
@@ -213,7 +220,28 @@ pub fn carry_record(
     pickup: &Pickup,
     gate: &ReceiveGate,
     received: ReceivedStream,
-    record: [u8; 32],
+    record: impl Into<Record>,
 ) -> Carried {
-    carry_reserved(runtime, pickup, gate, received, None, Some(record), None)
+    let record = Some(record.into());
+    carry_reserved(runtime, pickup, gate, received, None, record, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A receipt is kept as long as its Location says, and one of what lies
+    /// on at its source for as long as it may be named again.
+    #[test]
+    fn the_receipt_of_what_is_left_in_place_is_kept_without_end() {
+        let accept = authenticate::Acceptance::closed();
+        let gate = ReceiveGate::new("mail", accept);
+        for (left, kept) in [(false, gate.receipts_kept), (true, Duration::MAX)] {
+            let record = Record { key: [7; 32], left };
+            let storage: Arc<dyn XmipStorage> = Arc::clone(crate::ledger::in_memory());
+            let mut source = Source::new(Some(record), storage);
+            source.scope("cluster", &gate, None);
+            assert_eq!(source.receipt.map(|receipt| receipt.kept), Some(kept));
+        }
+    }
 }
