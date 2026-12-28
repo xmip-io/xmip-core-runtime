@@ -62,7 +62,6 @@
 //! sync_beat = "1s"                            # cluster's timing::BEAT
 //! sync_silence = "3s"                         # cluster's timing::SILENCE
 //! sync_handshake = "5s"                       # cluster's timing::HANDSHAKE
-//! sync_watch = "50ms"                         # cluster's timing::WATCH
 //! sync_connect = "2s"                         # cluster's timing::CONNECT
 //! sync_write = "10s"                          # cluster's timing::WRITE
 //! sync_retry = "50ms"                         # cluster's timing::RETRY
@@ -159,7 +158,6 @@ pub struct Tuning {
     pub sync_beat: Duration,
     pub sync_silence: Duration,
     pub sync_handshake: Duration,
-    pub sync_watch: Duration,
     pub sync_connect: Duration,
     pub sync_write: Duration,
     pub sync_retry: Duration,
@@ -267,7 +265,6 @@ impl Tuning {
             sync_beat: duration("sync_beat"),
             sync_silence: duration("sync_silence"),
             sync_handshake: duration("sync_handshake"),
-            sync_watch: duration("sync_watch"),
             sync_connect: duration("sync_connect"),
             sync_write: duration("sync_write"),
             sync_retry: duration("sync_retry"),

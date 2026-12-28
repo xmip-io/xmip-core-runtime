@@ -1,9 +1,8 @@
 //! One connection from a surface to a node's operate listener: TCP to the
 //! node's operate address with Xmip's mutual TLS agreeing `h2`, or the
 //! node's local endpoint on this machine (`plane::local`) — and HTTP/2
-//! carrying one call after another, read through `net::watched` so the
-//! surface ending reaches a read within [`WATCH`], or, on a pipe, by the
-//! read cancelled ([`Cancel`]).
+//! carrying one call after another, read through `net::watched`, its reads
+//! the surface's to end (`net::reads`).
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -12,17 +11,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use net::http2::{BoxedClient, Now};
+use net::reads::{Cuts, Reads};
 use net::watched::Watched;
 use serde_json::Value;
 use xcore::Clock;
 use xcore::lock::Locked;
 
 use crate::plane::call;
-use crate::plane::call::WATCH;
 use crate::plane::local::{self, Cancel, Stream};
-
-/// Whether the surface a line belongs to is ending.
-pub(crate) type Ending = Box<dyn Fn() -> bool + Send>;
 
 /// How a surface reaches its node.
 pub(crate) enum Reach {
@@ -66,6 +62,19 @@ pub(crate) enum Link {
     Local(Stream),
 }
 
+impl Link {
+    /// Each read from here on waits at most as long as `silence` takes to
+    /// be found passed; a pipe's waits until its deadline cancels it
+    /// (`plane::deadline`).
+    fn silent_after(&self, silence: Duration) -> std::io::Result<()> {
+        let timeout = net::watched::timeout(silence);
+        match self {
+            Self::Tls(guarded) => guarded.sock.set_read_timeout(Some(timeout)),
+            Self::Local(stream) => stream.read_within(timeout),
+        }
+    }
+}
+
 impl Read for Link {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         match self {
@@ -97,7 +106,7 @@ impl Write for Link {
 /// it stands then (`Line::hold`), in nanoseconds — on the Clock the line
 /// was handed.
 struct Asking {
-    watched: Watched<Link, Ending, Now>,
+    watched: Watched<Link, Now>,
     called: Arc<AtomicBool>,
     silence: Arc<AtomicU64>,
     /// Whether a write was tried since the call in hand began ([`Line::wrote`]).
@@ -108,8 +117,11 @@ impl Read for Asking {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         if self.called.swap(false, Ordering::SeqCst) {
             self.watched.heard = (self.watched.now)();
-            let silence = self.silence.load(Ordering::SeqCst);
-            self.watched.silence = Some(Duration::from_nanos(silence));
+            let silence = Some(Duration::from_nanos(self.silence.load(Ordering::SeqCst)));
+            if let Some(changed) = silence.filter(|_| silence != self.watched.silence) {
+                self.watched.reading.silent_after(changed)?;
+                self.watched.silence = silence;
+            }
         }
         self.watched.read(buffer)
     }
@@ -141,10 +153,11 @@ impl Line {
     /// the node's certificate names its host and reaches the anchors the
     /// configuration holds, and presenting this side's; an answer is
     /// waited for at most `silence` where the connection keeps time, and
-    /// not once `ending` says so. What ends a read or a write in flight,
-    /// where a connection has no timeout to look between, is put in
-    /// `cancel` as soon as the connection is made — before the handshake,
-    /// whose own read and write may wait on a node that does not answer.
+    /// not once the surface ends its reads through `cuts`. What ends a read
+    /// or a write whose deadline passed, on a pipe, which keeps no time, is
+    /// put in `cancel` as soon as the connection is made — before the
+    /// handshake, whose own read and write may wait on a node that does not
+    /// answer.
     /// The silence, and HTTP/2's frames in a span, are counted on `clock`.
     ///
     /// # Errors
@@ -154,27 +167,27 @@ impl Line {
         reach: &Reach,
         patience: Duration,
         silence: Duration,
-        ending: Ending,
+        cuts: &Cuts,
         cancel: &Mutex<Option<Cancel>>,
         clock: &Arc<dyn Clock>,
     ) -> Result<Self, String> {
-        let (link, authority, scheme, ends) = match reach {
+        let (link, reads, authority, scheme, ends) = match reach {
             Reach::Network {
                 address,
                 name,
                 config,
-            } => (
-                secured_as((address, name), config, patience)?,
-                address.clone(),
-                "https",
-                None,
-            ),
+            } => {
+                let (link, reads) = secured_as((address, name), config, patience, cuts)?;
+                (link, reads, address.clone(), "https", None)
+            }
             Reach::Local(path) => {
-                let stream = local::connect(path, patience)?;
-                stream.watch(WATCH).map_err(|error| error.to_string())?;
+                let mut stream = local::connect(path, patience)?;
+                let reads = stream.reads().map_err(|error| error.to_string())?;
+                cuts.take(&reads);
                 let ends = stream.cancel();
                 (
                     Link::Local(stream),
+                    reads,
                     "localhost".to_string(),
                     "http",
                     Some(ends),
@@ -182,8 +195,10 @@ impl Line {
             }
         };
         *cancel.locked() = ends;
-        let mut watched: Watched<Link, Ending, Now> =
-            Watched::new(link, ending, Box::new(xcore::clock::reading(clock)));
+        link.silent_after(silence)
+            .map_err(|error| error.to_string())?;
+        let mut watched: Watched<Link, Now> =
+            Watched::new(link, reads, Box::new(xcore::clock::reading(clock)));
         watched.silence = Some(silence);
         let called = Arc::new(AtomicBool::new(false));
         let silence = Arc::new(AtomicU64::new(nanos(silence)));
@@ -263,28 +278,34 @@ fn nanos(silence: Duration) -> u64 {
 }
 
 /// TCP to `address` and Xmip's mutual TLS agreeing `h2`, the node's
-/// certificate checked for `name`.
+/// certificate checked for `name`; its reads `cuts`' to end from the
+/// handshake on.
 fn secured_as(
     (address, name): (&str, &str),
     config: &Arc<tls::ClientConfig>,
     patience: Duration,
-) -> Result<Link, String> {
+    cuts: &Cuts,
+) -> Result<(Link, Reads), String> {
     let tcp = net::connect(address, Some(patience)).map_err(|failed| failed.message)?;
     tcp.set_nodelay(true)
         .and_then(|()| tcp.set_read_timeout(Some(patience)))
         .and_then(|()| tcp.set_write_timeout(Some(patience)))
         .map_err(|error| error.to_string())?;
-    let mut guarded =
-        tls::client_with(name, tcp, Arc::clone(config)).map_err(|failed| failed.message)?;
-    let agreed = tls::alpn::agreed(&mut guarded).map_err(|failed| failed.message)?;
+    let reads = Reads::of(&tcp).map_err(|error| error.to_string())?;
+    cuts.take(&reads);
+    let handshake = || {
+        let mut guarded = tls::client_with(name, tcp, Arc::clone(config))?;
+        let agreed = tls::alpn::agreed(&mut guarded)?;
+        Ok((guarded, agreed))
+    };
+    let (guarded, agreed) = reads
+        .waited(handshake)
+        .ok_or("the surface ended")?
+        .map_err(|failed: tls::TlsError| failed.message)?;
     if agreed.as_deref() != Some(b"h2") {
         return Err(format!("{address} did not agree h2: no operate listener"));
     }
-    guarded
-        .sock
-        .set_read_timeout(Some(WATCH))
-        .map_err(|error| error.to_string())?;
-    Ok(Link::Tls(Box::new(guarded)))
+    Ok((Link::Tls(Box::new(guarded)), reads))
 }
 
 /// The host of an operate address, `host:port` or `[v6]:port`.

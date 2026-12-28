@@ -43,6 +43,9 @@
 //!   sequence sent over Xmip Storage on loopback, each next under a
 //!   millisecond, and the processor time of a Message kept in order under
 //!   one and a half times one's side by side;
+//! - `stopped.rs`: an operate listener stopped and a surface dropped, over
+//!   loopback TLS and on the local endpoint, each within a millisecond
+//!   beyond its wakes;
 //! - `woken.rs`: a Message another node published is sent over the wire,
 //!   through one in-memory Storage node within a millisecond of one the
 //!   sending node published itself, each Storage call of the sending node
@@ -110,6 +113,7 @@ mod running;
 mod send_drain;
 mod sequenced_cost;
 mod side_by_side;
+mod stopped;
 mod woken;
 mod work_drain;
 mod work_turn;

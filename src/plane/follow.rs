@@ -28,15 +28,20 @@ use crate::plane::shared::Shared;
 /// counted on the surface's Clock (`Shared::ran_out`).
 pub(crate) fn run(shared: &Arc<Shared>) {
     let mut attempt = 0usize;
-    while !shared.ending() {
+    loop {
+        // Before the end is looked at: a drop that finds no connect under
+        // way is seen here, and none begins after it.
+        shared.connecting.store(true, Ordering::SeqCst);
+        if shared.ending() {
+            return;
+        }
         let began = shared.clock.monotonic_nanos();
         shared.trying.arm(shared.patience);
-        shared.connecting.store(true, Ordering::SeqCst);
         let opened = Line::open(
             &shared.reach,
             shared.patience,
             shared.patience,
-            shared.ended(),
+            &shared.cuts,
             &shared.following,
             &shared.clock,
         );

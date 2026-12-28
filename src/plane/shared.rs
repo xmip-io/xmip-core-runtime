@@ -7,13 +7,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use net::reads::Cuts;
 use xcore::Clock;
 use xcore::clock::between;
 use xcore::lock::Locked;
-use xcore::wake::Wake;
+use xcore::wake::{Revision, Wake};
 
 use crate::plane::deadline::Deadline;
-use crate::plane::line::{Ending, Line, Reach};
+use crate::plane::line::{Line, Reach};
 use crate::plane::local::Cancel;
 use crate::plane::remote::{Follows, State};
 
@@ -33,11 +34,18 @@ pub(crate) struct Shared {
     pub(crate) retry: Vec<Duration>,
     pub(crate) state: Mutex<State>,
     pub(crate) told: Wake,
-    pub(crate) ending: Arc<AtomicBool>,
-    /// In a connect, which nothing cuts short.
+    /// The waits of their own a follower is told on ([`Remote::waking`]).
+    ///
+    /// [`Remote::waking`]: crate::plane::Remote::waking
+    pub(crate) waking: Mutex<Vec<std::sync::Weak<Revision>>>,
+    pub(crate) ending: AtomicBool,
+    /// In a connect, which nothing cuts short: set before the end is looked
+    /// at, as the end is set before this is.
     pub(crate) connecting: AtomicBool,
-    /// What ends a read the follow's line, or the asking line, waits in,
-    /// where the line has no timeout to look between.
+    /// What ends both lines' reads as the surface ends.
+    pub(crate) cuts: Cuts,
+    /// What ends a read the follow's line, or the asking line, waits in
+    /// past its deadline, on a pipe, which keeps no time itself.
     pub(crate) following: Mutex<Option<Cancel>>,
     /// Which publication the follow asks the node for, named by the first
     /// wait that names one (`remote::cluster`); the node's own until then.
@@ -65,7 +73,19 @@ impl Shared {
         change(&mut state);
         state.told += 1;
         drop(state);
+        self.woken();
+    }
+
+    /// Wake every wait on what the follow tells, so each looks again.
+    pub(crate) fn woken(&self) {
         self.told.notify_all();
+        self.waking.locked().retain(|waiting| {
+            let waiting = waiting.upgrade();
+            if let Some(waiting) = &waiting {
+                waiting.wake();
+            }
+            waiting.is_some()
+        });
     }
 
     pub(crate) fn ending(&self) -> bool {
@@ -85,12 +105,6 @@ impl Shared {
         self.follows.get().copied().unwrap_or_default()
     }
 
-    /// What a line of this surface asks whether it ends by.
-    pub(crate) fn ended(&self) -> Ending {
-        let ending = Arc::clone(&self.ending);
-        Box::new(move || ending.load(Ordering::SeqCst))
-    }
-
     /// Cancel a read the asking line waits in.
     pub(crate) fn cancel_asking(&self) {
         if let Some(cancel) = &*self.asking.locked() {
@@ -102,15 +116,6 @@ impl Shared {
     pub(crate) fn cancel_following(&self) {
         if let Some(cancel) = &*self.following.locked() {
             cancel.cancel();
-        }
-    }
-
-    /// Cancel a read either line waits in.
-    pub(crate) fn cancel(&self) {
-        for slot in [&self.following, &self.asking] {
-            if let Some(cancel) = &*slot.locked() {
-                cancel.cancel();
-            }
         }
     }
 }

@@ -231,7 +231,10 @@ impl Pickup {
             storage,
             audit,
             versions,
-            state: Mutex::new(State { entries }),
+            state: Mutex::new(State {
+                entries,
+                closed: false,
+            }),
             wake: Wake::new(),
             clock,
             ceiling,
@@ -358,10 +361,7 @@ mod tests {
         let standing = &pickup.standing()[0];
         assert_eq!((standing.held, standing.picked_up), (3, 1));
         assert_eq!(standing.state, PauseState::Paused);
-        assert!(
-            pickup.released(Duration::ZERO, 8).is_empty(),
-            "nothing let go"
-        );
+        assert!(pickup.released(8).is_empty(), "nothing let go");
 
         let said = pickup.act("orders", Act::Resume, "alice").expect("resumed");
         assert!(said.contains("the 3 it held"), "{said}");
@@ -370,7 +370,7 @@ mod tests {
             1,
             "joins the end of what it held"
         );
-        let released = pickup.released(Duration::ZERO, 8);
+        let released = pickup.released(8);
         assert_eq!(bodies(&released), ["one", "two", "three", "four"]);
         let places: Vec<u64> = released.iter().map(|one| one.held.sequence).collect();
         assert_eq!(places, [0, 1, 2, 3], "the Ledger's order");
@@ -402,13 +402,13 @@ mod tests {
         assert_eq!(standing.state, PauseState::Paused, "still paused");
         assert_eq!((standing.held, standing.by.as_str()), (2, "alice"));
         after.act("orders", Act::Resume, "alice").expect("resumed");
-        let released = after.released(Duration::ZERO, 8);
+        let released = after.released(8);
         assert_eq!(bodies(&released), ["one", "two"]);
         deliver(&after, &released[0]);
         drop(after);
 
         let again = opened(storage);
-        let released = again.released(Duration::ZERO, 8);
+        let released = again.released(8);
         assert_eq!(
             bodies(&released),
             ["two"],
@@ -436,15 +436,30 @@ mod tests {
         pickup.act("orders", Act::Resume, "alice").expect("resumed");
 
         failing.fail(Operation::ReadHeld, 1);
-        assert!(pickup.released(Duration::ZERO, 8).is_empty(), "not read");
+        assert!(pickup.released(8).is_empty(), "not read");
         clock.pass(AGAIN.checked_sub(Duration::from_nanos(1)).expect("a span"));
-        assert!(
-            pickup.released(Duration::ZERO, 8).is_empty(),
-            "not read again before AGAIN"
-        );
+        assert!(pickup.released(8).is_empty(), "not read again before AGAIN");
         clock.pass(Duration::from_nanos(1));
-        let released = pickup.released(Duration::ZERO, 8);
+        let released = pickup.released(8);
         assert_eq!(bodies(&released), ["one"], "read again once AGAIN passed");
+    }
+
+    #[test]
+    fn a_wait_for_something_to_pick_up_ends_as_it_is_resumed_and_as_the_node_stops() {
+        let storage = crate::ledger::in_memory();
+        let pickup = opened(storage);
+        pickup.act("orders", Act::Pause, "alice").expect("paused");
+        route(&pickup, storage, "one");
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| (pickup.awaited(8), pickup.awaited(8)));
+            pickup.act("orders", Act::Resume, "alice").expect("resumed");
+            pickup.close();
+            // Joined, both waits were woken: neither ends by itself.
+            let (first, second) = waiting.join().expect("the waiter ends");
+            assert!(second.is_empty(), "closed for good");
+            assert!(first.len() <= 1, "{first:?}");
+        });
+        assert!(pickup.awaited(8).is_empty(), "closed before the wait");
     }
 
     #[test]

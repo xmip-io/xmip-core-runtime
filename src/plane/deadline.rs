@@ -240,7 +240,7 @@ fn watch(watcher: &Watcher) -> ! {
 #[derive(Debug)]
 pub struct Hung {
     path: std::path::PathBuf,
-    held: Option<std::thread::JoinHandle<HungAccept>>,
+    held: Option<net::accepting::Accepting<HungAccept>>,
 }
 
 /// What a [`Hung`] node's accept ends with: the connection it took and its
@@ -264,7 +264,10 @@ impl Hung {
         use crate::plane::local::{Acceptor, Admitting, place};
         let path = place(name).expect("a name");
         let acceptor = Acceptor::bind(&path, Admitting::default()).expect("bound");
-        let held = std::thread::spawn(move || acceptor.accept().map(|stream| (stream, acceptor)));
+        let held = net::accepting::started("a stand-in node", move || {
+            acceptor.accept().map(|stream| (stream, acceptor))
+        })
+        .expect("the thread started");
         Self {
             path,
             held: Some(held),
@@ -288,7 +291,7 @@ impl Drop for Hung {
 /// processor that long waited for good, and the test with it (2026-10-21,
 /// beside eight processor-bound jobs).
 #[cfg(all(feature = "node", any(test, feature = "test-support")))]
-fn accepted<T>(held: std::thread::JoinHandle<T>, path: &Path) -> std::thread::Result<T> {
+fn accepted<T>(held: net::accepting::Accepting<T>, path: &Path) -> std::thread::Result<T> {
     net::accepting::woken(held, Duration::from_secs(1), || {
         crate::plane::local::wake(path)
     })
@@ -325,7 +328,10 @@ mod tests {
         let name = format!("xmip-deadline-late-{}", std::process::id());
         let path = place(&name).expect("a name");
         let acceptor = Acceptor::bind(&path, Admitting::default()).expect("bound");
-        let held = std::thread::spawn(move || acceptor.accept().map(|stream| (stream, acceptor)));
+        let held = net::accepting::started("a stand-in node", move || {
+            acceptor.accept().map(|stream| (stream, acceptor))
+        })
+        .expect("the thread started");
         let mut stream =
             crate::plane::local::connect(&path, Duration::from_secs(5)).expect("connected");
         let shared = Arc::new(Shared {
@@ -337,7 +343,9 @@ mod tests {
             retry: Vec::new(),
             state: Mutex::new(crate::plane::remote::State::default()),
             told: Wake::new(),
-            ending: Arc::new(AtomicBool::new(false)),
+            waking: Mutex::default(),
+            ending: AtomicBool::new(false),
+            cuts: net::reads::Cuts::default(),
             connecting: AtomicBool::new(false),
             following: Mutex::new(None),
             follows: OnceLock::new(),

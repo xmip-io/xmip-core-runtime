@@ -6,6 +6,7 @@ use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use net::reads::Reads;
 use tls::duplex::{ServedReading, ServedWriting};
 use tls::peer::Unanswered;
 use xcore::lock::Locked;
@@ -19,6 +20,8 @@ pub struct SecureSession {
     reading: Mutex<ServedReading>,
     writing: Mutex<ServedWriting>,
     socket: TcpStream,
+    /// What a close ends a read waiting on another thread through.
+    reads: Reads,
     presented: Option<Vec<u8>>,
     local: SocketAddr,
     remote: SocketAddr,
@@ -78,12 +81,14 @@ impl SecureSession {
             .sock
             .try_clone()
             .map_err(|f| released(failed("holding the socket", f)))?;
+        let reads = Reads::of(&socket).map_err(|f| released(failed("holding the socket", f)))?;
         let split = tls::duplex::split(guarded).map_err(|f| released(Unanswered::Failed(f)))?;
         Ok(Self {
             _connection: taken.connection,
             reading: Mutex::new(split.reading),
             writing: Mutex::new(split.writing),
             socket,
+            reads,
             presented,
             local,
             remote,
@@ -127,8 +132,8 @@ impl SecureSession {
     ///
     /// Where the record could not be read.
     pub fn read(&self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        let read = self.reading.locked().read(buffer);
-        match read {
+        let mut reading = self.reading.locked();
+        match self.reads.read(|| reading.read(buffer)) {
             Err(ended) if ended_by(&ended) => Ok(0),
             read => read,
         }
@@ -146,13 +151,14 @@ impl SecureSession {
     }
 
     /// Close: the client told the session is closing where no write holds
-    /// the connection, and the socket shut both ways, so a read waiting on
-    /// another thread wakes to its end — at once, a write blocked on a
-    /// client that reads nothing included.
+    /// the connection, a read waiting on another thread ended
+    /// (`net::reads`), and the socket shut both ways, so a write blocked on
+    /// a client that reads nothing ends too.
     pub fn close(&self) {
         if let Ok(mut writing) = self.writing.try_lock() {
             writing.close();
         }
+        self.reads.cut().end();
         #[expect(
             clippy::let_underscore_must_use,
             reason = "a socket its client already closed refuses the shutdown, and is shut"

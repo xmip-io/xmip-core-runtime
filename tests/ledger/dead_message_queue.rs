@@ -16,7 +16,6 @@
 use std::assert_matches;
 use std::io::Cursor;
 use std::sync::Arc;
-use std::time::Duration;
 
 use journey::Journey;
 use persist::storage::{Ask, Query, Span, XmipStorage, dead_message_queue, named};
@@ -214,7 +213,7 @@ fn a_replay_once_a_subscription_matches_opens_its_journeys_and_takes_the_entry_o
         1,
         "once"
     );
-    let released = after.released(Duration::ZERO, 8);
+    let released = after.released(8);
     assert_eq!(released.len(), 1);
     assert_eq!(released[0].subscription, "onward");
     assert_eq!(released[0].held.hold.journey, journey);

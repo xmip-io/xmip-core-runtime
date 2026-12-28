@@ -331,7 +331,6 @@ pub const TUNING: &Settings = &Settings {
         sync::BEAT,
         sync::SILENCE,
         sync::HANDSHAKE,
-        sync::WATCH,
         sync::CONNECT,
         sync::WRITE,
         sync::RETRY,

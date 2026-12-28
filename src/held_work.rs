@@ -22,8 +22,6 @@
 //! queue, to be read again from its place, so nothing is passed over that
 //! was not read.
 
-use std::time::Duration;
-
 use persist::storage::{HandOn, Hold};
 use xcore::told::told;
 
@@ -33,20 +31,18 @@ use crate::pickup::{Pickup, Released};
 use crate::send_step::{self, Departure, read};
 use crate::stopping::Stopping;
 
-/// How long the node waits for something to pick up before it looks
-/// whether it is stopping: a resume or a hold wakes it at once.
-const WAIT: Duration = Duration::from_millis(50);
-
 /// The most held Messages taken at once.
 const MOST: usize = 64;
 
 /// What the node picks up, as it is let go of, until it stops. A
 /// Subscription whose held Message is to be read again has the rest of
-/// what it let go of this time read again too, so its order holds.
+/// what it let go of this time read again too, so its order holds. It
+/// waits for a resume or a hold, and the node's stop ends the wait: it looks
+/// at nothing meanwhile.
 pub(crate) fn pick_up_released(runtime: &Runtime<'_>, pickup: &Pickup, stopping: &Stopping) {
     while !stopping.raised() {
         let mut stalled: Vec<String> = Vec::new();
-        for released in pickup.released(WAIT, MOST) {
+        for released in pickup.awaited(MOST) {
             if stalled.contains(&released.subscription) {
                 pickup.again(&released);
                 continue;

@@ -68,19 +68,17 @@ pub(crate) fn proven(
         .and_then(|()| tcp.set_write_timeout(Some(within)))
         .and_then(|()| tcp.set_nodelay(true))
         .map_err(|f| failed("bounding the handshake", f))?;
+    // The handshake's own: a session handed over is its holder's to close.
+    let reads = net::reads::Reads::of(&tcp).map_err(|f| failed("holding the socket", f))?;
+    waiting.cuts.take(&reads);
     let (prover, listener) = (waiting.prover, waiting.listener.as_slice());
     let spent = Spent::begin();
     let bound = {
         let _own = spent.entered();
         fresh::bound(listener)
     };
-    let (guarded, recorded) = tls::possession::handshaken(
-        tcp,
-        config,
-        bound.binding,
-        until,
-        (within, &|| waiting.stopping()),
-    )?;
+    let (guarded, recorded) =
+        tls::possession::handshaken(tcp, config, bound.binding, until, &reads)?;
     let (presented, caller) = {
         let _own = spent.entered();
         let presented = tls::peer::presented(&guarded.conn);

@@ -67,6 +67,8 @@ impl Form for Standing {
 
 pub(super) struct State {
     pub(super) entries: Vec<Entry>,
+    /// Whether its node stops: nothing more is waited for.
+    pub(super) closed: bool,
 }
 
 pub(super) struct Entry {
@@ -101,6 +103,14 @@ impl State {
         self.entries
             .iter()
             .position(|entry| entry.configured.name() == name)
+    }
+
+    /// When the first queue that could not be read is to be read again,
+    /// where one waits to be.
+    pub(super) fn again_at(&self) -> Option<i128> {
+        let waiting = |entry: &&Entry| entry.pending && !entry.standing.paused;
+        let entries = self.entries.iter().filter(waiting);
+        entries.filter_map(|entry| entry.not_before).min()
     }
 
     /// Whether any queue is the node's to read at `now`.

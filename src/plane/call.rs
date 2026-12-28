@@ -9,11 +9,6 @@ use net::grpc;
 use net::http::{Request, Response};
 use serde_json::Value;
 
-/// How often a connection waiting on its peer looks whether its end stops
-/// — a listener stopping, a surface ending. An arriving byte wakes it at
-/// once; this bounds only how long a stop waits for an idle connection.
-pub(crate) const WATCH: Duration = Duration::from_millis(50);
-
 /// The longest one wait is held before it is answered with the revision
 /// unchanged: what a surface's own patience allows for.
 pub const LONGEST_WAIT: Duration = Duration::from_secs(25);

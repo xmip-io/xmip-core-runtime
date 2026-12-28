@@ -106,7 +106,7 @@ impl Shared {
             &self.reach,
             patience,
             patience,
-            self.ended(),
+            &self.cuts,
             &self.asking,
             &self.clock,
         );

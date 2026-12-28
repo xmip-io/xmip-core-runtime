@@ -25,12 +25,6 @@ pub(super) const HANDSHAKE: Setting = duration(
      the sync listener answers it; each read where the node links to another.",
 );
 
-pub(super) const WATCH: Setting = duration(
-    "sync_watch",
-    timing::WATCH,
-    "How often a sync link waiting to read looks whether its side is ending.",
-);
-
 pub(super) const CONNECT: Setting = duration(
     "sync_connect",
     timing::CONNECT,

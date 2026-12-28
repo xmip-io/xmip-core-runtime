@@ -337,6 +337,7 @@ impl Running {
 
     fn halt(&mut self) {
         self.stopping.raise();
+        self.pickup.close();
         if let Some(serving) = self.serving.take()
             && serving.join().is_err()
         {

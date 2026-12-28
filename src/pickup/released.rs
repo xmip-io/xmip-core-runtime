@@ -5,13 +5,11 @@
 //! first*). A queue that could not be read is read again [`AGAIN`] later on
 //! the node's Clock (ADR-0068, amendment 2026-11-15).
 
-use std::time::Duration;
-
 use journey::Journey;
 use persist::storage::{HandOn, Held};
 use route::Subscriber;
 use xcore::IdGenerator;
-use xcore::clock::nanos;
+use xcore::clock::{between, nanos};
 
 use super::{AGAIN, Pickup};
 use crate::pickup::state::Entry;
@@ -28,21 +26,46 @@ pub struct Released {
 }
 
 impl Pickup {
+    /// [`Pickup::released`], once there is something to pick up: waited for
+    /// until a resume or a hold lets go of it, a queue that could not be read
+    /// is to be read again, or the node's stop closes the pickup
+    /// ([`Pickup::close`]), which answers nothing.
+    pub fn awaited(&self, max: usize) -> Vec<Released> {
+        let mut state = self.lock();
+        loop {
+            let now = self.clock.monotonic_nanos();
+            if state.closed {
+                return Vec::new();
+            }
+            if state.ready(now) {
+                break;
+            }
+            state = match state.again_at() {
+                Some(at) => {
+                    let left = between(now, at);
+                    self.wake.wait_timeout(&self.state, state, left).0
+                }
+                None => self.wake.wait(&self.state, state),
+            };
+        }
+        drop(state);
+        self.released(max)
+    }
+
+    /// The node stops: a wait for something to pick up ends now, and each
+    /// after it before it begins.
+    pub fn close(&self) {
+        self.lock().closed = true;
+        self.wake.notify_all();
+    }
+
     /// Up to `max` held Messages the node is to pick up now, oldest first
-    /// in each queue, waiting up to `timeout` for a queue to read. Each is
-    /// the node's until it says it is [`Pickup::moved`], [`Pickup::passed`]
+    /// in each queue. Each is the node's until it says it is [`Pickup::moved`], [`Pickup::passed`]
     /// or to be read [`Pickup::again`]. A queue that could not be read is
     /// audited and read again, from where it was, after a while.
-    pub fn released(&self, timeout: Duration, max: usize) -> Vec<Released> {
-        let mut state = self.lock();
-        let now = || self.clock.monotonic_nanos();
-        if !state.ready(now()) && !timeout.is_zero() {
-            state = self
-                .wake
-                .wait_timeout_while(&self.state, state, timeout, |state| !state.ready(now()))
-                .0;
-        }
-        let now = now();
+    pub fn released(&self, max: usize) -> Vec<Released> {
+        let state = self.lock();
+        let now = self.clock.monotonic_nanos();
         let asks: Vec<(usize, u128, u64)> = state
             .entries
             .iter()

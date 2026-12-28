@@ -634,12 +634,34 @@ mod tests {
         assert!(plist.contains(&format!("<string>{audit}</string>")));
         let settings = windows_service_settings(&definition);
         assert_eq!(settings[0].1[0], "description");
+        let (program, arguments) = settings.last().expect("its environment");
+        assert_eq!(program, "reg.exe");
+        assert!(arguments.contains(&format!("XMIP_AUDIT_DIRECTORY={audit}")));
+    }
+
+    /// Open problem 699, 2026-12-28: a surface on Windows knew a node's pipe
+    /// by its service's name alone, so a renamed endpoint was refused.
+    #[test]
+    fn the_windows_registration_states_the_endpoint_the_node_serves() {
+        let endpoint = format!("operate-{}", node());
+        let service = node_service().serving_at(&endpoint);
+        let key = format!(r"HKLM\SYSTEM\CurrentControlSet\Services\xmip-{}", node());
+        let stated = [
+            "add",
+            &key,
+            "/v",
+            net::pipe::ENDPOINT_VALUE,
+            "/t",
+            "REG_SZ",
+            "/d",
+            &endpoint,
+            "/f",
+        ];
+
+        let settings = windows_service_settings(&service);
+
         assert_eq!(settings[1].0, "reg.exe");
-        assert!(
-            settings[1]
-                .1
-                .contains(&format!("XMIP_AUDIT_DIRECTORY={audit}"))
-        );
+        assert_eq!(settings[1].1, stated);
     }
 
     #[test]
@@ -648,7 +670,12 @@ mod tests {
 
         assert!(!unit(&definition).contains("Environment="));
         assert!(!launchd_plist(&definition).contains("EnvironmentVariables"));
-        assert_eq!(windows_service_settings(&definition).len(), 1);
+        let settings = windows_service_settings(&definition);
+        assert!(
+            !settings
+                .iter()
+                .any(|(_, arguments)| arguments.contains(&String::from("Environment")))
+        );
     }
 
     #[test]

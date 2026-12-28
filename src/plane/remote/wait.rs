@@ -3,9 +3,11 @@
 //! its other callers (`plane::gather`) — ended by what stops the one
 //! waiting, woken without ending the surface.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use xcore::lock::Locked;
+use xcore::wake::Revision;
 
 use super::{Remote, State};
 
@@ -35,6 +37,20 @@ impl Remote {
             })
             .0
             .clone()
+    }
+
+    /// Wake `waiting` too each time the follow tells and as the surface
+    /// ends, for as long as it lives: a follower that waits on a stop of
+    /// its own waits on that one thing, and a raise of it ends the wait at
+    /// once.
+    pub fn waking(&self, waiting: &Arc<Revision>) {
+        self.shared.waking.locked().push(Arc::downgrade(waiting));
+    }
+
+    /// Whether the surface was ended ([`Remote::end`]).
+    #[must_use]
+    pub fn ended(&self) -> bool {
+        self.shared.ending()
     }
 
     /// Wake every wait, so it looks at what stops it, with nothing told and

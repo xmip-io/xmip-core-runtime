@@ -21,9 +21,9 @@
 //! anyone else; a node refuses to make its endpoint in any other (open
 //! problem 35; both levels since 2026-11-15, `super::folders::guarded`).
 //!
-//! A socket has a read timeout, so a read waiting on its peer is ended by
-//! `net::watched` looking between short ones, and [`Cancel`] has nothing
-//! to do.
+//! A read waiting on its peer is ended by its side through `net::reads`,
+//! and by the socket's own read timeout where its deadline passes, so
+//! [`Cancel`] has nothing to do.
 
 use std::io::{Read, Write};
 #[cfg(feature = "node")]
@@ -279,12 +279,25 @@ impl Stream {
         }
     }
 
-    /// Wait at most `within` on each read, so `net::watched` looks between.
+    /// Its reads, which its side ends (`net::reads`).
+    ///
+    /// # Errors
+    ///
+    /// Where the system gives no second handle to the socket.
+    #[expect(
+        clippy::needless_pass_by_ref_mut,
+        reason = "one signature with Windows, where the pipe keeps the event its reads wait on"
+    )]
+    pub(crate) fn reads(&mut self) -> std::io::Result<net::reads::Reads> {
+        net::reads::Reads::of_unix(&self.socket)
+    }
+
+    /// Wait at most `within` on each read.
     ///
     /// # Errors
     ///
     /// The socket's own failure.
-    pub(crate) fn watch(&self, within: Duration) -> std::io::Result<()> {
+    pub(crate) fn read_within(&self, within: Duration) -> std::io::Result<()> {
         self.socket.set_read_timeout(Some(within))
     }
 

@@ -34,7 +34,7 @@ use crate::plane::call::PUBLICATION;
 use crate::plane::deadline::{self, Deadline};
 use crate::plane::follow;
 use crate::plane::line::{Reach, host_of};
-use crate::plane::local::{self, CANCELLED_AGAIN};
+use crate::plane::local;
 use crate::plane::shared::Shared;
 
 mod act;
@@ -53,8 +53,7 @@ pub(crate) use asking::Unanswered;
 pub(crate) use cluster::Waited;
 pub use cluster::{Clustered, Follows};
 
-/// How long a drop waits for the follow to end once its read is
-/// cancelled, cancelling it again each [`CANCELLED_AGAIN`].
+/// How long a drop waits for the follow to end once its reads are ended.
 const FOLLOW_ENDS: Duration = Duration::from_secs(1);
 
 /// How long a connect, a handshake or an answer waits on a node on another
@@ -201,8 +200,10 @@ impl Remote {
                     ..State::default()
                 }),
                 told: Wake::new(),
-                ending: Arc::new(AtomicBool::new(false)),
+                waking: Mutex::default(),
+                ending: AtomicBool::new(false),
                 connecting: AtomicBool::new(false),
+                cuts: net::reads::Cuts::default(),
                 following: Mutex::new(None),
                 follows: std::sync::OnceLock::new(),
                 asking: Mutex::new(None),
@@ -306,15 +307,12 @@ impl Remote {
     /// may still be in flight on another: what a binding asks before it
     /// frees the handle.
     pub fn end(&self) {
-        // Every line reads through `net::watched`, which sees this within
-        // a WATCH; every wait is woken now.
         self.shared.ending.store(true, Ordering::SeqCst);
-        {
-            let _state = self.shared.state.locked();
-            self.shared.told.notify_all();
-        }
-        // A line on a pipe has no timeout to look between: its read ends.
-        self.shared.cancel();
+        // Under its lock and let go: a wait about to begin has seen it.
+        drop(self.shared.state.locked());
+        self.shared.woken();
+        // Both lines read through `net::reads`: one waiting ends now.
+        self.shared.cuts.end();
     }
 }
 
@@ -324,19 +322,10 @@ impl Drop for Remote {
         let follow = self.follow.locked().take();
         // A follow in a connect is not waited for: it ends when the connect
         // does, holding nothing of this side's but what it shares.
-        let Some(follow) = follow else {
-            return;
-        };
-        let until = Instant::now() + FOLLOW_ENDS;
-        let ended = follow.ending().ended_by_asking(until, CANCELLED_AGAIN, || {
-            let connecting = self.shared.connecting.load(Ordering::SeqCst);
-            if !connecting {
-                self.shared.cancel();
-            }
-            !connecting
-        });
-        if ended {
-            follow.joined_by(until, "the operate follow");
+        if let Some(follow) = follow
+            && !self.shared.connecting.load(Ordering::SeqCst)
+        {
+            follow.joined_by(Instant::now() + FOLLOW_ENDS, "the operate follow");
         }
     }
 }

@@ -22,11 +22,11 @@ use std::collections::VecDeque;
 use std::net::{SocketAddr, TcpListener};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::thread::JoinHandle;
 use std::time::Duration;
 use xcore::lock::{Locked, Waited};
 use xcore::told::told;
 
+use net::reads::Cuts;
 use tls::peer::Unanswered;
 
 use crate::plane::held::{self, Prover};
@@ -73,6 +73,8 @@ pub(crate) struct Waiting {
     finished: Mutex<VecDeque<Result<SecureSession, Unanswered>>>,
     ready: Condvar,
     stopping: AtomicBool,
+    /// What ends the handshakes in progress as the listener stops.
+    pub(crate) cuts: Cuts,
     pub(crate) prover: Prover,
     pub(crate) listener: Vec<u8>,
 }
@@ -80,10 +82,6 @@ pub(crate) struct Waiting {
 impl Waiting {
     fn finished(&self) -> MutexGuard<'_, VecDeque<Result<SecureSession, Unanswered>>> {
         self.finished.locked()
-    }
-
-    pub(crate) fn stopping(&self) -> bool {
-        self.stopping.load(Ordering::SeqCst)
     }
 
     fn hand(&self, handshake: Result<SecureSession, Unanswered>) {
@@ -94,16 +92,16 @@ impl Waiting {
 
 /// A web host's HTTPS listener.
 pub struct SecureListener {
-    local: SocketAddr,
+    shuts: net::accepting::Shuts,
     pub(crate) prover: Prover,
     waiting: Arc<Waiting>,
-    accepting: Mutex<Option<JoinHandle<()>>>,
+    accepting: Mutex<Option<net::accepting::Accepting<()>>>,
 }
 
 impl core::fmt::Debug for SecureListener {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("SecureListener")
-            .field("local", &self.local)
+            .field("local", &self.shuts.address())
             .finish_non_exhaustive()
     }
 }
@@ -137,24 +135,24 @@ impl SecureListener {
             .to_vec();
         let bound = TcpListener::bind(address)
             .map_err(|failure| format!("binding {address}: {failure}"))?;
-        let local = bound
-            .local_addr()
+        let (door, shuts) = net::accepting::Door::of(bound)
             .map_err(|failure| format!("where {address} is bound: {failure}"))?;
         let prover = Prover::next();
         let waiting = Arc::new(Waiting {
             finished: Mutex::default(),
             ready: Condvar::new(),
             stopping: AtomicBool::new(false),
+            cuts: Cuts::default(),
             prover,
             listener,
         });
         let shared = Arc::clone(&waiting);
-        let accepting = std::thread::Builder::new()
-            .name("xmip-secure-accept".to_string())
-            .spawn(move || accept_all(&bound, &config, &shared))
-            .map_err(|failure| format!("starting the listener's thread: {failure}"))?;
+        let accepting = net::accepting::started("xmip-secure-accept", move || {
+            accept_all(&door, &config, &shared);
+        })
+        .map_err(|failure| format!("starting the listener's thread: {failure}"))?;
         Ok(Self {
-            local,
+            shuts,
             prover,
             waiting,
             accepting: Mutex::new(Some(accepting)),
@@ -164,7 +162,7 @@ impl SecureListener {
     /// Where it listens, the port a bind to port 0 was given included.
     #[must_use]
     pub const fn address(&self) -> SocketAddr {
-        self.local
+        self.shuts.address()
     }
 
     /// The next connection whose handshake has finished, or why one did
@@ -188,21 +186,21 @@ impl SecureListener {
     }
 
     /// Stop: nothing accepted after, every accept waiting woken and told
-    /// [`Accepted::Stopped`], the accepting thread joined, and every caller
+    /// [`Accepted::Stopped`], every handshake in progress ended, the
+    /// accepting thread joined, and every caller
     /// its sessions proved revoked (`plane::held::revoke`). A connection
     /// already handed over is its holder's to close.
     pub fn stop(&self) {
         held::revoke(self.prover);
         self.waiting.stopping.store(true, Ordering::SeqCst);
+        self.waiting.cuts.end();
         {
             let _finished = self.waiting.finished();
             self.waiting.ready.notify_all();
         }
         let accepting = self.accepting.locked().take();
         if let Some(accepting) = accepting {
-            let local = self.local;
-            let ended =
-                net::accepting::woken(accepting, WAKE, || net::accepting::knock(local, WAKE));
+            let ended = net::accepting::woken(accepting, WAKE, || self.shuts.shut(WAKE));
             told(
                 ended.map_err(|thrown| xcore::told::said(thrown.as_ref())),
                 "the secure listener's accepting thread panicked",
@@ -220,11 +218,15 @@ impl Drop for SecureListener {
 /// Accept until stopped, each handshake on a thread of its own; an accept
 /// that failed asked again after a pause (`net::accepting::each`), never in
 /// a loop holding a processor.
-fn accept_all(bound: &TcpListener, config: &Arc<tls::ServerConfig>, waiting: &Arc<Waiting>) {
+fn accept_all(
+    door: &net::accepting::Door,
+    config: &Arc<tls::ServerConfig>,
+    waiting: &Arc<Waiting>,
+) {
     let counts = net::accepting::Counts::new(crate::plane::limits::OPERATE);
     net::accepting::each(
-        // bounded: a listener accepts as long as its host serves; a stop knocks
-        || bound.accept(),
+        // bounded: a listener accepts as long as its host serves; a stop shuts its door
+        || door.accept(),
         || waiting.stopping.load(Ordering::SeqCst),
         |(tcp, _)| {
             let Ok(taken) = counts.take() else {
@@ -249,6 +251,7 @@ mod tests {
     use std::assert_matches;
     use std::io::{Read, Write};
     use std::net::TcpStream;
+    use std::thread::JoinHandle;
     use std::time::Instant;
 
     use super::*;

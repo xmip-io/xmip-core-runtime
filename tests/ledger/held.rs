@@ -28,9 +28,6 @@ use xmip_core_runtime::pickup::{Pickup, Released};
 use super::receive_cycle::{node, on_runtime};
 use super::sending::{interleaving, order};
 
-/// A wait long enough for a queue that could not be read to be read again.
-const AGAIN: Duration = Duration::from_millis(500);
-
 /// What `onward`'s queue in the Ledger holds: how many, and their places.
 fn queue(storage: &dyn XmipStorage) -> (u64, Vec<u64>) {
     let queue = named(&format!("{}/subscription/onward", node()));
@@ -98,7 +95,7 @@ fn a_held_message_picked_up_moves_to_its_send_ports_queue_in_one_write() {
         );
         assert!(waiting_to_send(runtime).is_empty(), "held, not sent on");
         resumed(pickup);
-        let released = pickup.released(Duration::ZERO, 8);
+        let released = pickup.released(8);
         assert_eq!(places(&released), [0]);
 
         pick_up(runtime, pickup, &released[0]).expect("picked up");
@@ -140,9 +137,9 @@ fn what_cannot_be_read_or_moved_is_read_again_from_its_place_and_nothing_is_pass
         resumed(pickup);
 
         failing.fail(Operation::ReadHeld, 1);
-        assert!(pickup.released(Duration::ZERO, 8).is_empty(), "not read");
+        assert!(pickup.released(8).is_empty(), "not read");
         assert_eq!(pickup.standing()[0].held, 2, "nothing settled");
-        let released = pickup.released(AGAIN, 8);
+        let released = pickup.awaited(8);
         assert_eq!(places(&released), [0, 1], "read again from the first");
 
         // The first Message cannot be read: it and what follows it are
@@ -152,7 +149,7 @@ fn what_cannot_be_read_or_moved_is_read_again_from_its_place_and_nothing_is_pass
         for one in &released {
             pickup.again(one);
         }
-        let again = pickup.released(AGAIN, 8);
+        let again = pickup.awaited(8);
         assert_eq!(places(&again), [0, 1], "nothing advanced");
 
         // A move Xmip Storage did not take: read again too, still held.
@@ -162,7 +159,7 @@ fn what_cannot_be_read_or_moved_is_read_again_from_its_place_and_nothing_is_pass
         for one in &again {
             pickup.again(one);
         }
-        let last = pickup.released(AGAIN, 8);
+        let last = pickup.awaited(8);
         assert_eq!(places(&last), [0, 1]);
         for one in &last {
             pick_up(runtime, pickup, one).expect("picked up");

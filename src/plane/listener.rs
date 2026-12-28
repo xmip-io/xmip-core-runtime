@@ -19,20 +19,22 @@
 //! long a handshake may take are its [`Limits`] (`plane::limits`), counted
 //! and bounded as every listener of Xmip's own parts is (`net::accepting`,
 //! `tls::bounded`).
-//! A stop wakes every wait, and ends every connection reading.
+//! A stop wakes every wait, and ends every connection's reads
+//! (`net::reads`): one waiting on its surface at once, one answering once
+//! it has answered.
 
 mod accepting;
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::net::{SocketAddr, TcpListener};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use net::accepting::Limits;
+use net::accepting::{Limits, Shuts};
+use net::reads::Cuts;
 use xaudit::program_audit::ProgramAudit;
 use xcore::lock::Locked;
 use xcore::told::{said, told};
@@ -45,8 +47,8 @@ use crate::plane::local::{self, Acceptor};
 use crate::plane::vouched::Relaying;
 use accepting::{Connections, accept, accept_local, ended};
 
-/// How long a stop waits on its own wake-up connection, and on a
-/// connection to end.
+/// How long a stop waits on its own wake-up connection, and on its
+/// connections to end.
 const WAKE: Duration = Duration::from_secs(1);
 
 /// What every connection shares.
@@ -70,6 +72,8 @@ pub(crate) struct Serve {
     pub(crate) door: OnceLock<Arc<Door>>,
     pub(crate) audit: ProgramAudit,
     pub(crate) stopping: AtomicBool,
+    /// What ends the reads of every connection as it stops.
+    pub(crate) cuts: Cuts,
     /// What a connection's HTTP/2 frames in a span are counted on.
     pub(crate) clock: Arc<dyn Clock>,
 }
@@ -90,7 +94,7 @@ impl Serve {
 /// Where a listener listens.
 #[derive(Debug)]
 enum Place {
-    Network(SocketAddr),
+    Network(Shuts),
     Local(PathBuf),
 }
 
@@ -98,7 +102,7 @@ enum Place {
 pub struct Listener {
     place: Place,
     serve: Arc<Serve>,
-    accepting: Option<JoinHandle<()>>,
+    accepting: Option<net::accepting::Accepting<()>>,
     served: Connections,
 }
 
@@ -135,10 +139,11 @@ impl Listener {
     ) -> Result<Self, String> {
         let server = identity.server().map_err(|failed| failed.message)?;
         let config = Arc::new(tls::alpn::selecting(server, &[b"h2"]));
-        let address = listener.local_addr().map_err(|error| error.to_string())?;
+        let (door, shuts) =
+            net::accepting::Door::of(listener).map_err(|error| error.to_string())?;
         let serve = serving(Some(config), published, grants, (audit, clock));
-        Self::begin(Place::Network(address), serve, move |serve, served| {
-            accept(&listener, serve, served);
+        Self::begin(Place::Network(shuts), serve, move |serve, served| {
+            accept(&door, serve, served);
         })
         .map_err(|error| error.to_string())
     }
@@ -196,9 +201,7 @@ impl Listener {
         let served: Connections = Arc::default();
         let thread = {
             let (serve, served) = (Arc::clone(&serve), Arc::clone(&served));
-            std::thread::Builder::new()
-                .name("xmip-operate-accept".to_string())
-                .spawn(move || accepting(&serve, &served))?
+            net::accepting::started("xmip-operate-accept", move || accepting(&serve, &served))?
         };
         Ok(Self {
             place,
@@ -256,7 +259,7 @@ impl Listener {
     #[must_use]
     pub fn address(&self) -> String {
         match &self.place {
-            Place::Network(address) => address.to_string(),
+            Place::Network(shuts) => shuts.address().to_string(),
             Place::Local(path) => path.display().to_string(),
         }
     }
@@ -267,14 +270,15 @@ impl Listener {
         if self.serve.stopping.swap(true, Ordering::SeqCst) {
             return;
         }
+        self.serve.cuts.end();
         self.serve.published.wake();
         if let Some(gathered) = self.serve.gathered.get() {
             gathered.wake();
         }
-        // Knocked until it has heard (`net::accepting`).
+        // Asked until it has heard (`net::accepting`).
         if let Some(accepting) = self.accepting.take() {
             let woken = net::accepting::woken(accepting, WAKE, || match &self.place {
-                Place::Network(address) => net::accepting::knock(*address, WAKE),
+                Place::Network(shuts) => shuts.shut(WAKE),
                 Place::Local(path) => local::wake(path),
             });
             told(
@@ -283,8 +287,9 @@ impl Listener {
             );
         }
         let connections = std::mem::take(&mut *self.served.connections.locked());
+        let until = Instant::now() + WAKE;
         for connection in &connections {
-            ended(connection);
+            ended(connection, until);
         }
         self.served.workers.stop(WAKE);
     }
@@ -314,6 +319,7 @@ pub(super) fn serving(
         relaying: OnceLock::new(),
         door: OnceLock::new(),
         stopping: AtomicBool::new(false),
+        cuts: Cuts::default(),
         clock,
     })
 }

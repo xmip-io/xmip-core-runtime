@@ -11,7 +11,6 @@ impl Tuning {
             beat: self.sync_beat,
             silence: self.sync_silence,
             handshake: self.sync_handshake,
-            watch: self.sync_watch,
             connect: self.sync_connect,
             write: self.sync_write,
             retry: self.sync_retry,

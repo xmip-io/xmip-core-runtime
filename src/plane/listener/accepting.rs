@@ -3,25 +3,23 @@
 //! — one past them closed as it is accepted and told to the audit once, the
 //! handshake of one taken bounded in all (`tls::bounded`) — and each kept
 //! among its connections until it has ended, its end told by its thread
-//! as it comes (`xcore::ending`), so a stop ends every one reading and is
-//! woken as each ends.
+//! as it comes (`xcore::ending`), so a stop is woken as each ends.
 
-use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use net::accepting::{Counts, Refused};
+use net::accepting::{Counts, Door, Refused};
 use xcore::ending::Ending;
 use xcore::lock::Locked;
 
-use super::{Serve, WAKE};
+use super::Serve;
 use crate::plane::limits::OPERATE;
-use crate::plane::local::{Acceptor, CANCELLED_AGAIN, Cancel};
+use crate::plane::local::{Acceptor, Cancel};
 use crate::plane::served::{answer, answer_local, noted};
 use crate::plane::workers::Workers;
 
 /// A connection being answered, its end as the thread answering it tells
-/// it, and what ends a read it waits in.
+/// it, and what ends a write on a pipe, which has no timeout.
 pub(super) struct Connection {
     done: Arc<Ending>,
     cancel: Option<Cancel>,
@@ -60,27 +58,25 @@ fn refused(serve: &Serve, peer: &str, refused: Refused) {
 
 pub(super) type Connections = Arc<Served>;
 
-/// A connection ended: a read it waits in cancelled, and again each
-/// [`CANCELLED_AGAIN`] until it has ended — a pipe has no timeout to look
-/// between — woken the moment it ends and waiting at most [`WAKE`]; one
-/// that has not by then is left to end alone.
-pub(super) fn ended(connection: &Connection) {
-    let until = Instant::now() + WAKE;
-    connection.done.ended_by_asking(until, CANCELLED_AGAIN, || {
-        if let Some(cancel) = &connection.cancel {
-            cancel.cancel();
-        }
-        true
-    });
+/// A connection whose reads the stop ended, waited for until `until` and
+/// woken the moment it ends; one still answering then is left to end
+/// alone, a write on a pipe its surface does not read cancelled, since a
+/// pipe's has no patience of its own.
+pub(super) fn ended(connection: &Connection, until: Instant) {
+    if !connection.done.ended_by(until)
+        && let Some(cancel) = &connection.cancel
+    {
+        cancel.cancel();
+    }
 }
 
 /// Each connection accepted answered within the listener's counts: one
 /// past them closed as it is accepted, the handshake of one taken bounded
 /// in all.
-pub(super) fn accept(listener: &TcpListener, serve: &Arc<Serve>, served: &Connections) {
+pub(super) fn accept(door: &Door, serve: &Arc<Serve>, served: &Connections) {
     net::accepting::each(
         // bounded: a listener waits as long as its node runs; a stop wakes it
-        || listener.accept(),
+        || door.accept(),
         || serve.stopped(),
         |(connection, peer)| match served.counts.take() {
             Ok(taken) => {

@@ -146,14 +146,10 @@ fn handshake(
     let within = Duration::from_secs(5);
     tcp.set_read_timeout(Some(within)).expect("bounded");
     tcp.set_write_timeout(Some(within)).expect("bounded");
-    let (_, recorded) = tls::possession::handshaken(
-        tcp,
-        Arc::clone(host),
-        binding,
-        tls::bounded::deadline(within),
-        (within, &|| false),
-    )
-    .expect("handshaken");
+    let reads = net::reads::Reads::of(&tcp).expect("its reads");
+    let until = tls::bounded::deadline(within);
+    let (_, recorded) = tls::possession::handshaken(tcp, Arc::clone(host), binding, until, &reads)
+        .expect("handshaken");
     #[expect(
         clippy::let_underscore_must_use,
         reason = "the word finds nobody only once the browser ended, which its join says"

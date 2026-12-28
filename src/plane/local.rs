@@ -47,7 +47,6 @@
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::LazyLock;
-use std::time::Duration;
 
 cfg_select! {
     unix => {
@@ -68,12 +67,6 @@ pub use system::running_as;
 #[cfg(feature = "node")]
 pub(crate) use system::{Acceptor, wake};
 pub(crate) use system::{Cancel, Stream, connect};
-
-/// How often a read on a local endpoint is cancelled again while its end is
-/// waited for: a pipe's read has no timeout to look between, and one begun
-/// after the cancel before waits on ([`Cancel`]). The listener's stop and a
-/// surface's drop wait so alike.
-pub(crate) const CANCELLED_AGAIN: Duration = Duration::from_micros(200);
 
 /// Whom a local endpoint admits beside the node's account and the
 /// machine's administrators: the accounts and groups `[operate] admit`

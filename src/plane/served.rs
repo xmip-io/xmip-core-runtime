@@ -22,6 +22,7 @@ use context::AuthenticatedIdentity;
 use net::accepting::Taken;
 use net::http::{Request, Response};
 use net::http2::{Boxed, BoxedServer};
+use net::reads::Reads;
 use net::watched::Watched;
 use serde_json::json;
 use xcore::told::told;
@@ -31,7 +32,7 @@ use acts::{acted, outcome, record, secret_set};
 
 use crate::act_watch::Asker;
 use crate::plane::call::{self, ACT, NONCES, PUBLICATION, SECRET, SECRETS, UNVOUCH, VOUCH, WAIT};
-use crate::plane::call::{AUDIT, CLUSTER, CLUSTER_WAIT, WATCH};
+use crate::plane::call::{AUDIT, CLUSTER, CLUSTER_WAIT};
 use crate::plane::caller;
 use crate::plane::grant::Presented;
 use crate::plane::listener::Serve;
@@ -51,7 +52,8 @@ pub const AUDIT_ACTION: &str = "act";
 /// deadline in all (`tls::bounded`) and counted in progress until it has,
 /// the connection counted until it ends (`net::accepting`), the caller
 /// what the authentication gate answers for its certificate
-/// (`plane::caller::certificate`) and its role the one granted it.
+/// (`plane::caller::certificate`) and its role the one granted it. Its
+/// reads are the listener's to end from its first on (`net::reads`).
 pub(crate) fn answer(connection: TcpStream, peer: SocketAddr, serve: &Serve, taken: Taken) {
     let Taken {
         connection: _counted,
@@ -61,13 +63,17 @@ pub(crate) fn answer(connection: TcpStream, peer: SocketAddr, serve: &Serve, tak
     let Some(config) = serve.config.as_ref() else {
         return;
     };
-    let stopped = || serve.stopped();
+    let reads = match Reads::of(&connection) {
+        Ok(reads) => reads,
+        Err(error) => return noted(serve, &peer.to_string(), &format!("refused: {error}")),
+    };
+    serve.cuts.take(&reads);
     let guarded = connection
         .set_nodelay(true)
         .map_err(|error| error.to_string())
         .and_then(|()| tls::server(connection, Arc::clone(config)).map_err(|e| e.message))
         .and_then(|mut guarded| {
-            tls::bounded::handshaken(&mut guarded, within, (WATCH, &stopped))
+            tls::bounded::handshaken(&mut guarded, within, &reads)
                 .map_err(|unanswered| tls::TlsError::from(unanswered).message)?;
             drop(handshake);
             let agreed = tls::alpn::agreed(&mut guarded).map_err(|e| e.message)?;
@@ -75,22 +81,20 @@ pub(crate) fn answer(connection: TcpStream, peer: SocketAddr, serve: &Serve, tak
                 return Err("refused: the surface did not agree h2".to_string());
             }
             let who = proven(&guarded, serve)?;
-            // A connection waits on its surface for as long as it is held,
-            // looking each WATCH whether the listener stops.
+            // A connection waits on its surface for as long as it is held;
+            // a stop ends its reads.
             guarded
                 .sock
-                .set_read_timeout(Some(WATCH))
+                .set_read_timeout(None)
                 .and_then(|()| guarded.sock.set_write_timeout(Some(PATIENCE)))
                 .map_err(|error| error.to_string())?;
             Ok((guarded, who))
         });
     match guarded {
         Ok((guarded, (caller, role, presented))) => calls(
-            Box::new(Watched::new(
-                guarded,
-                || serve.stopped(),
-                || serve.clock.monotonic_nanos(),
-            )),
+            Box::new(Watched::new(guarded, reads, || {
+                serve.clock.monotonic_nanos()
+            })),
             (&caller, role, &presented),
             serve,
         ),
@@ -102,22 +106,26 @@ pub(crate) fn answer(connection: TcpStream, peer: SocketAddr, serve: &Serve, tak
 /// caller what the authentication gate answers for the account the
 /// operating system says its process runs as (`plane::caller::local`).
 pub(crate) fn answer_local(mut stream: Stream, serve: &Serve) {
-    let proven = stream.caller().and_then(|account| caller::local(&account));
+    let reads = match stream.reads() {
+        Ok(reads) => reads,
+        Err(error) => return noted(serve, "the local endpoint", &format!("refused: {error}")),
+    };
+    serve.cuts.take(&reads);
+    // Windows names the caller of a pipe only once it has sent something.
+    let Some(account) = reads.waited(|| stream.caller()) else {
+        return;
+    };
+    let proven = account.and_then(|account| caller::local(&account));
     let caller = match proven {
         Ok(caller) => caller,
         Err(reason) => return noted(serve, "the local endpoint", &format!("refused: {reason}")),
     };
-    if let Err(error) = stream.watch(WATCH) {
-        return noted(serve, &caller.value, &format!("refused: {error}"));
-    }
     let presented = Presented::Account(caller.value.clone());
     let role = serve.grants.of(&presented);
     calls(
-        Box::new(Watched::new(
-            stream,
-            || serve.stopped(),
-            || serve.clock.monotonic_nanos(),
-        )),
+        Box::new(Watched::new(stream, reads, || {
+            serve.clock.monotonic_nanos()
+        })),
         (&caller, role, &presented),
         serve,
     );

@@ -11,9 +11,10 @@
 //! (`net::pipe::connect`), and the node reads the account and can never
 //! act as it (open problem 35).
 //!
-//! A pipe has no read timeout, so a read waiting on its peer is ended by
-//! [`Cancel`] — the I/O on the pipe cancelled from another thread — where
-//! a socket's is ended by `net::watched` looking between short timeouts.
+//! A read waiting on its peer waits on its side's end beside it, an event
+//! that stays set (`net::reads`). A pipe has no read timeout, so one whose
+//! deadline passed is ended by [`Cancel`], the I/O on the pipe cancelled
+//! from another thread (`plane::deadline`).
 //! Until 2026-10-21 the runtime's own `ffi::pipe`, `ffi::pipe_io` and
 //! `ffi::system` made, read and wrote it.
 
@@ -70,13 +71,23 @@ impl Stream {
         self.0.caller()
     }
 
-    /// A pipe has no read timeout: a wait is ended by [`Cancel`].
+    /// Its reads, which its side ends (`net::reads`).
+    ///
+    /// # Errors
+    ///
+    /// Where Windows makes no event.
+    pub(crate) fn reads(&mut self) -> std::io::Result<net::reads::Reads> {
+        self.0.reads()
+    }
+
+    /// A pipe has no read timeout: a wait past its deadline is ended by
+    /// [`Cancel`].
     #[expect(
         clippy::unnecessary_wraps,
         clippy::unused_self,
         reason = "one signature with Unix, where the socket's read timeout is set and may fail"
     )]
-    pub(crate) fn watch(&self, _: Duration) -> std::io::Result<()> {
+    pub(crate) fn read_within(&self, _: Duration) -> std::io::Result<()> {
         Ok(())
     }
 
@@ -111,15 +122,15 @@ impl Write for Stream {
 /// No pipe there, none free within `patience`, or one whose owner is neither
 /// this account, the system, the administrators nor the account the node is
 /// installed under, in words. A node's endpoint is named as its service is,
-/// `xmip-<node>`, so the pipe's own name is the service asked for; one
-/// `[operate] local` names otherwise has no service to be known by.
+/// `xmip-<node>`, or its service's registration states the name `[operate]
+/// local` gives it (`registration::windows_service_settings`).
 pub(crate) fn connect(path: &Path, patience: Duration) -> Result<Stream, String> {
-    let service = path
+    let endpoint = path
         .file_name()
         .map_or_default(|name| name.to_string_lossy().into_owned());
     net::pipe::connect(path, Some(patience))
         .and_then(|pipe| {
-            pipe.verify_operations_owner(&service)?;
+            pipe.verify_operations_owner(&endpoint)?;
             Ok(Stream(pipe))
         })
         .map_err(|error| format!("{}: {error}", path.display()))
