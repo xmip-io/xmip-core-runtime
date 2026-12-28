@@ -49,6 +49,18 @@ pub(crate) struct Plan {
     /// The lifecycle call it answers with a refusal, `configure` or
     /// `start`, if any.
     pub refuses: Option<&'static str>,
+    /// The room its turns ask for.
+    pub asks: Asks,
+}
+
+/// The room a strict unit's turn says its answer needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Asks {
+    /// This much, given or not; what the answer itself takes where it is
+    /// given.
+    Room(usize),
+    /// A byte more than it is given, however much that is.
+    OneMore,
 }
 
 impl Plan {
@@ -57,6 +69,7 @@ impl Plan {
         module: WORK_PROCESS,
         table: (1, 1),
         refuses: None,
+        asks: Asks::Room(0),
     };
     /// A contract that keeps to its descriptor and refuses nothing.
     pub(crate) const CONTRACT: Self = Self {
@@ -228,6 +241,15 @@ unsafe extern "C" fn advance(
         let Some(advance) = state.beneath().advance else {
             return status::UNSUPPORTED;
         };
+        let needs = match state.plan.asks {
+            Asks::Room(room) => room,
+            Asks::OneMore => cap + 1,
+        };
+        if needs > cap {
+            // SAFETY: the host's own, valid for this call.
+            unsafe { *out_len = needs };
+            return status::CAPACITY;
+        }
         // SAFETY: the unit beneath's own call, on its own state, with the
         // host's turn and room, lent for this call.
         unsafe { advance(state.beneath.state, turn, out, cap, out_len) }

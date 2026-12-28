@@ -61,6 +61,7 @@
 use authenticate::authenticate;
 use authenticate::mechanism;
 use authorize::{Action, Attempt, authorize};
+use context::property::PEER_ADDRESS;
 use context::{IdentityFacts, UncheckedClaim};
 use identify::{IdentifyError, Presented, StreamArrival, identify_transport};
 use journey::{Journey, JourneyMessageRef};
@@ -151,7 +152,11 @@ pub(crate) fn arriving(
     //
     // What the transport presented itself is recorded as claimed beside a
     // claim identified, and is the claim where none was. Nothing after the
-    // gates reads it or the source again, so both are taken, not copied.
+    // gates reads it again, so it is taken, not copied. A circumstance is
+    // where the Stream came from, recorded without what may be a secret.
+    let peer = arrival.property(PEER_ADDRESS).map(str::to_string);
+    let place =
+        (claims.is_empty() && received.presented.is_none()).then(|| arrival.recorded_source());
     let mut claims = claims.into_iter();
     let (identified, beside) = match claims.next() {
         Some(identified) => (Some(identified), received.presented.take()),
@@ -159,10 +164,10 @@ pub(crate) fn arriving(
     };
     let unchecked: Vec<UncheckedClaim> = claims.chain(beside).map(unchecked_claim).collect();
     let presented = identified.unwrap_or_else(|| {
-        let source = std::mem::take(&mut received.source_uri);
-        Presented::inferred(mechanism::circumstance(), source.clone())
-            .with_evidence("source", source)
+        let place = place.unwrap_or_default();
+        Presented::inferred(mechanism::circumstance(), place.clone()).with_evidence("source", place)
     });
+    let presented = seen_from(presented, peer);
 
     // -- Transport authentication ------------------------------------------
     let transport = match authenticate(
@@ -349,6 +354,22 @@ fn routed(
             routing,
             promoted,
         },
+    }
+}
+
+/// `presented` with the address its connection's far end is at as evidence,
+/// where the transport observed one: what authorization holds a network to,
+/// whatever proved the identity. A claim that is the address carries it, and
+/// one whose identifier wrote it already keeps that.
+fn seen_from(presented: Presented, peer: Option<String>) -> Presented {
+    match peer {
+        Some(peer)
+            if !presented.mechanism.names_a_network_address()
+                && presented.evidence(PEER_ADDRESS).is_none() =>
+        {
+            presented.with_evidence(PEER_ADDRESS, peer)
+        }
+        _ => presented,
     }
 }
 
@@ -724,7 +745,7 @@ mod tests {
     fn a_dropped_files_name_is_kept_in_the_message_context_and_nothing_else_observed() {
         // ADR-0024, amendment 2026-10-20: what a file Send Location names
         // the Message's file by.
-        use context::property::{FILE_NAME, PEER_ADDRESS};
+        use context::property::FILE_NAME;
         let ids = Counter::default();
         let proves = Always(mechanism::mutual_tls(), Verified::Proven);
         let authenticators: [&dyn Authenticator; 1] = [&proves];
@@ -751,7 +772,7 @@ mod tests {
                 .with_property(PEER_ADDRESS, "192.0.2.10:4711"),
         );
 
-        let Arrived::Routed { work, .. } = arrived else {
+        let Arrived::Routed { work, facts, .. } = arrived else {
             panic!("expected a route, got {arrived:?}");
         };
         let context = work.message.context();
@@ -760,6 +781,10 @@ mod tests {
             Some(&xcore::ScalarValue::Text("order-1001.edi".into()))
         );
         assert_eq!(context.get(PEER_ADDRESS), None);
+        // What proved the identity said nothing of an address: the peer the
+        // transport observed is its evidence, which a network rule reads.
+        let peer = (PEER_ADDRESS.to_string(), "192.0.2.10:4711".to_string());
+        assert_eq!(facts.accountable().evidence, [peer]);
     }
 
     #[test]
@@ -1432,7 +1457,7 @@ filter = "xmip.party = '{party}'"
                 &clock,
             ),
             &folder,
-            ReceivedStream::new(&b"ISA*00*"[..], "file:///in/party-y/order-1.edi"),
+            ReceivedStream::new(&b"ISA*00*"[..], "file:///in/party-y/order-1.edi?key=k"),
         );
 
         let Arrived::Routed { facts, work, .. } = arrived else {
@@ -1443,6 +1468,11 @@ filter = "xmip.party = '{party}'"
         // shortcut, not a permission.
         assert_eq!(facts.accountable().party_id, None);
         assert_eq!(facts.transport.mechanism.name(), "circumstance");
+        // Where it came from is recorded, and never a value that may be a secret.
+        assert_eq!(
+            facts.transport.value,
+            "file:///in/party-y/order-1.edi?key=…"
+        );
 
         // The Message Context says what the gate concluded, claimed, and not
         // what the mechanism's catalog would have it be.

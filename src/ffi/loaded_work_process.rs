@@ -29,6 +29,7 @@ use abi::ffi::{Slice, WorkProcessVtable, status};
 use process::form::{self, read_acts, write_turn};
 use process::{Act, Declared, Event, Flow, Instance, Refused};
 
+use crate::budget::{Ceiling, Over};
 use crate::ffi::lent::lent;
 use crate::ffi::lifecycle::{self, Started};
 use crate::ffi::loaded_module::LoadedModule;
@@ -44,7 +45,8 @@ pub fn expectation() -> Expectation {
 }
 
 /// The room a turn's answer is first given; a unit asking for more is
-/// asked again with what it said it needs.
+/// asked again with what it said it needs, twice what it had at least, up
+/// to the node's ceiling.
 const FIRST_ROOM: usize = 4096;
 
 /// A loaded Work Process unit's module, started once and shared by every
@@ -88,6 +90,8 @@ pub struct LoadedFlow {
     module: Arc<UnitModule>,
     table: *const WorkProcessVtable,
     declared: Declared,
+    /// The most an answer may take.
+    ceiling: Ceiling,
 }
 
 // SAFETY: header section 13 — the module keeps nothing between turns and
@@ -101,13 +105,13 @@ unsafe impl Sync for LoadedFlow {}
 
 impl LoadedFlow {
     /// The flow of `unit`, started, its table selected by its descriptor and
-    /// what it declares copied out.
+    /// what it declares copied out; no answer of it held above `ceiling`.
     ///
     /// # Errors
     /// A module of another trait, one with no table or whose table disagrees
     /// with its descriptor (`lifecycle::head`), or one whose declared form
     /// does not read.
-    pub fn of(unit: Arc<UnitModule>) -> Result<Self, String> {
+    pub fn of(unit: Arc<UnitModule>, ceiling: Ceiling) -> Result<Self, String> {
         let module = unit.module();
         let descriptor = module.descriptor();
         if descriptor.module != WORK_PROCESS {
@@ -140,6 +144,7 @@ impl LoadedFlow {
             module: unit,
             table,
             declared,
+            ceiling,
         })
     }
 
@@ -168,7 +173,15 @@ impl LoadedFlow {
                     room.truncate(written);
                     return Ok(room);
                 }
-                status::CAPACITY if written > room.len() => room.resize(written, 0),
+                status::CAPACITY if written > room.len() => {
+                    let wide = |size: usize| u64::try_from(size).unwrap_or(u64::MAX);
+                    self.ceiling
+                        .admits(wide(written))
+                        .map_err(|over| Unturned::Over(&self.declared.name, over))?;
+                    let most = usize::try_from(self.ceiling.bytes()).unwrap_or(usize::MAX);
+                    let twice = room.len().saturating_mul(2).min(most);
+                    room.resize(written.max(twice), 0);
+                }
                 other => {
                     return Err(Unturned::Answered(
                         &self.declared.name,
@@ -181,11 +194,13 @@ impl LoadedFlow {
     }
 }
 
-/// Why a turn has no answer: the unit carries no `advance`, or answered
-/// another status, naming the unit, the status and what it said.
+/// Why a turn has no answer: the unit carries no `advance`, asks for more
+/// room than the node's ceiling, or answered another status, naming the
+/// unit, the status and what it said.
 #[derive(Debug)]
 enum Unturned<'a> {
     NoAdvance,
+    Over(&'a str, Over),
     Answered(&'a str, i32, String),
 }
 
@@ -193,6 +208,7 @@ impl fmt::Display for Unturned<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoAdvance => f.write_str("the unit carries no 'advance'"),
+            Self::Over(unit, over) => write!(f, "the answer of the unit '{unit}': {over}"),
             Self::Answered(unit, answer, said) => {
                 write!(f, "the unit '{unit}' answered {answer}: {said}")
             }
@@ -273,6 +289,47 @@ mod tests {
     // The unit, exported as a generated unit is, linked into this test.
     process::export_work_process!(&program(), unit = "Approval", version = (0, 1, 0));
 
+    fn driven(module: LoadedModule) -> LoadedFlow {
+        let unit = UnitModule::started(module).expect("starts");
+        LoadedFlow::of(unit, Ceiling::of(1 << 20)).expect("drives")
+    }
+
+    /// The room is the module's word for it, so it is given only up to the
+    /// node's ceiling, and a unit asking for ever more is soon there.
+    #[test]
+    fn an_answer_above_the_nodes_ceiling_is_refused_and_no_room_made_for_it() {
+        use crate::ffi::strict_unit::{self, Asks, Plan};
+
+        for (asks, turns) in [
+            (Asks::Room(usize::MAX), 1),
+            (Asks::Room((1 << 20) + 1), 1),
+            (Asks::OneMore, 9),
+        ] {
+            let plan = Plan {
+                asks,
+                ..Plan::WORK_PROCESS
+            };
+            let (taken, record) = strict_unit::linked(plan, &expectation());
+            let flow = driven(taken.expect("taken"));
+            let refused = flow
+                .advance(&mut Instance::new(), &arrived(1), 0)
+                .expect_err("above the ceiling");
+            let said = format!("{refused:?}");
+            assert!(said.contains("is over the 1048576"), "{said}");
+            let calls = record.calls();
+            let advanced = calls.iter().filter(|call| *call == "advance").count();
+            assert_eq!(advanced, turns, "{calls:?}");
+        }
+        let plan = Plan {
+            asks: Asks::Room(1 << 20),
+            ..Plan::WORK_PROCESS
+        };
+        let (taken, _) = strict_unit::linked(plan, &expectation());
+        driven(taken.expect("taken"))
+            .advance(&mut Instance::new(), &arrived(1), 0)
+            .expect("the ceiling itself is given");
+    }
+
     fn arrived(message: u128) -> Event {
         Event::Arrived(Arrival {
             message,
@@ -293,7 +350,7 @@ mod tests {
         };
         let module = LoadedModule::linked(create, &expectation()).expect("created");
         let unit = UnitModule::started(module).expect("started");
-        let flow = LoadedFlow::of(unit).expect("its table drives");
+        let flow = LoadedFlow::of(unit, Ceiling::of(1 << 20)).expect("its table drives");
         assert_eq!(flow.declared().name, "Approval");
         let mut instance = Instance::new();
         assert_eq!(
@@ -344,7 +401,7 @@ mod tests {
 
         let (taken, record) = strict_unit::linked(Plan::WORK_PROCESS, &expectation());
         let module = taken.expect("a table that agrees is taken");
-        let flow = LoadedFlow::of(UnitModule::started(module).expect("starts")).expect("drives");
+        let flow = driven(module);
         flow.advance(&mut Instance::new(), &arrived(1), 0)
             .expect("a turn");
         drop(flow);

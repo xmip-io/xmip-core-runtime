@@ -45,11 +45,14 @@
 //! 2026-11-10).
 
 mod arbitration;
+mod archived_page;
+mod archiving;
 mod keeping;
 mod opened;
 mod reached;
 mod stopped;
 
+pub use archived_page::{read_page, whole_page};
 pub use keeping::{Keeping, Kept, domains, keeping};
 pub use reached::Reached;
 pub use stopped::{Databases, stopped};
@@ -58,6 +61,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use configure::XmipConfigurationDocument;
+use configure::retention::Retention;
 use node::NodeRole;
 use persist::storage::XmipStorage;
 use persist::storage::database;
@@ -107,6 +111,8 @@ pub enum Planned {
         key_store: String,
         keys: PathBuf,
         serving: Option<Box<Serving>>,
+        /// How long it keeps its audit, and where that goes then.
+        retention: Option<Retention>,
     },
     /// The Storage nodes listed, reached presenting `identity`.
     Reaching {
@@ -289,6 +295,15 @@ fn own(
         )),
         Some(key_store) => problems.extend(unanswered(linked, key_store, &store.keys)),
     }
+    let retention = document.retention.resolve(&data, base);
+    if let Some(asked) = &retention
+        && linked.archive(&asked.archive).is_none()
+    {
+        problems.push(format!(
+            "[retention] names the archive '{}', which this node was not built with",
+            asked.archive
+        ));
+    }
     if !problems.is_empty() {
         return Err(Refusal::at(StartupPhase::ValidateStartup, problems));
     }
@@ -305,6 +320,7 @@ fn own(
         key_store: store.key_store,
         keys: store.keys,
         serving: serving.map(Box::new),
+        retention,
     })
 }
 

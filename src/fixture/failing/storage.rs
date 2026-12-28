@@ -316,6 +316,10 @@ impl XmipStorage for Failing {
         self.beneath.read_kept_audit_stream(id, stream)
     }
 
+    fn archived_audit(&self, writer: &str) -> Result<Option<xcore::audit_chain::Head>> {
+        self.beneath.archived_audit(writer)
+    }
+
     fn read_kept_audit_chunk(
         &self,
         id: AuditId,

@@ -333,10 +333,15 @@ impl SendStep {
                     figures.failed += 1;
                     figures.last_failure = Some((id.to_string(), reason.clone()));
                 });
+                // Audited with the state let go of: every hand-on, claim
+                // and renewal takes it. Still owned here, so none takes the
+                // Message up meanwhile.
+                drop(state);
                 self.failed(&format!(
                     "the Message of the Journey {id} to {}: {reason}",
                     departure.to
                 ));
+                state = self.lock();
             }
             Ended::Lost(_) => {
                 drop(state);
@@ -344,7 +349,11 @@ impl SendStep {
                 settled(departure, ended);
                 return next;
             }
-            Ended::Unwritten(why) => self.failed(why),
+            Ended::Unwritten(why) => {
+                drop(state);
+                self.failed(why);
+                state = self.lock();
+            }
         }
         let owned = state.let_go((id, queue), self.letting_go(), again);
         if again {
@@ -379,6 +388,7 @@ impl SendStep {
         self.answered(|| self.holds(id), || self.storage.release(&departure.claim))
     }
 
+    /// `problem` audited, written before it returns: asked holding no lock.
     pub(super) fn failed(&self, problem: &str) {
         if let Some(audit) = &self.audit {
             told(

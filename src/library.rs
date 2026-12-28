@@ -207,17 +207,21 @@ impl Libraries {
     }
 
     /// The flow of the unit `unit` of the module `module`, where it was
-    /// opened.
+    /// opened, no answer of it held above `ceiling`.
     ///
     /// # Errors
     /// None of that name was opened, or its table does not drive.
-    pub fn flow(&self, module: &str, unit: &str) -> Result<Box<dyn process::Flow>, String> {
+    pub fn flow(
+        &self,
+        (module, unit): (&str, &str),
+        ceiling: crate::budget::Ceiling,
+    ) -> Result<Box<dyn process::Flow>, String> {
         let (_, _, loaded) = self
             .flows
             .iter()
             .find(|(of, name, _)| of == module && name == unit)
             .ok_or_else(|| format!("no module '{module}' opened holds the unit '{unit}'"))?;
-        crate::ffi::loaded_work_process::LoadedFlow::of(std::sync::Arc::clone(loaded))
+        crate::ffi::loaded_work_process::LoadedFlow::of(std::sync::Arc::clone(loaded), ceiling)
             .map(|flow| Box::new(flow) as Box<dyn process::Flow>)
     }
 }
@@ -478,7 +482,7 @@ mod tests {
         assert!(elsewhere[0].contains("would not open"), "{elsewhere:?}");
         let libraries = Libraries::open(&modules, &configuration).expect("opens");
         let flow = libraries
-            .flow(ORIGIN.module, UNIT)
+            .flow((ORIGIN.module, UNIT), crate::budget::Ceiling::of(1 << 20))
             .expect("its unit's flow");
         assert_eq!(flow.declared().name, UNIT);
         let arrived = |message| {
@@ -570,9 +574,10 @@ mod tests {
             assert_eq!(calls(0), ["configure", "start"]);
             assert_eq!(calls(1), ["configure", "start"]);
 
-            let first = libraries.flow("approves", UNIT).expect("a flow");
+            let ceiling = crate::budget::Ceiling::of(1 << 20);
+            let first = libraries.flow(("approves", UNIT), ceiling).expect("a flow");
             let second = libraries
-                .flow("approves", UNIT)
+                .flow(("approves", UNIT), ceiling)
                 .expect("another of the unit");
             let arrived = Event::Arrived(Arrival {
                 message: 1,

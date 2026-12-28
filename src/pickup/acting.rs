@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use action::{Act, SUBSCRIPTION};
 use observe::{PauseState, now_unix_nanos};
 use persist::storage::{AdministrationKind, AdministrationRecord};
+use xcore::lock::Locked;
 use xcore::told::told;
 use xcore::{ExecutionPhase, Severity};
 
@@ -40,7 +41,12 @@ impl Pickup {
                 self.node
             ));
         }
-        let mut state = self.lock();
+        // One act on this Subscription at a time, so its standing is written
+        // in the order it changes; the node's own work takes only the state,
+        // which is let go of while Xmip Storage is asked.
+        let acting = self.lock().acting(name);
+        let _one = acting.as_deref().map(Locked::locked);
+        let state = self.lock();
         let Some(index) = state.index(name) else {
             return Err(format!(
                 "REFUSED: no Subscription '{name}' is configured on {}; a Subscription is \
@@ -50,7 +56,6 @@ impl Pickup {
             ));
         };
         let entry = &state.entries[index];
-        let held = entry.held;
         let pause = match act {
             Act::Pause if entry.standing.paused => {
                 return Ok(format!("Subscription '{name}' was already paused"));
@@ -76,6 +81,7 @@ impl Pickup {
             body: standing.record(),
             updated_unix_nanos: 0,
         };
+        drop(state);
         if let Err(error) = self.storage.write_administration(&record) {
             self.failed("subscription.standing", &error.to_string());
             return Err(format!(
@@ -84,8 +90,12 @@ impl Pickup {
                 if pause { "paused" } else { "resumed" }
             ));
         }
+        // Still the entry it was: a node's Subscriptions stay as it opened
+        // them, and none but an act changes a standing.
+        let mut state = self.lock();
         let entry = &mut state.entries[index];
         entry.standing = standing;
+        let held = entry.held;
         let said = if pause {
             format!(
                 "Subscription '{name}' paused by {who}; what it matches is held, not picked \

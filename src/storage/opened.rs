@@ -12,6 +12,7 @@ use persist::storage::{Embedded, StorageClient, StorageNode, StorageServer, Xmip
 use secret::{KekName, KeyStore};
 use xcore::lock::Locked;
 
+use super::archiving;
 use super::reached::Behind;
 use super::{KEK, Planned, Reached};
 use crate::linked::Linked;
@@ -62,7 +63,9 @@ impl Planned {
                 key_store,
                 keys,
                 serving,
+                retention,
             } => {
+                let archived = archiving::archived(linked, retention);
                 let [runtime, administration, audit] = places.each_ref().map(|p| p.display());
                 let at = format!(
                     "runtime at {runtime}, administration at {administration}, audit at {audit}"
@@ -97,6 +100,9 @@ impl Planned {
                         )
                         .map_err(|problem| did_not_open(problem.to_string()))?;
                         node.configure_cadence(tuning.cadence());
+                        if let Some((window, archive)) = archived {
+                            node.archive_audit(window, archive);
+                        }
                         if let Some(witness) = &serving.witness {
                             node.require_witness(
                                 witness.address.as_str(),
@@ -121,6 +127,9 @@ impl Planned {
                                 .map_err(|problem| did_not_open(problem.to_string()))?;
                         opened.keep_unwaited(tuning.storage_unwaited);
                         opened.keep_written(tuning.storage_writer_kept);
+                        if let Some((window, archive)) = archived {
+                            opened.archive_audit(window, archive);
+                        }
                         let versions = *opened.versions();
                         let opened = Arc::new(opened);
                         let keeper = opened

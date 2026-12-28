@@ -116,19 +116,18 @@ impl xaudit::AuditSink for OfflineOnce {
         Ok(())
     }
 
-    fn read(
+    fn kept(
         &self,
-        _: &xaudit::audit_query::AuditQuery,
-    ) -> Option<Result<xaudit::audit_read::AuditRead, xaudit::audit_read::Unread>> {
+        _id: &str,
+        _made: i128,
+    ) -> Option<Result<Option<xaudit::audit_entry::AuditEntry>, xaudit::AuditError>> {
         if self
             .offline
             .swap(false, std::sync::atomic::Ordering::AcqRel)
         {
-            Some(Err(xaudit::audit_read::Unread::Io(
-                "test output offline".into(),
-            )))
+            Some(Err(xaudit::AuditError::new("test output offline")))
         } else {
-            Some(Ok(xaudit::audit_read::AuditRead::default()))
+            Some(Ok(None))
         }
     }
 }

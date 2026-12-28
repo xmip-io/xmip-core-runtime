@@ -133,6 +133,36 @@ impl LinkedKeyStore {
     }
 }
 
+/// How a program opens an archive of a technology at its place.
+pub type OpenArchive = fn(&Path) -> Box<dyn archive::ArchiveStore>;
+
+/// An archive technology a program carries, which a Storage node's
+/// `[retention]` names (ADR-0040, amendment 2026-12-28).
+#[derive(Debug)]
+pub struct LinkedArchive {
+    technology: &'static str,
+    open: OpenArchive,
+}
+
+impl LinkedArchive {
+    #[must_use]
+    pub const fn new(technology: &'static str, open: OpenArchive) -> Self {
+        Self { technology, open }
+    }
+
+    /// Its module name.
+    #[must_use]
+    pub const fn technology(&self) -> &'static str {
+        self.technology
+    }
+
+    /// The archive at `place`.
+    #[must_use]
+    pub fn open(&self, place: &Path) -> Box<dyn archive::ArchiveStore> {
+        (self.open)(place)
+    }
+}
+
 /// The Locations a node starts, as a policy set up from them reads them:
 /// each Receive Location as its gate declares it
 /// (`crate::receiving::ReceiveGate`), and each Send Location by its name.
@@ -206,6 +236,9 @@ pub struct Linked {
     /// The key stores the program was built with, one of which wraps an
     /// embedded Storage node's data keys.
     pub key_stores: Vec<LinkedKeyStore>,
+    /// The archives a Storage node may hand its audit to once it is past
+    /// its retention window.
+    pub archives: Vec<LinkedArchive>,
     /// Xmip Storage the program opened itself — a test's Storage node, or a
     /// client of the Storage nodes the program reaches with the identity it
     /// presents — which the node writes the Ledger through instead of the
@@ -231,6 +264,7 @@ impl std::fmt::Debug for Linked {
             .field("engine", &self.engine)
             .field("administration", &self.administration)
             .field("key_stores", &self.key_stores)
+            .field("archives", &self.archives)
             .field("storage", &self.storage.is_some())
             .field("audit", &self.audit.is_some())
             .finish_non_exhaustive()
@@ -319,6 +353,14 @@ impl Linked {
             problems.push(clash);
         }
         problems
+    }
+
+    /// The linked archive a `[retention]` names.
+    #[must_use]
+    pub fn archive(&self, technology: &str) -> Option<&LinkedArchive> {
+        self.archives
+            .iter()
+            .find(|linked| linked.technology() == technology)
     }
 
     /// The linked key store a `[store]` names.

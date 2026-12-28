@@ -85,14 +85,24 @@ pub fn stamp(path: &Path) -> Option<Stamp> {
         let file = std::fs::metadata(path)
             .ok()
             .filter(std::fs::Metadata::is_file)?;
-        let written = u64::try_from(file.mtime()).unwrap_or(0) * 1_000_000_000
-            + u64::try_from(file.mtime_nsec()).unwrap_or(0);
         Some(Stamp {
-            written,
+            written: nanoseconds(file.mtime(), file.mtime_nsec()),
             made: file.ino(),
             length: file.size(),
         })
     }
+}
+
+/// A file's time as a [`Stamp`] keeps it, `seconds` since 1970 and the
+/// `past` nanoseconds after them. A stamp is only ever compared with
+/// another, and a file's time may be set to any: one before 1970 or past
+/// 2554 wraps, so it still differs from the ones about it.
+#[cfg(unix)]
+const fn nanoseconds(seconds: i64, past: i64) -> u64 {
+    seconds
+        .wrapping_mul(1_000_000_000)
+        .wrapping_add(past)
+        .cast_unsigned()
 }
 
 /// Which file is at `path`: the number its volume gives it, which no file
@@ -213,6 +223,18 @@ mod tests {
     use file::temporary::Folder;
 
     use super::*;
+
+    /// Seconds a file's time may be set to that nanoseconds from 1970 in
+    /// 64 bits do not hold: each differs from the one a nanosecond on.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_time_past_what_nanoseconds_hold_is_still_told_from_the_next() {
+        for seconds in [i64::MIN, -1, 0, 18_446_744_074, i64::MAX] {
+            assert_ne!(nanoseconds(seconds, 0), nanoseconds(seconds, 1));
+            assert_ne!(nanoseconds(seconds, 0), nanoseconds(seconds, 999_999_999));
+        }
+        assert_eq!(nanoseconds(2, 3), 2_000_000_003);
+    }
 
     fn directory(name: &str) -> Folder {
         Folder::new(&format!("runtime-directory-watch-{name}"))

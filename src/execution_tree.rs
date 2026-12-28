@@ -305,6 +305,7 @@ pub fn validate_startup_configuration(
     // The Storage nodes it reaches, and what each data domain is kept on,
     // read by Xmip Storage (`deployment-model.md` section 7).
     errors.extend(document.storage.problems());
+    errors.extend(document.retention.problems());
     // The proxy IT names for it and the proxies trusted in front of it
     // (ADR-0079).
     errors.extend(

@@ -216,6 +216,7 @@ impl Pickup {
                 queue,
                 pending: held > 0,
                 standing,
+                acting: Arc::default(),
                 held,
                 picked_up: 0,
                 payload_bytes: Some(0),
@@ -474,6 +475,32 @@ mod tests {
         assert!(refused.starts_with("FAILED"), "{refused}");
         assert_eq!(pickup.standing()[0].state, PauseState::Active);
         assert_eq!(route(&pickup, &storage, "one"), 0, "not held: not paused");
+    }
+
+    #[test]
+    fn a_node_routes_and_lists_while_a_standing_is_written() {
+        let failing = Failing::over(Arc::clone(crate::ledger::in_memory()));
+        let storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
+        let pickup = opened(&storage);
+        let (saw, seen) = std::sync::mpsc::channel();
+        let (at, kept) = (Arc::clone(&pickup), Arc::clone(&storage));
+        // On the acting thread, in the write itself: one that held what a
+        // Publication takes would never come back from it.
+        let meanwhile = move || {
+            let held = route(&at, &kept, "one");
+            saw.send((held, at.standing().remove(0).state))
+                .expect("told");
+        };
+        failing.before(Operation::WriteAdministration, Box::new(meanwhile));
+        pickup.act("orders", Act::Pause, "alice").expect("paused");
+        let (held, state) = seen.try_recv().expect("routed in the write");
+        assert_eq!(
+            (held, state),
+            (0, PauseState::Active),
+            "not paused before it is written"
+        );
+        assert_eq!(route(&pickup, &storage, "two"), 1, "paused once it is");
+        assert_eq!(pickup.standing()[0].held, 1);
     }
 
     #[test]

@@ -259,9 +259,12 @@ impl Shared {
             if at == mine {
                 return None;
             }
-            // Asked, never waited on: a read taking a chunk from Xmip
-            // Storage is passed over for now.
+            // A read taking a chunk from Xmip Storage is passed over for
+            // now: this departure has a read of its own to go on with.
             let mut source = read.source.try_lock().ok()?;
+            if source.taking() {
+                return None;
+            }
             let readers = source.readers.len();
             let more = readers > others || (readers == others && at < mine);
             (more && source.reaches(place)).then(|| {
@@ -751,6 +754,36 @@ mod tests {
             2,
             "the one stopped still on the read, left behind"
         );
+    }
+
+    #[test]
+    fn a_departure_joins_and_takes_what_is_kept_while_another_reads_from_xmip_storage() {
+        let stream = StreamId::new(0x5_0009);
+        let (share, failing, length) = counted(stream, (6, 500), system());
+        let share = Arc::new(share);
+        let (mut ahead, mut behind) = (share.reader(stream, length), share.reader(stream, length));
+        let mut piece = [0u8; 500];
+        ahead.read_exact(&mut piece).expect("the first chunk");
+        let (took, taken) = mpsc::channel();
+        let joining = Arc::clone(&share);
+        // On the reading thread, in the read of Xmip Storage itself: one that
+        // held a lock the others take would never come back from it.
+        let meanwhile = move || {
+            let mut piece = [0u8; 500];
+            behind.read_exact(&mut piece).expect("the first, kept");
+            let mut joined = joining.reader(stream, length);
+            joined.read_exact(&mut piece).expect("the first, joined");
+            took.send((piece, reads(&joined), behind)).expect("told");
+        };
+        failing.before(Operation::ReadChunk, Box::new(meanwhile));
+        ahead.read_exact(&mut piece).expect("the second chunk");
+        let (first, reading, mut behind) = taken.try_recv().expect("in the read");
+        assert!(patterned(&first));
+        assert_eq!(reading, 1, "all on the one read");
+        let mut rest = Vec::new();
+        behind.read_to_end(&mut rest).expect("the rest");
+        assert_eq!(rest.len() as u64 + 500, length);
+        assert_eq!(&rest[..500], &piece, "the second chunk, in its place");
     }
 
     #[test]

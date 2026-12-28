@@ -3,13 +3,19 @@
 //! pass is one audit record naming its Message, its Journey, its Send Port
 //! and its Send Location, and no Message is delivered without one.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use configure::Retry;
 use persist::storage::{Ask, AuditEntry, Query, Span, XmipStorage};
 use transport::TransportError;
-use xcore::AuditId;
+use xaudit::audit_record::AuditRecord;
+use xaudit::program_audit::ProgramAudit;
+use xaudit::{AuditError, AuditSink};
+use xcore::lock::Locked;
+use xcore::{AuditId, Severity};
 use xmip_core_runtime::fixture::FarEnd;
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::carry;
@@ -63,6 +69,66 @@ fn sent(far: FarEnd, port: configure::DesignedSendPort, ended: &'static str) -> 
         assert_eq!(entry.audited, None, "its Publication's record holds it");
     }
     kept
+}
+
+/// An audit that says it is writing a failure and writes on only once it is
+/// told to, or, untold, once `BOUND` passed.
+struct Slow {
+    writing: SyncSender<()>,
+    go: Mutex<Receiver<()>>,
+    told: Arc<AtomicBool>,
+}
+
+/// How long a test waits for what takes microseconds before it calls it a
+/// defect: so one fails, never hangs.
+const BOUND: Duration = Duration::from_secs(5);
+
+impl AuditSink for Slow {
+    fn write(&self, record: &AuditRecord) -> Result<(), AuditError> {
+        if record.severity == Severity::Error && self.writing.send(()).is_ok() {
+            let told = self.go.locked().recv_timeout(BOUND).is_ok();
+            self.told.store(told, Ordering::Release);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn a_failure_written_to_a_slow_audit_holds_nothing_else_the_send_step_does() {
+    let storage = memory();
+    let (writing, wrote) = sync_channel(0);
+    let (go, let_go) = sync_channel(1);
+    let told = Arc::new(AtomicBool::new(false));
+    let slow = Slow {
+        writing,
+        go: Mutex::new(let_go),
+        told: Arc::clone(&told),
+    };
+    let (far, _) = FarEnd::answering(refusing("the far end refused it", false));
+    let mut sending = sender(node(), far, out(|_| {}));
+    sending.audit = Some(ProgramAudit::new("ledger-test", Some(slow)));
+    on_node(
+        &storage,
+        (CHUNK, &onward()),
+        sending,
+        |runtime, pickup, gate| {
+            dispatching(runtime, |ended| {
+                let id = carry(runtime, pickup, gate, order(1)).journeys[0].journey_id();
+                wrote.recv_timeout(BOUND).expect("the failure's record");
+                // What every hand-on, claim and renewal takes the state for.
+                assert_eq!(runtime.send.figures()["Out"].failed, 1);
+                runtime.send.ask(1);
+                go.send(()).expect("told");
+                // Nothing more of this test's is held up.
+                drop(wrote);
+                ended.wait_for(id, "failed");
+            });
+        },
+    );
+    assert!(
+        told.load(Ordering::Acquire),
+        "answered while it was written"
+    );
 }
 
 fn phases(kept: &[AuditEntry]) -> Vec<(&str, bool)> {

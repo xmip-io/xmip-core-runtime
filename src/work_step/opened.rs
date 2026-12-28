@@ -10,6 +10,7 @@ use route::Source;
 
 use super::keys::ResolvedSet;
 use super::running::{Running, StandardUnits};
+use crate::budget::Ceiling;
 use crate::execution_tree::ExecutionTree;
 use crate::library::Libraries;
 use crate::linked::Linked;
@@ -39,6 +40,7 @@ pub fn opened(
         })
         .collect();
     let sources: Vec<&dyn Source> = linked.sources.iter().map(AsRef::as_ref).collect();
+    let ceiling = Ceiling::node(&tree.tuning);
     let mut running = Vec::new();
     for process in &tree.work_processes_to_start {
         let (module, unit) = match (&process.module, &process.unit) {
@@ -52,7 +54,7 @@ pub fn opened(
                 continue;
             }
         };
-        let opened = libraries.flow(module, unit).and_then(|flow| {
+        let opened = libraries.flow((module, unit), ceiling).and_then(|flow| {
             Running::new(
                 (cluster, &process.name),
                 flow,

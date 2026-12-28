@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use configure::signed::{self, Signature};
+use observe::publication::write_atomic;
 use provision::Issuer;
 
 mod admission;
@@ -78,6 +79,7 @@ fn signed_as(
     (serial, issued): (u64, i64),
 ) -> Result<String, String> {
     let (text, _) = signed::split(slice)?;
+    let text = &*signed::ended(text);
     let node = signed::named(text)
         .ok_or("the slice names no node under [service], and a slice is signed for its node")?;
     let mut signature = Signature {
@@ -246,7 +248,8 @@ fn own_folder() -> Result<PathBuf, String> {
 }
 /// `slice`, sliced from the cluster's file `cluster`, signed by `authority`
 /// and written at `path`, with the authority's certificate beside it where
-/// the node checks it ([`anchor`]): a slice placed on its node.
+/// the node checks it ([`anchor`]): a slice placed on its node, each file
+/// replaced whole.
 ///
 /// # Errors
 /// Signing fails, or a file cannot be written; in words.
@@ -262,11 +265,10 @@ pub fn delivered(
         .unwrap_or_else(|| Path::new("."))
         .join(AUTHORITY);
     let said = |at: &Path, error: std::io::Error| format!("{}: {error}", at.display());
-    std::fs::create_dir_all(&place).map_err(|error| said(&place, error))?;
     let certificate = place.join(provision::issuer::CERTIFICATE);
-    std::fs::write(&certificate, authority.certificate())
+    write_atomic(&certificate, authority.certificate())
         .map_err(|error| said(&certificate, error))?;
-    std::fs::write(path, signed).map_err(|error| said(path, error))
+    write_atomic(path, &signed).map_err(|error| said(path, error))
 }
 /// The text of `file` its cluster signed, and the signature, checked
 /// against `anchor`, the authority's certificate as PEM.

@@ -29,7 +29,9 @@ pub(super) struct OneRead {
 }
 
 pub(super) struct Source {
-    reader: ChunkReader<'static>,
+    /// What reads on; `None` while a departure reads the next chunk with it
+    /// ([`Taking`]), the source's lock let go of meanwhile.
+    reader: Option<ChunkReader<'static>>,
     #[expect(
         clippy::rc_buffer,
         reason = "a chunk is kept as Xmip Storage read it, its Vec moved in whole: an Arc<[u8]> \
@@ -83,7 +85,49 @@ fn left(readers: &[Reader], first: u64, stall: Duration, now: i128) -> Option<Du
         .min()
 }
 
+/// The read's next chunk being read by one departure of it, with the
+/// source's lock let go of: the reader, given back however that ends.
+struct Taking<'a> {
+    read: &'a OneRead,
+    reader: Option<ChunkReader<'static>>,
+}
+
+impl Drop for Taking<'_> {
+    /// The reader given back and those waiting for its chunk woken. One that
+    /// panicked reads no more: where it stands is not known.
+    fn drop(&mut self) {
+        let mut source = self.read.source.locked();
+        source.reader = self.reader.take();
+        if std::thread::panicking() {
+            let why = "the read of the Stream's next chunk panicked";
+            source.failed = Some((io::ErrorKind::Other, why.to_string()));
+        }
+        drop(source);
+        self.read.took.notify_all();
+    }
+}
+
 impl Source {
+    /// Whether a departure reads its next chunk from Xmip Storage now.
+    pub(super) const fn taking(&self) -> bool {
+        self.reader.is_none()
+    }
+
+    /// What Xmip Storage answered for the next chunk, kept.
+    fn answered(&mut self, next: io::Result<Option<Vec<u8>>>) {
+        match next {
+            Ok(Some(chunk)) => {
+                self.window.push_back(Arc::new(chunk));
+                while self.window.len() > kept(self.readers.len()) {
+                    self.window.pop_front();
+                    self.first += 1;
+                }
+            }
+            Ok(None) => self.ended = true,
+            Err(failed) => self.failed = Some((failed.kind(), failed.to_string())),
+        }
+    }
+
     /// Whether one more departure, at `place`, may take from this read: a
     /// chunk it keeps, the next it takes, or one ahead it reads on to
     /// while what it keeps for the rest stays within what it may keep.
@@ -132,7 +176,7 @@ impl OneRead {
     ) -> Self {
         Self {
             source: Mutex::new(Source {
-                reader,
+                reader: Some(reader),
                 window: VecDeque::new(),
                 first: place,
                 ended: false,
@@ -148,12 +192,9 @@ impl OneRead {
     /// The chunk at `place` for departure `number`: kept, or read on to —
     /// the chunks between kept for those behind it, and the next held back
     /// while one of them is to take the first kept and is still taking
-    /// ([`Source::waits`]).
-    #[expect(
-        clippy::significant_drop_tightening,
-        reason = "the read's lock is the loop's: each pass takes, reads on or waits under it, and \
-                  each return lets it go"
-    )]
+    /// ([`Source::waits`]). Xmip Storage is asked with the source's lock let
+    /// go of, by one departure at a time; those waiting for its chunk wait
+    /// for that one, and whoever takes a chunk kept, joins or leaves does not.
     pub(super) fn chunk(&self, number: u64, place: u64) -> io::Result<Next> {
         let mut source = self.source.locked();
         loop {
@@ -180,20 +221,20 @@ impl OneRead {
                 source = self.took.wait_timeout(&self.source, source, left).0;
                 continue;
             }
-            match source.reader.next_chunk() {
-                Ok(Some(chunk)) => {
-                    source.window.push_back(Arc::new(chunk));
-                    while source.window.len() > kept(source.readers.len()) {
-                        source.window.pop_front();
-                        source.first += 1;
-                    }
-                }
-                Ok(None) => source.ended = true,
-                Err(failed) => {
-                    source.failed = Some((failed.kind(), failed.to_string()));
-                    return Err(failed);
-                }
-            }
+            let Some(mut reader) = source.reader.take() else {
+                source = self.took.wait(&self.source, source);
+                continue;
+            };
+            drop(source);
+            let mut taking = Taking {
+                read: self,
+                reader: None,
+            };
+            let next = reader.next_chunk();
+            taking.reader = Some(reader);
+            self.source.locked().answered(next);
+            drop(taking);
+            source = self.source.locked();
         }
     }
 }

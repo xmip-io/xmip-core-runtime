@@ -9,6 +9,7 @@
 //! node is in reading them.
 
 use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 
 use codec::cursor::Cursor;
 use codec::field::{read_text, text};
@@ -76,6 +77,8 @@ pub(super) struct Entry {
     /// Its queue in the Ledger, and its operator record's identifier.
     pub(super) queue: u128,
     pub(super) standing: Standing,
+    /// Held by an act on it while its standing is written.
+    pub(super) acting: Arc<Mutex<()>>,
     /// How many its queue holds, kept in step with each write.
     pub(super) held: u64,
     pub(super) picked_up: u64,
@@ -103,6 +106,12 @@ impl State {
         self.entries
             .iter()
             .position(|entry| entry.configured.name() == name)
+    }
+
+    /// What an act on the Subscription called `name` holds.
+    pub(super) fn acting(&self, name: &str) -> Option<Arc<Mutex<()>>> {
+        let index = self.index(name)?;
+        Some(Arc::clone(&self.entries[index].acting))
     }
 
     /// When the first queue that could not be read is to be read again,

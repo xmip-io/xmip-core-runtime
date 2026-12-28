@@ -127,6 +127,9 @@ resilience = { workspace = true, optional = true }
 # it holds are kept, sealed, over whichever engine the program linked, so a
 # pause survives a restart (ADR-0013, amendment 2026-09-30).
 persist = { workspace = true, optional = true }
+# Where a Storage node's audit goes once kept its retention window, and the
+# rule that says when (ADR-0040): the archive the program linked.
+archive = { workspace = true, optional = true }
 # The key home the runtime store's data key is wrapped in: the key store the
 # node's `[store]` names, among those its program linked (ADR-0063 clause 4).
 secret = { workspace = true, optional = true }
@@ -327,6 +330,7 @@ node = [
     "dep:schedule",
     "dep:resilience",
     "dep:persist",
+    "dep:archive",
     "dep:secret",
     "dep:proxy",
     "dep:nix",

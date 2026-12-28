@@ -12,11 +12,12 @@ use std::io;
 
 use persist::PersistError;
 use persist::storage::{Ask, ChunkReader, Chunked, Query, XmipStorage, chain_digest};
-use xaudit::audit_chain::{Link, Verdict, walk};
+use xaudit::audit_chain::{Link, Verdict, walk_after};
 use xcore::AuditId;
-use xcore::audit_chain::FIRST;
+use xcore::audit_chain::{FIRST, Head};
 
-/// Walk `writer`'s audit chain as Xmip Storage keeps it. A record whose
+/// Walk `writer`'s audit chain as Xmip Storage keeps it, on from the last
+/// record archived. A record whose
 /// index entry stands and whose record is gone is passed over, so its
 /// number reads as deleted; a Stream's row it lacks, or a body not as it
 /// was kept, leaves its digest unmatched.
@@ -70,7 +71,11 @@ pub fn verify_audit_chain(
             },
         });
     }
-    Ok(walk(writer, links))
+    // Read after them, so a page archived meanwhile is before it: its
+    // records are the archive's to verify (`crate::storage::archived_page`).
+    let archived = storage.archived_audit(writer)?.unwrap_or(Head::GENESIS);
+    links.retain(|link| link.position > archived.position);
+    Ok(walk_after(writer, archived, links))
 }
 
 /// The Storage failure a body's read carries, as Xmip Storage said it.
