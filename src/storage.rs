@@ -448,7 +448,9 @@ mod tests {
             facts: persist::storage::AuditFacts::default(),
         };
         reached.storage().write_audit(&entry).expect("written");
-        assert_eq!(reached.storage().keep_audit(10, CHUNK).expect("kept"), 1);
+        // The node's own keeper may have kept it already; either way it is
+        // kept once this returns.
+        reached.storage().keep_audit(10, CHUNK).expect("kept");
         let kept = reached.storage().read_kept_audit(entry.id).expect("read");
         assert_matches!(kept, Some(_), "kept");
         assert_eq!(administration.everything(), before.0, "nothing audit there");

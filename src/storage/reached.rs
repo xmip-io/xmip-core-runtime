@@ -9,7 +9,7 @@ use observe::Health;
 use observe::topology::StorageStanding;
 use persist::storage::schema::DatabaseVersion;
 use persist::storage::standby::{Bootstrap, Follower};
-use persist::storage::{StorageClient, StorageNode, StorageServer, XmipStorage};
+use persist::storage::{AuditKeeper, StorageClient, StorageNode, StorageServer, XmipStorage};
 
 use super::DATABASES;
 
@@ -18,8 +18,8 @@ pub(super) enum Behind {
     /// What its program opened.
     Given,
     /// Its own embedded Storage node, the only one: what it said as it
-    /// opened, and the version each database holds.
-    Alone(String, [DatabaseVersion; 3]),
+    /// opened, the version each database holds, and its audit keeper.
+    Alone(String, [DatabaseVersion; 3], AuditKeeper),
     /// Its own Storage node, one of several.
     Several(Arc<StorageNode>),
     /// The Storage nodes listed, over the wire.
@@ -194,7 +194,7 @@ impl Reached {
                 Health::Fine,
                 "the Xmip Storage its program opened".to_string(),
             ),
-            Behind::Alone(said, _) => (Health::Fine, said.clone()),
+            Behind::Alone(said, ..) => (Health::Fine, said.clone()),
             Behind::Several(node) => {
                 let handed = node.is_primary() || node.is_following();
                 let health = stands(node.is_finding(), handed, node.bootstrap());
@@ -210,7 +210,7 @@ impl Reached {
     #[must_use]
     pub fn versions(&self) -> Vec<DatabaseVersion> {
         match &self.behind {
-            Behind::Alone(_, versions) => versions.to_vec(),
+            Behind::Alone(_, versions, _) => versions.to_vec(),
             Behind::Several(node) => node.versions().map_or_default(|v| v.to_vec()),
             Behind::Given | Behind::Reaching(_) => Vec::new(),
         }
@@ -242,8 +242,10 @@ impl Reached {
     /// its standbys what it wrote first: after the node's own work has
     /// stopped. Once is enough; again does nothing more.
     pub fn stop(&self) {
-        if let Behind::Several(node) = &self.behind {
-            node.stop();
+        match &self.behind {
+            Behind::Several(node) => node.stop(),
+            Behind::Alone(_, _, keeper) => keeper.stop(),
+            Behind::Given | Behind::Reaching(_) => {}
         }
         let serving = self.serving.locked().take();
         if let Some(serving) = serving {

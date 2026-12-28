@@ -73,6 +73,7 @@ fn timings() -> Timings {
         kept: 1 << 20,
         unwaited: UNWAITED,
         writer_kept: WRITER_KEPT,
+        chunk: 40 * 1024,
     }
 }
 

@@ -122,7 +122,11 @@ impl Planned {
                         opened.keep_unwaited(tuning.storage_unwaited);
                         opened.keep_written(tuning.storage_writer_kept);
                         let versions = *opened.versions();
-                        let opened: Arc<dyn XmipStorage> = Arc::new(opened);
+                        let opened = Arc::new(opened);
+                        let keeper = opened
+                            .keep_audit_pages(tuning.chunk())
+                            .map_err(|problem| refused(problem.to_string()))?;
+                        let opened: Arc<dyn XmipStorage> = opened;
                         let server = match (serving, bound) {
                             (Some(serving), Some(bound)) => {
                                 let server = StorageServer::start(
@@ -139,7 +143,7 @@ impl Planned {
                             _ => None,
                         };
                         let said = alone(&at, &key_store, &versions);
-                        (opened, Behind::Alone(said, versions), server)
+                        (opened, Behind::Alone(said, versions, keeper), server)
                     }
                 }
             }

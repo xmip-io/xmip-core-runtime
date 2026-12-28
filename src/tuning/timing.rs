@@ -58,6 +58,7 @@ impl Tuning {
             kept: self.storage_kept,
             unwaited: self.storage_unwaited,
             writer_kept: self.storage_writer_kept,
+            chunk: self.chunk(),
         }
     }
 }
