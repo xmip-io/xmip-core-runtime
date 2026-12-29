@@ -355,7 +355,9 @@ pub(crate) fn open(
         .filter_map(|configured| {
             // A Send Location's presentation is always resolved.
             let (transport, target, presents) = built(configured, Applies::Send)?;
+            // What is no encoding's name was refused with the Location's settings.
             Some(Sending {
+                encoding: configured.text_encoding().ok().flatten(),
                 configured: configured.clone(),
                 target,
                 presents: presents?,
@@ -373,6 +375,16 @@ pub(crate) fn open(
         points: crate::sequence::destinations(tree).unwrap_or_default(),
         guards,
         steps: Vec::new(),
+        // What does not agree was refused as the configuration was bound.
+        encodings: tree
+            .designed_send_ports
+            .iter()
+            .filter_map(|port| {
+                let declared = (&*tree.designed_send_ports, &*tree.send_port_groups);
+                let encoding = configure::encoding::above(&port.name, declared).ok()??;
+                Some((port.name.clone(), encoding))
+            })
+            .collect(),
     };
     problems.extend(large::taking_large_whole(&receiving));
     problems.extend(large::gathering_large(&sends));

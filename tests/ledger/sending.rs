@@ -159,6 +159,7 @@ pub(crate) fn port(name: &str, shaped: impl FnOnce(&mut DesignedSendPort)) -> De
         requires: Vec::new(),
         allow_large_message: false,
         party: None,
+        encoding: None,
     };
     shaped(&mut port);
     port
@@ -249,6 +250,7 @@ pub(crate) fn senders(
             ports,
             groups,
             steps: Vec::new(),
+            encodings: std::collections::BTreeMap::new(),
         },
         tuning: quick(),
         node,

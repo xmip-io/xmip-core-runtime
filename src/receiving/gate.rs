@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use authenticate::{Acceptance, Authenticator};
+use codec::encoding::Encoding;
 use configure::{ConfiguredLocation, PartyConfiguration, ReceiveLimits};
 use receive::IdentityPolicy;
 
@@ -38,6 +39,9 @@ pub struct ReceiveGate {
     /// Messages, it and its Receive Port switched on (open problem 256;
     /// `crate::budget::Lane`), the small lane otherwise.
     pub lane: Lane,
+    /// The encoding its text arrives in, where the Location says one: it is
+    /// believed before anything the Stream says (`crate::encoding`).
+    pub encoding: Option<Encoding>,
     /// How long the receipt of an arrival is kept at least: a record its
     /// source sends again within it is known (`receipts_kept`).
     pub receipts_kept: Duration,
@@ -85,8 +89,13 @@ impl ReceiveGate {
             }
         }
 
+        let encoding = configured.text_encoding().unwrap_or_else(|why| {
+            problems.push(why);
+            None
+        });
         if problems.is_empty() {
             Ok(Self {
+                encoding,
                 location: configured.name.clone(),
                 accept,
                 identity: IdentityPolicy {
@@ -111,6 +120,7 @@ impl ReceiveGate {
     pub fn new(location: &str, accept: Acceptance) -> Self {
         Self {
             location: location.to_string(),
+            encoding: None,
             accept,
             identity: IdentityPolicy::default(),
             port: String::new(),
@@ -120,6 +130,16 @@ impl ReceiveGate {
             lane: Lane::Small,
             receipts_kept: ReceiveLimits::DEFAULT_RECEIPTS,
         }
+    }
+
+    /// The encoding what comes out of its Preparation Steps is in, where
+    /// its configuration says one: UTF-8 after a Character Encoding step,
+    /// which reads the text into it.
+    pub(crate) fn text_encoding(&self) -> Option<Encoding> {
+        if self.contracts.encodes() {
+            return Some(Encoding::UTF_8);
+        }
+        self.encoding
     }
 
     /// The same gate, taking `minimum` on each layer.

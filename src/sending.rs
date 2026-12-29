@@ -26,6 +26,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
+use codec::encoding::Encoding;
 use configure::application::destination_words;
 use configure::{ConfiguredLocation, DesignedSendPort, SendPortGroup};
 use persist::storage::named;
@@ -54,6 +55,9 @@ pub struct Sending {
     /// (`crate::linked::LinkedTransport::target`): its address in the
     /// technology's own terms, or the destination its settings name.
     pub target: String,
+    /// The encoding its Location names for the text it sends, where it names
+    /// one, before its Send Port's ([`Sends::encoding`]).
+    pub encoding: Option<Encoding>,
     /// Whose identities it presents, found at which level, and each one
     /// handed to its transport: what every send records.
     pub presents: Presentation,
@@ -123,6 +127,10 @@ pub struct Sends {
     /// What each Send Port and Send Location attach, opened: one of each
     /// pair that attaches anything.
     pub steps: Vec<SendSteps>,
+    /// The encoding each Send Port's text leaves in where its Send Location
+    /// names none, by the Port's name: those that name one, themselves or by
+    /// their Groups (`configure::encoding::above`).
+    pub encodings: BTreeMap<String, Encoding>,
 }
 
 /// The compiled calls a Message is sent through at one Send Port by one
@@ -144,6 +152,7 @@ impl fmt::Debug for Sends {
             .field("points", &self.points)
             .field("guarded", &self.guards.keys().collect::<Vec<_>>())
             .field("steps", &self.steps)
+            .field("encodings", &self.encodings)
             .finish()
     }
 }
@@ -207,6 +216,16 @@ impl Sends {
             .iter()
             .find(|steps| steps.location == location && steps.port == to.name())
             .map(|steps| &steps.calls)
+    }
+
+    /// The encoding a Message bound for `to` leaves in by `sending`, where
+    /// its Send Location, its Send Port or its Send Port Group names one: the
+    /// closest to the far end decides (`configure::encoding::leaves_in`).
+    #[must_use]
+    pub fn encoding(&self, to: &Subscriber, sending: &Sending) -> Option<Encoding> {
+        sending
+            .encoding
+            .or_else(|| self.encodings.get(to.name()).copied())
     }
 
     /// Where `to` is sent on this node.
@@ -413,6 +432,7 @@ mod tests {
             requires: Vec::new(),
             allow_large_message: false,
             party: None,
+            encoding: None,
         }
     }
 
@@ -506,6 +526,7 @@ mod tests {
                 send_ports: vec!["Out".to_string(), "Archive".to_string()],
                 correlation: None,
                 party: None,
+                encoding: None,
             }],
             ..Sends::default()
         };

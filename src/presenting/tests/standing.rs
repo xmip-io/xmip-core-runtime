@@ -134,6 +134,7 @@ pub(super) fn port(name: &str, by: &str, party: Option<&str>) -> DesignedSendPor
         requires: Vec::new(),
         allow_large_message: false,
         party: party.map(ToString::to_string),
+        encoding: None,
     }
 }
 

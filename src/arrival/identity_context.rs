@@ -1,7 +1,10 @@
 //! What the gates concluded, and what the transport handed over, written
 //! into the Message Context where a Subscription can read it.
 
-use context::property::{ARRIVING, KEPT, MISALIGNED, PARTY, PAYLOAD_TYPE, claim, word};
+use codec::encoding::Encoding;
+use context::property::{
+    ARRIVING, KEPT, MISALIGNED, PARTY, PAYLOAD_ENCODING, PAYLOAD_TYPE, claim, word,
+};
 use context::{AuthenticatedIdentity, IdentityFacts, MessageContext};
 use receive::ReceivedStream;
 use xcore::{Layer, ScalarValue};
@@ -25,9 +28,16 @@ use xcore::{Layer, ScalarValue};
 /// transport said of the arrival that the Message Context keeps
 /// (`context::property::KEPT`): a dropped file's name, which a file Send
 /// Location names the Message's file by (ADR-0024, amendment 2026-10-20).
-pub(super) fn promote_identity(facts: &IdentityFacts, received: &ReceivedStream) -> MessageContext {
+///
+/// And the `encoding` the content's text arrived in, where anything said
+/// one, which a send without one of its own writes (`crate::encoding`).
+pub(super) fn promote_identity(
+    facts: &IdentityFacts,
+    received: &ReceivedStream,
+    encoding: Option<Encoding>,
+) -> MessageContext {
     // Every value a full arrival has, so nothing is moved to make room.
-    let mut context = MessageContext::with_room(received.headers.len() + 17);
+    let mut context = MessageContext::with_room(received.headers.len() + 18);
     for (name, value) in &received.headers {
         context = context.with_value(name.clone(), value.clone());
     }
@@ -35,6 +45,9 @@ pub(super) fn promote_identity(facts: &IdentityFacts, received: &ReceivedStream)
         if name == PAYLOAD_TYPE || KEPT.contains(&name.as_str()) {
             context = context.with_value(word(name), ScalarValue::Text(word(value)));
         }
+    }
+    if let Some(encoding) = encoding {
+        context = context.with_value(PAYLOAD_ENCODING, ScalarValue::Text(encoding.name().into()));
     }
     context = context.with_value(ARRIVING, ScalarValue::Text(received.arriving.word().into()));
     context = concluded(context, Layer::Transport, &facts.transport);

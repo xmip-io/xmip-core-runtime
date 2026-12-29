@@ -240,6 +240,7 @@ mod tests {
             requires: Vec::new(),
             allow_large_message: large,
             party: None,
+            encoding: None,
         };
         let far = || FarEnd::answering(Box::new(|_| Ok(()))).0;
         let sends = Sends {

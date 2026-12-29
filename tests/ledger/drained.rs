@@ -126,6 +126,7 @@ pub(super) fn location(
             connection: None,
             from_party: None,
             external_peer: None,
+            encoding: None,
             name: "In".to_string(),
             start: true,
             address: address.to_string(),

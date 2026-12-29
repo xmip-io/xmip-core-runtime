@@ -525,6 +525,7 @@ mod tests {
             connection: None,
             from_party: None,
             external_peer: None,
+            encoding: None,
             name: name.to_string(),
             start: true,
             address: "out".to_string(),

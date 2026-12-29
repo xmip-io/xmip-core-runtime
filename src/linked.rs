@@ -409,6 +409,7 @@ mod tests {
             connection: None,
             from_party: None,
             external_peer: None,
+            encoding: None,
             name: "Out".to_string(),
             start: true,
             address: address.to_string(),

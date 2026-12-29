@@ -96,7 +96,8 @@ pub(super) fn settle_message_identity(
         contract: None,
     };
 
-    let context = promote_identity(&facts, received);
+    let encoding = section.stream.encoding();
+    let context = promote_identity(&facts, received, encoding);
 
     Ok((
         facts,

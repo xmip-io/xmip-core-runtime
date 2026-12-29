@@ -2,8 +2,8 @@
 //! starts, before anything is received or sent (ADR-0066, amendment
 //! 2026-10-22; `runtime-model.md` section 20).
 
-use configure::XmipApplication;
 use configure::step::Steps;
+use configure::{ConfiguredLocation, XmipApplication};
 use node::Stage;
 use route::Subscriber;
 
@@ -42,11 +42,17 @@ pub(crate) fn opened(
     }
     let mut sends = Vec::new();
     for (port, location, levels) in leaving(tree, applications, own) {
-        match sent(&port, tree, &levels, units) {
+        let opened = sent(&port, tree, &levels, units).and_then(|calls| {
+            let at = format!("Send Location '{}'", location.name);
+            let declared = (&*tree.designed_send_ports, &*tree.send_port_groups);
+            let said = configure::encoding::leaves_in(location, &port, declared)?;
+            calls.encoding_said_once(said, &at).map(|()| calls)
+        });
+        match opened {
             Ok(calls) if calls.is_empty() => {}
             Ok(calls) => sends.push(SendSteps {
                 port,
-                location,
+                location: location.name.clone(),
                 calls,
             }),
             Err(why) => problems.push(why),
@@ -66,7 +72,7 @@ fn leaving<'a>(
     tree: &'a ExecutionTree,
     applications: &'a [XmipApplication],
     own: Steps<'a>,
-) -> Vec<(String, String, Vec<Level<'a>>)> {
+) -> Vec<(String, &'a ConfiguredLocation, Vec<Level<'a>>)> {
     let mut leaving = Vec::new();
     for location in &tree.send_locations_to_start {
         let bound = || Level {
@@ -91,13 +97,12 @@ fn leaving<'a>(
                         contract: None,
                     };
                     let levels = vec![designed, bound()];
-                    leaving.push((port.name.clone(), location.name.clone(), levels));
+                    leaving.push((port.name.clone(), location, levels));
                 }
             }
         }
         if leaving.len() == known {
-            let name = location.name.clone();
-            leaving.push((name.clone(), name, vec![bound()]));
+            leaving.push((location.name.clone(), location, vec![bound()]));
         }
     }
     leaving

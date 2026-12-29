@@ -109,6 +109,7 @@ fn a_party_named_on_a_send_port_is_passed_over_where_the_technology_presents_non
         send_ports: vec!["Billing".to_string()],
         correlation: None,
         party: Some("party-x".to_string()),
+        encoding: None,
     }];
     tree.designed_send_ports = vec![port("Billing", "Out", None)];
     let (shown, _) = send(&tree, "Out", SFTP, &held).expect("resolves");

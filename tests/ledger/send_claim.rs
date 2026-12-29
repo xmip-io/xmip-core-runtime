@@ -65,6 +65,7 @@ fn failing_over(first: FarEnd, second: FarEnd) -> Sender {
             groups: Vec::new(),
             points: Vec::new(),
             steps: Vec::new(),
+            encodings: std::collections::BTreeMap::new(),
         },
         tuning: quick(),
         node: node(),

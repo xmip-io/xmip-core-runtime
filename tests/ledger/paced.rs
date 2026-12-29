@@ -127,6 +127,7 @@ fn serve(test: &str, waiting: Waiting, fails: bool, pace: Pace, stop_at_last: bo
                 connection: None,
                 from_party: None,
                 external_peer: None,
+                encoding: None,
                 name: "In".to_string(),
                 start: true,
                 address: "idle://in".to_string(),

@@ -121,6 +121,7 @@ impl Contracts {
             .map_err(|why| format!("{at}: {why}"))?;
         self.0.push(Check {
             at,
+            encodes: false,
             action: Arc::new(Action::Validate(opened)),
         });
         Ok(())
@@ -148,8 +149,12 @@ impl Contracts {
             units.loaded(capability, entry, stage)
         }
         .map_err(|why| format!("{at}: {why}"))?;
+        let encodes = capability == UnitCapability::Prepare
+            && entry.module == configure::standard::MODULE
+            && entry.unit == prepare::declaration::CHARACTER_ENCODING;
         self.0.push(Check {
             at,
+            encodes,
             action: Arc::new(action),
         });
         Ok(())

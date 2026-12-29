@@ -75,6 +75,7 @@ use crate::message_path::Runtime;
 use crate::outcome::{Arrived, Refused};
 use crate::receiving::ReceiveGate;
 
+mod claim;
 mod debatch;
 pub use debatch::Staged;
 mod format;
@@ -83,6 +84,7 @@ mod message_identity;
 use message_identity::settle_message_identity;
 mod kept;
 
+use claim::{seen_from, unchecked_claim};
 use identity_context::promote_identity;
 use kept::{keep, unreadable};
 
@@ -233,7 +235,11 @@ pub(crate) fn arriving(
         .contracts
         .prepare(runtime, original, source.as_ref(), gate.ceiling)
     {
-        Ok(prepared) => prepared,
+        Ok((prepared, head)) => prepared.written_in(crate::encoding::arrived(
+            gate.text_encoding(),
+            &head,
+            &received,
+        )),
         Err(failed) => return *failed,
     };
 
@@ -242,6 +248,7 @@ pub(crate) fn arriving(
     let section_id = SectionId::new(runtime.ids.next_u128());
     // A clone shares the content: what a gate could not read is asked of it.
     let kept = stream.clone();
+    let encoding = stream.encoding();
     let section = MessageSection {
         section_id,
         name: None,
@@ -252,7 +259,7 @@ pub(crate) fn arriving(
     let message = Message::received(
         message_id,
         vec![section],
-        promote_identity(&transport_facts, &received),
+        promote_identity(&transport_facts, &received, encoding),
         runtime.treatment,
     );
 
@@ -356,28 +363,6 @@ fn routed(
             promoted,
         },
     }
-}
-
-/// `presented` with the address its connection's far end is at as evidence,
-/// where the transport observed one: what authorization holds a network to,
-/// whatever proved the identity. A claim that is the address carries it, and
-/// one whose identifier wrote it already keeps that.
-fn seen_from(presented: Presented, peer: Option<String>) -> Presented {
-    match peer {
-        Some(peer)
-            if !presented.mechanism.names_a_network_address()
-                && presented.evidence(PEER_ADDRESS).is_none() =>
-        {
-            presented.with_evidence(PEER_ADDRESS, peer)
-        }
-        _ => presented,
-    }
-}
-
-/// A claim no authenticator checked, as the record keeps it: its proof
-/// left behind.
-fn unchecked_claim(claim: Presented) -> UncheckedClaim {
-    UncheckedClaim::new(claim.mechanism, claim.value, claim.established)
 }
 
 /// What routing reads: every name the Subscriptions' filters use, compiled
@@ -575,6 +560,7 @@ mod tests {
             connection: None,
             from_party: None,
             external_peer: None,
+            encoding: None,
             name: "Billing".to_string(),
             start: true,
             address: "sftp://billing.example/in".to_string(),
@@ -595,6 +581,7 @@ mod tests {
         Sends {
             locations: vec![Sending {
                 target: configured.address.clone(),
+                encoding: None,
                 configured,
                 presents: Presentation {
                     presents: Presents {

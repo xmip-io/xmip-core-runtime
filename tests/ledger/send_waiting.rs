@@ -37,6 +37,7 @@ fn bad_and_out(bad: FarEnd, out_end: FarEnd) -> super::receive_cycle::Sender {
         send_ports: vec!["Bad".to_string(), "Out".to_string()],
         correlation: None,
         party: None,
+        encoding: None,
     };
     let retried = port("Bad", |port| {
         port.retry = Some(Retry {

@@ -27,6 +27,7 @@ pub(crate) use delimited::Records;
 use std::io::Read;
 use std::sync::Arc;
 
+use codec::encoding::Encoding;
 use context::property::{DEBATCH_COUNT, DEBATCH_MESSAGE, DEBATCH_POSITION};
 use message::{Message, MessageSection};
 use persist::storage::XmipStorage;
@@ -231,7 +232,7 @@ pub fn parts(
 
 pub(crate) fn part(
     from: &Message,
-    section: MessageSection,
+    mut section: MessageSection,
     ids: &dyn IdGenerator,
     position: i64,
     count: i64,
@@ -244,6 +245,12 @@ pub(crate) fn part(
         (DEBATCH_POSITION, ScalarValue::Integer(position)),
         (DEBATCH_COUNT, ScalarValue::Integer(count)),
     ]);
+    // Split from the parent read in UTF-8, so in it, where the parent is text.
+    let text = from
+        .sections()
+        .iter()
+        .any(|one| one.stream.encoding().is_some());
+    section.stream = section.stream.written_in(text.then_some(Encoding::UTF_8));
     from.debatched(MessageId::new(ids.next_u128()), vec![section], context)
 }
 
@@ -269,7 +276,7 @@ pub fn whole<'a>(
                 from.message_id()
             )
         };
-        let mut reader = section.stream.reader().map_err(unread)?;
+        let mut reader = section.stream.utf8_reader().map_err(unread)?;
         loop {
             let read = reader.read(&mut buffer).map_err(unread)?;
             if read == 0 {

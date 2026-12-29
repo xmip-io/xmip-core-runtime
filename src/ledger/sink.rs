@@ -1,6 +1,7 @@
 //! The push side of Ledger streaming. A full chunk waits until the next
 //! byte or finish, so the final chunk and Stream record always go together.
 use super::{Kept, StreamChunk, StreamDigest, StreamId, StreamRecord, XmipStorage};
+use crate::encoding::Head;
 use std::io::{self, Write};
 
 pub(crate) struct Sink<'a> {
@@ -13,6 +14,8 @@ pub(crate) struct Sink<'a> {
     remaining: u64,
     pub(crate) failure: Option<String>,
     pub(crate) exceeded: bool,
+    /// How what is written begins.
+    pub(crate) head: Head,
 }
 
 impl<'a> Sink<'a> {
@@ -36,6 +39,7 @@ impl<'a> Sink<'a> {
             remaining: most,
             failure: None,
             exceeded: false,
+            head: Head::new(),
         }
     }
 
@@ -110,6 +114,7 @@ impl Write for Sink<'_> {
             }
         }
         let n = bytes.len().min(self.chunk - self.pending.len());
+        self.head.pass(&bytes[..n]);
         self.pending.extend_from_slice(&bytes[..n]);
         self.remaining -= n as u64;
         Ok(n)

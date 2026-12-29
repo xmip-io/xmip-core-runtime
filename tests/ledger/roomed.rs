@@ -129,6 +129,7 @@ fn location(name: &str, backlog: Backlog, gate: &ReceiveGate, most: usize) -> Re
             connection: None,
             from_party: None,
             external_peer: None,
+            encoding: None,
             name: name.to_string(),
             start: true,
             address: format!("backlog://{name}"),

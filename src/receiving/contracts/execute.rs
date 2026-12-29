@@ -4,12 +4,14 @@
 
 use std::io::{self, Read, Write};
 
+use codec::encoding::Encoding;
 use message::{Message, MessageCreationSource, MessageSection};
 use stream::Stream;
 use xcore::{MessageId, SectionId, StreamId};
 
 use super::{Action, Check, Contracts};
 use crate::budget::Ceiling;
+use crate::encoding::{Head, Leaving, made};
 use crate::message_path::Runtime;
 use crate::outcome::{Arrived, Refused};
 #[cfg(feature = "dynamic-loading")]
@@ -50,6 +52,20 @@ impl Check {
         Refused::Contract(format!("{} rejected the Message", self.at))
     }
 
+    /// `source` as a step reads it: in UTF-8 where it says an encoding.
+    fn text<'a>(&self, source: &'a Stream) -> Result<&'a Stream, Refused> {
+        source
+            .utf8()
+            .map_err(|refused| match (refused, source.encoding()) {
+                (stream::TextError::NotEncoded(_), Some(encoding)) => Refused::Contract(format!(
+                    "{} cannot read the Message: it is not {}, the encoding it arrived in",
+                    self.at,
+                    encoding.name()
+                )),
+                _ => self.refused(),
+            })
+    }
+
     fn apply(
         &self,
         runtime: &Runtime<'_>,
@@ -61,7 +77,7 @@ impl Check {
             Action::Prepare(_) | Action::Debatch(_) => return Ok(message),
             Action::Validate(contract) => {
                 let result = contract
-                    .validate(source)
+                    .validate(self.text(source)?)
                     .map_err(|_private| self.refused())?;
                 if !result.valid || !result.issues.is_empty() {
                     return Err(self.refused());
@@ -70,7 +86,7 @@ impl Check {
             }
             Action::Promote(unit, _) => {
                 let value = unit
-                    .read(&path::Content::of(source), message.context())
+                    .read(&path::Content::of(self.text(source)?), message.context())
                     .map_err(|_private| self.refused())?;
                 let Some(value) = value else {
                     return Ok(message);
@@ -82,7 +98,8 @@ impl Check {
             }
             #[cfg(feature = "dynamic-loading")]
             Action::Promoted(unit) => {
-                let read = source.reader().map_err(|_private| self.refused());
+                let text = self.text(source)?;
+                let read = text.reader().map_err(|_private| self.refused());
                 let values = read.and_then(|mut content| {
                     let promoted = unit.promote(&mut content);
                     promoted.map_err(|_private| self.refused())
@@ -134,14 +151,15 @@ impl Check {
         ceiling: Ceiling,
     ) -> Result<Stream, Refused> {
         let mut output = Output::new(ceiling);
-        let mut input = message.sections()[0]
-            .stream
+        let mut input = self
+            .text(&message.sections()[0].stream)?
             .reader()
             .map_err(|_private| self.refused())?;
         unit.transform(message, &mut input, &mut output)
             .map_err(|_private| self.refused())?;
         let stream = StreamId::new(runtime.ids.next_u128());
-        Ok(Stream::new(stream, output.bytes, media))
+        let encoding = made(&output.bytes);
+        Ok(Stream::new(stream, output.bytes, media).written_in(encoding))
     }
 }
 
@@ -190,10 +208,10 @@ impl Contracts {
     pub(crate) fn prepare(
         &self,
         runtime: &Runtime<'_>,
-        mut source: Stream,
+        (mut source, mut head): (Stream, Head),
         private: Option<&crate::message_path::Source>,
         ceiling: Ceiling,
-    ) -> Result<Stream, Box<Arrived>> {
+    ) -> Result<(Stream, Head), Box<Arrived>> {
         for check in &self.0 {
             let Action::Prepare(unit) = check.action.as_ref() else {
                 break;
@@ -220,13 +238,14 @@ impl Contracts {
                     reason: check.refused(),
                 }));
             }
+            head = output.head;
             source = output
                 .finish()
                 .map_err(failed)?
                 .stream(runtime.storage, None)
                 .whole_within(ceiling.bytes());
         }
-        Ok(source)
+        Ok((source, head))
     }
 
     pub(crate) fn process(
@@ -253,11 +272,16 @@ impl Contracts {
     }
 
     /// What `message` is sent as: its content, read whole, through each call
-    /// in order. It is held in memory, at most `ceiling` of it.
+    /// in order. It is held in memory, at most `ceiling` of it. Its text is
+    /// put into the encoding it leaves in — `said`, its Send Location's
+    /// (`crate::encoding`) — once its content is made and before the first
+    /// Preparation Step, which compresses, signs or encrypts what the far
+    /// end reads; a step that encodes text itself takes it in UTF-8.
     pub(crate) fn sent(
         &self,
         runtime: &Runtime<'_>,
         message: &Message,
+        said: Option<Encoding>,
         ceiling: Ceiling,
     ) -> Result<Stream, Unsent> {
         let refused = |reason: Refused| Unsent {
@@ -266,19 +290,40 @@ impl Contracts {
         };
         let mut whole = Output::new(ceiling);
         let share = runtime.send.share();
-        io::copy(&mut share.sections(message.sections()), &mut whole).map_err(|why| Unsent {
-            retryable: true,
+        // Sections in more than one encoding are made one content in UTF-8.
+        let mixed = Leaving::of(Some(Encoding::UTF_8), message).filter(Leaving::mixes);
+        let copied = match &mixed {
+            Some(leaving) => io::copy(&mut leaving.reader(share, message.sections()), &mut whole),
+            None => io::copy(&mut share.sections(message.sections()), &mut whole),
+        };
+        copied.map_err(|why| Unsent {
+            retryable: why.kind() != io::ErrorKind::InvalidData,
             detail: why.to_string(),
         })?;
         let sections = message.sections();
         let media = sections.first().and_then(|one| one.stream.media_type());
+        let encoding = match mixed {
+            Some(_) => Some(Encoding::UTF_8),
+            None => sections.first().and_then(|one| one.stream.encoding()),
+        };
+        let said = if self.encodes() {
+            Some(Encoding::UTF_8)
+        } else {
+            said
+        };
         let content = |bytes, media: Option<&str>| {
             let stream = StreamId::new(runtime.ids.next_u128());
             Stream::new(stream, bytes, media.map(str::to_string))
         };
-        let mut message = rewritten(runtime, message, content(whole.bytes, media));
+        let whole = content(whole.bytes, media).written_in(encoding);
+        let mut message = rewritten(runtime, message, whole);
+        let mut settled = false;
         for check in &self.0 {
             if let Action::Prepare(unit) = check.action.as_ref() {
+                if !settled {
+                    message = encoded(runtime, message, said, ceiling)?;
+                    settled = true;
+                }
                 let mut output = Output::new(ceiling);
                 let prepared = message.sections()[0]
                     .stream
@@ -292,8 +337,37 @@ impl Contracts {
                 message = check.apply(runtime, message, ceiling).map_err(refused)?;
             }
         }
+        if !settled {
+            message = encoded(runtime, message, said, ceiling)?;
+        }
         Ok(message.sections()[0].stream.clone())
     }
+}
+
+/// `message`, its one Section's text in the encoding it leaves in.
+fn encoded(
+    runtime: &Runtime<'_>,
+    message: Message,
+    said: Option<Encoding>,
+    ceiling: Ceiling,
+) -> Result<Message, Unsent> {
+    let Some(leaving) = Leaving::of(said, &message) else {
+        return Ok(message);
+    };
+    let mut output = Output::new(ceiling);
+    // Its content is what the steps made, held in memory and never kept.
+    let made = &message.sections()[0].stream;
+    let written = made
+        .reader()
+        .and_then(|content| io::copy(&mut leaving.written(content), &mut output));
+    written.map_err(|why| {
+        let (retryable, detail) = leaving.failed(&why);
+        Unsent { retryable, detail }
+    })?;
+    let media = made.media_type().map(str::to_string);
+    let stream = StreamId::new(runtime.ids.next_u128());
+    let content = Stream::new(stream, output.bytes, media).written_in(Some(leaving.to));
+    Ok(rewritten(runtime, &message, content))
 }
 
 fn keep(

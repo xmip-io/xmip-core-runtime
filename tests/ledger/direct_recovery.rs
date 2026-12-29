@@ -46,6 +46,7 @@ impl Route {
             send_ports: vec!["Out".into(), "Archive".into()],
             correlation: (self == Self::Sequenced).then(|| "PerGroup".into()),
             party: None,
+            encoding: None,
         };
         let mut sending = senders(
             at,

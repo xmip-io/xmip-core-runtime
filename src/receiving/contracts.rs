@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use codec::encoding::Encoding;
 use configure::step::Steps;
 use configure::{ConfiguredLocation, XmipApplication};
 use contract::Contract;
@@ -42,6 +43,8 @@ enum Action {
 #[derive(Clone)]
 struct Check {
     at: String,
+    /// Whether it is Xmip's own Character Encoding step.
+    encodes: bool,
     action: Arc<Action>,
 }
 
@@ -105,6 +108,10 @@ impl ReceiveGate {
             None
         };
         self.contracts = Contracts::open((location, own), design, self.lane, units)?;
+        self.contracts.encoding_said_once(
+            location.text_encoding()?,
+            &format!("Receive Location '{}'", location.name),
+        )?;
         if let Some(depth) = tree
             .receive_ports
             .iter()
@@ -183,6 +190,29 @@ impl Contracts {
             return Err(format!("{at} needs streaming steps for large Messages"));
         }
         Ok(checks)
+    }
+
+    /// Whether a step of it reads or writes text in an encoding of its own,
+    /// and so takes or leaves it in UTF-8 on Xmip's side.
+    pub(crate) fn encodes(&self) -> bool {
+        self.0.iter().any(|check| check.encodes)
+    }
+
+    /// Refused where `at` is given the encoding `said` and a step there says
+    /// one too: only one of the two can be what the bytes are in.
+    pub(crate) fn encoding_said_once(
+        &self,
+        said: Option<Encoding>,
+        at: &str,
+    ) -> Result<(), String> {
+        let step = self.0.iter().find(|check| check.encodes);
+        match step.filter(|_| said.is_some()) {
+            Some(step) => Err(format!(
+                "{at} is given an encoding, and {} converts one: give only one of them",
+                step.at
+            )),
+            None => Ok(()),
+        }
     }
 
     /// Whether nothing is attached.

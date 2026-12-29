@@ -66,6 +66,7 @@ use xcore::{clock::between, spent::on_io};
 use xfirewall::Direction;
 
 use crate::crossed;
+use crate::encoding::Leaving;
 use crate::generation::ReceivedWork;
 use crate::message_path::Runtime;
 use crate::presenting::Presentation;
@@ -270,14 +271,7 @@ fn depart_one(
     let lane = runtime.sends.lane(to);
     let held = match runtime.budget.hold_send(lane, length, gathered) {
         Ok(held) => held,
-        Err(over) => {
-            return Some(Departed::Failed {
-                to: to.clone(),
-                retryable: false,
-                delivery: Delivery::NotSent,
-                detail: over.to_string(),
-            });
-        }
+        Err(over) => return Some(Departed::unsent(to, false, over.to_string())),
     };
 
     // Seen by the far end only once what it is sent under — its Publication,
@@ -307,21 +301,27 @@ fn depart_one(
     // What leaves is the Message its steps make of it, and it is still the
     // Message routed: its identifier and its context go with it.
     let ceiling = runtime.budget.ceiling;
-    let made = match steps.map(|steps| steps.sent(runtime, &work.message, ceiling)) {
+    let said = runtime.sends.encoding(to, sending);
+    let made = match steps.map(|steps| steps.sent(runtime, &work.message, said, ceiling)) {
         None => None,
         Some(Ok(made)) => Some(made),
-        Some(Err(unsent)) => {
-            return Some(Departed::Failed {
-                to: to.clone(),
-                retryable: unsent.retryable,
-                delivery: Delivery::NotSent,
-                detail: unsent.detail,
-            });
-        }
+        Some(Err(why)) => return Some(Departed::unsent(to, why.retryable, why.detail)),
     };
-    let length = made.as_ref().map_or(length, stream::Stream::length);
-    let key = work.journey.journey_id().to_string();
     let share = runtime.send.share();
+    let sections = work.message.sections();
+    // Text its Send Location wants in another encoding is written so as it
+    // is read, its length — and that it can be written so at all — known
+    // before the far end sees a byte. Every other Message goes as it is.
+    let leaving = Leaving::of(said, &work.message).filter(|_| made.is_none());
+    let length = match (&leaving, &made) {
+        (Some(leaving), _) => match leaving.length(share, sections) {
+            Ok(length) => length,
+            Err((retryable, detail)) => return Some(Departed::unsent(to, retryable, detail)),
+        },
+        (None, Some(made)) => made.length(),
+        (None, None) => length,
+    };
+    let key = work.journey.journey_id().to_string();
     let still = || {
         let still = owned();
         let_go.update(|gone| gone || !still);
@@ -333,9 +333,10 @@ fn depart_one(
     // the identifier (ADR-0024, amendments 2026-10-20 and 2026-10-21).
     let message = work.message.message_id().to_string();
     let delivery = Cell::new(Delivery::NotSent);
-    let outgoing = Outgoing::new(length, || match &made {
-        Some(made) => Ok(made.reader()? as Box<dyn Read + '_>),
-        None => Ok(Box::new(share.sections(work.message.sections())) as Box<dyn Read + '_>),
+    let outgoing = Outgoing::new(length, || match (&made, &leaving) {
+        (Some(made), _) => Ok(made.reader()? as Box<dyn Read + '_>),
+        (None, Some(leaving)) => Ok(leaving.reader(share, sections)),
+        (None, None) => Ok(Box::new(share.sections(sections)) as Box<dyn Read + '_>),
     })
     .reporting(&delivery)
     .keyed(&key)

@@ -8,16 +8,19 @@ use std::io::Read;
 
 use xcore::StreamId;
 
+use crate::encoding::{Head, Heading};
 use crate::ledger::write_digested;
 use crate::message_path::Runtime;
 use crate::outcome::{Arrived, Refused};
 use crate::receiving::ReceiveGate;
 
+/// A Stream as it was kept, with how it begins, its length and its digest.
+type Kept = ((stream::Stream, Head), u64, [u8; 32]);
+
 /// `body` written into the Ledger as the Stream `id`, in chunks, as the far
-/// end streams it: the Stream kept, held whole by a step that must only up
-/// to the Location's ceiling, and its length. A Location that takes no
-/// large Messages reads no more of one than its ceiling and a byte, enough
-/// to know it is over, and refuses it in words before its sender is told;
+/// end streams it, held whole by a step that must only up to the Location's
+/// ceiling. A Location that takes no large Messages reads no more of one
+/// than its ceiling and a byte, enough to know it is over, and refuses it in words before its sender is told;
 /// the rest is left unread, as every gate before it leaves what it
 /// refuses, so no sender holds the node reading what it will never keep.
 ///
@@ -29,7 +32,11 @@ pub(super) fn keep(
     gate: &ReceiveGate,
     (id, body): (StreamId, &mut dyn Read),
     source: Option<&crate::message_path::Source>,
-) -> Result<(stream::Stream, u64, [u8; 32]), Box<Arrived>> {
+) -> Result<Kept, Box<Arrived>> {
+    let mut body = Heading {
+        content: body,
+        head: Head::new(),
+    };
     let large = gate.lane.large();
     let most = if large {
         u64::MAX
@@ -39,7 +46,7 @@ pub(super) fn keep(
     let (ledgered, digest) = write_digested(
         runtime.storage.as_ref(),
         id,
-        &mut body.take(most),
+        &mut (&mut body).take(most),
         runtime.chunk,
         source,
     )
@@ -56,7 +63,7 @@ pub(super) fn keep(
     let stream = ledgered
         .stream(runtime.storage, None)
         .whole_within(gate.ceiling.bytes());
-    Ok((stream, length, digest))
+    Ok(((stream, body.head), length, digest))
 }
 
 /// The cycle failed, not refused, where the last read of the Stream whole

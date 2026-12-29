@@ -47,6 +47,7 @@ fn a_send_port_group_opens_one_journey_per_port_each_sent_alone() {
         send_ports: vec!["Out".to_string(), "Archive".to_string()],
         correlation: None,
         party: None,
+        encoding: None,
     };
     let sending = senders(
         node(),

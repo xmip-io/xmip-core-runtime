@@ -52,7 +52,10 @@ pub(super) fn visit(
     let mut buffer = vec![0; window];
     let mut ready = Vec::new();
     for (number, section) in parent.sections().iter().enumerate() {
-        let mut input = section.stream.reader().map_err(|why| why.to_string())?;
+        let mut input = section
+            .stream
+            .utf8_reader()
+            .map_err(|why| why.to_string())?;
         loop {
             take(None)?;
             let n = input.read(&mut buffer).map_err(|why| why.to_string())?;

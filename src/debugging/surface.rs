@@ -300,6 +300,7 @@ impl Debugging {
                 json!({
                     "name": section.name,
                     "media_type": section.stream.media_type(),
+                    "encoding": section.stream.encoding().map(codec::encoding::Encoding::name),
                     "length": section.stream.length(),
                 })
             })

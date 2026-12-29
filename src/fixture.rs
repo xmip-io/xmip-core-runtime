@@ -191,6 +191,7 @@ impl FarEnd {
                 address: "far-end://".to_string(),
                 from_party: None,
                 external_peer: None,
+                encoding: None,
                 secret: None,
                 party: None,
                 contract: None,
@@ -206,6 +207,7 @@ impl FarEnd {
                 correlation: None,
             },
             target: "far-end://".to_string(),
+            encoding: None,
             presents: crate::presenting::Presentation::none_by("far-end"),
             transport: Box::new(self),
         }

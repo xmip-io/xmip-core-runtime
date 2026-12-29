@@ -46,6 +46,7 @@ fn delivered(on_failure: OnFailure, late: bool) -> (Vec<String>, Vec<String>) {
         send_ports: vec!["Bad".to_string(), "Out".to_string()],
         correlation: Some("PerGroup".to_string()),
         party: None,
+        encoding: None,
     };
     let mut sending = senders(
         node(),

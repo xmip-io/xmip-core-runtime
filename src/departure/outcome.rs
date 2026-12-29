@@ -1,6 +1,19 @@
 //! One account of a Send attempt for Journey history and operator views.
 use super::{Delivery, Departed};
+use route::Subscriber;
 use std::fmt;
+
+impl Departed {
+    /// What failed before `to` was sent a byte.
+    pub(super) fn unsent(to: &Subscriber, retryable: bool, detail: String) -> Self {
+        Self::Failed {
+            to: to.clone(),
+            retryable,
+            delivery: Delivery::NotSent,
+            detail,
+        }
+    }
+}
 
 /// What departures came to, in words, as a Journey records it.
 #[must_use]
