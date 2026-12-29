@@ -103,6 +103,9 @@ pub const RULES: &[Rule] = &[
     Rule::new("read", call::CLUSTER_WAIT, Role::Observer as u8),
     Rule::new("read", call::SECRETS, Role::Observer as u8),
     Rule::new("read", call::AUDIT, Role::Observer as u8),
+    Rule::new("read", call::DEBUGGER, Role::Observer as u8),
+    Rule::new("read", call::PAUSED_JOURNEY, Role::Developer as u8),
+    Rule::new("act", call::BREAKPOINT, Role::Operator as u8),
     Rule::new("act", call::ACT, Role::Operator as u8),
     Rule::new("act", call::SECRET, Role::Administrator as u8),
 ];
@@ -115,7 +118,9 @@ fn action(method: &str) -> &'static str {
         | call::CLUSTER
         | call::CLUSTER_WAIT
         | call::SECRETS
-        | call::AUDIT => "read",
+        | call::AUDIT
+        | call::DEBUGGER
+        | call::PAUSED_JOURNEY => "read",
         _ => "act",
     }
 }
@@ -263,6 +268,22 @@ mod tests {
         }
         assert!(admitted(a, Some(Role::Administrator), call::SECRET, names).is_ok());
         assert_matches!(admitted(a, developer, "Nothing", names), Err(_));
+    }
+
+    #[test]
+    fn a_paused_journeys_content_is_a_developers_and_a_breakpoint_an_operators() {
+        let a = caller(Verified::Proven);
+        let what = ("read", "x");
+        for (method, lowest) in [
+            (call::DEBUGGER, Role::Observer),
+            (call::BREAKPOINT, Role::Operator),
+            (call::PAUSED_JOURNEY, Role::Developer),
+        ] {
+            for role in [Role::Observer, Role::Operator, Role::Developer] {
+                let admitted = admitted(Some(&a), Some(role), method, what);
+                assert_eq!(admitted.is_ok(), role >= lowest, "{method} {role:?}");
+            }
+        }
     }
 
     #[test]

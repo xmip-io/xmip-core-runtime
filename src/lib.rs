@@ -38,6 +38,8 @@ pub mod configured_topology;
 pub mod crossed;
 #[cfg(feature = "node")]
 pub mod dead_message;
+#[cfg(feature = "node")]
+pub mod debugging;
 pub mod declared;
 #[cfg(feature = "node")]
 pub mod departure;
@@ -96,8 +98,12 @@ pub mod presented;
 pub mod presenting;
 #[cfg(feature = "node")]
 pub mod pressure;
+#[cfg(all(feature = "node", feature = "loader"))]
+pub mod process_design;
 #[cfg(feature = "node")]
 mod protection;
+#[cfg(all(feature = "node", feature = "loader"))]
+pub mod provided;
 #[cfg(feature = "node")]
 mod proxied;
 #[cfg(feature = "node")]

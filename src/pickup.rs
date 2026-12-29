@@ -54,6 +54,7 @@ use xcore::{Clock, SystemClock};
 
 use crate::budget::Ceiling;
 use crate::configured_subscription::ConfiguredSubscription;
+use crate::debugging::Debugging;
 use crate::tuning::Tuning;
 
 mod acting;
@@ -83,6 +84,8 @@ pub struct Pickup {
     /// Whether its node routes by any Subscription ([`Pickup::routing_none`]).
     routes: bool,
     storage: Arc<dyn XmipStorage>,
+    /// The debugger at this node: what pauses of what its Publications open.
+    debugging: Arc<Debugging>,
     delivery: Option<Arc<delivery::Delivery>>,
     audit: Option<ProgramAudit>,
     pub(crate) versions: Versions,
@@ -227,9 +230,13 @@ impl Pickup {
                 not_before: None,
             });
         }
+        let names = |entry: &Entry| entry.configured.name().to_string();
+        let names = routes.then(|| entries.iter().map(names).collect());
+        let debugging = Debugging::unread(node, names, &storage, audit.clone());
         let pickup = Arc::new(Self {
             node: node.to_string(),
             routes,
+            debugging,
             delivery: delivery::Delivery::open(&storage, audit.as_ref()),
             storage,
             audit,
@@ -299,6 +306,25 @@ impl Pickup {
             return vec![destination.clone()];
         }
         ports.into_iter().map(Subscriber::SendPort).collect()
+    }
+
+    /// Where the Subscription `name` leads, where this node knows it.
+    pub(crate) fn leads_to(&self, name: &str) -> Option<Subscriber> {
+        let state = self.lock();
+        let index = state.index(name)?;
+        Some(
+            state.entries[index]
+                .configured
+                .subscription
+                .destination
+                .clone(),
+        )
+    }
+
+    /// The debugger at this node.
+    #[must_use]
+    pub const fn debugging(&self) -> &Arc<Debugging> {
+        &self.debugging
     }
 
     /// Every Subscription as this node publishes it, in the order routing

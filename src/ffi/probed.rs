@@ -27,7 +27,7 @@ use libloading::Library;
 use xcore::lock::Locked;
 
 use crate::ffi::host_table::Heard;
-use crate::ffi::loaded_module::LoadedModule;
+use crate::ffi::loaded_module::{LINKED, LoadedModule};
 
 /// What a probe found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -79,11 +79,10 @@ pub fn probe(path: &Path) -> Probed {
     }
 }
 
-/// A module whose entrypoint is linked into this test program, probed as a
-/// library's would be.
-#[cfg(test)]
-fn linked(create: CreateModuleFn) -> Probed {
-    asked(Path::new("linked"), create, None)
+/// A module whose entrypoint the program links, probed as a library's is.
+#[must_use]
+pub fn linked(create: CreateModuleFn) -> Probed {
+    asked(Path::new(LINKED), create, None)
 }
 
 fn asked(path: &Path, create: CreateModuleFn, library: Option<Library>) -> Probed {

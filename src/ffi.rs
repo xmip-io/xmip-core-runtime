@@ -8,6 +8,10 @@
 //! runtime; each file lowers the crate's `deny` at its top, and
 //! `test/Unsafe.Test.ps1` holds the folder.
 
+/// An answer a module writes into the host's room, asked for again where it
+/// needs more.
+#[cfg(all(feature = "node", feature = "loader"))]
+pub(crate) mod answered;
 #[cfg(all(windows, feature = "node"))]
 pub(crate) mod directory_watch;
 /// The table a module is created with (`XmipHost`), kept beside it.
@@ -19,7 +23,7 @@ pub(crate) mod host_table;
 pub(crate) mod lent;
 /// The lifecycle every table begins with (header section 8), and a module
 /// held started.
-#[cfg(feature = "dynamic-loading")]
+#[cfg(feature = "loader")]
 pub mod lifecycle;
 /// The content traits of a loaded module: a unit that prepares, demotes,
 /// transforms or splits content (header section 15).
@@ -28,6 +32,10 @@ pub mod loaded_content;
 /// The contract trait of a loaded module (ADR-0057 clause 8 step 2).
 #[cfg(feature = "dynamic-loading")]
 pub mod loaded_contract;
+/// The design format trait of a loaded module: a Work Process design drawn,
+/// edited and compiled (header section 16; ADR-0066).
+#[cfg(all(feature = "node", feature = "loader"))]
+pub mod loaded_design_format;
 /// Opening a module for real: what a node opens with, and what a probe
 /// asks through.
 #[cfg(feature = "loader")]

@@ -11,6 +11,8 @@
 //! waited is counted on the surface's Clock (`Shared::ran_out`; ADR-0068,
 //! amendment 2026-11-16).
 use std::fmt;
+use std::sync::Mutex;
+use std::time::Duration;
 
 use xcore::lock::Locked;
 
@@ -63,6 +65,9 @@ impl Shared {
         message: &serde_json::Value,
         caller: Option<u64>,
     ) -> Result<serde_json::Value, Unanswered> {
+        if let Some(within) = call::held_for(method, message) {
+            return self.waiting(method, message, caller, within);
+        }
         let began = self.clock.monotonic_nanos();
         let patience = self.patience;
         self.deadline.arm(patience);
@@ -73,6 +78,24 @@ impl Shared {
             lost if self.ran_out(began, fired) => lost.worded(|_| deadline::not_answered(patience)),
             lost => lost,
         })
+    }
+
+    /// A call the node holds until what it waits for changed, `within` at
+    /// most, on a line of its own the surface's end ends with the others.
+    fn waiting(
+        &self,
+        method: &str,
+        message: &serde_json::Value,
+        caller: Option<u64>,
+        within: Duration,
+    ) -> Result<serde_json::Value, Unanswered> {
+        let patience = self.patience;
+        let cancel = Mutex::new(None);
+        let (cuts, clock) = (&self.cuts, &self.clock);
+        let mut line = Line::open(&self.reach, patience, patience, cuts, &cancel, clock)
+            .map_err(Unanswered::Lost)?;
+        line.hold(within + patience);
+        asked(&mut line, method, message, caller, false)
     }
 
     fn calling(

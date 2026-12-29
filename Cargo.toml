@@ -71,6 +71,8 @@ xevent = { workspace = true, optional = true }
 # The act asked of a node, which the act watch takes, and the type that
 # declares it (ADR-0052, amendment 2026-12-09).
 action = { workspace = true }
+# Which Journeys pause at a breakpoint, and the records of it.
+debugger = { workspace = true }
 observe = { workspace = true }
 # Who a cluster's members are, `xcluster::Membership`, which the operate
 # plane's gatherer is handed (`plane::gather`; ADR-0052, amendment
@@ -346,11 +348,12 @@ remote = ["dep:codec", "dep:authorize", "dep:context"]
 # The host opening a module's library, `ffi/loaded_module.rs`, and the one
 # probe of what a library declares, `ffi/probed.rs`, which
 # xmip-core-operate exports as `xmip_module_probe_v1` (ADR-0012, amendment
-# 2026-11-17): a surface's library probes and runs no module.
+# 2026-11-17); and with `node`, the design formats a surface asks, linked or
+# on a path (`provided`, `process_design`, ffi/loaded_design_format.rs). A
+# surface's library runs no module of a node's.
 loader = ["dep:abi", "dep:libloading"]
-# ffi/loaded_contract.rs, ffi/loaded_work_process.rs, ffi/loaded_promotion.rs,
-# the table lifecycle they share (ffi/lifecycle.rs) and what library.rs
-# opens with them are guarded on this: a node that opens what its
+# ffi/loaded_contract.rs, ffi/loaded_work_process.rs, ffi/loaded_promotion.rs
+# and what library.rs opens with them are guarded on this: a node that opens what its
 # configuration starts. Declared so the cfg is a real switch rather than a
 # condition that is silently always false.
 dynamic-loading = ["node", "loader"]
@@ -415,3 +418,12 @@ name = "order_number"
 path = "examples/order_number.rs"
 crate-type = ["cdylib"]
 required-features = ["dynamic-loading"]
+
+# A design format as a library on a path: BPMN 2.0's module, exported by
+# `process::export_design_format!`, which a test finds in a folder and
+# designs through (`process_design.rs`; `xmip_module.h` section 16).
+[[example]]
+name = "design_format"
+path = "examples/design_format.rs"
+crate-type = ["cdylib"]
+required-features = ["loader"]

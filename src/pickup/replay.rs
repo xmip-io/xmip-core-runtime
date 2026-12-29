@@ -153,7 +153,7 @@ impl Pickup {
             Err(error) => return Err(self.not_replayed(id, &error.to_string())),
         };
         audit.audited = Some(crate::ledger::audited(&message, &record.body));
-        let holding = self.held(&opened, || entry.body.clone(), true);
+        let holding = self.held(&opened, || entry.body.clone(), (true, None));
         let replay = Replay {
             queue,
             message: id,

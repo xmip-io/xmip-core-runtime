@@ -31,8 +31,9 @@ use xcore::{ExecutionPhase, Severity};
 use acts::{acted, outcome, record, secret_set};
 
 use crate::act_watch::Asker;
+use crate::debugging::surface;
 use crate::plane::call::{self, ACT, NONCES, PUBLICATION, SECRET, SECRETS, UNVOUCH, VOUCH, WAIT};
-use crate::plane::call::{AUDIT, CLUSTER, CLUSTER_WAIT};
+use crate::plane::call::{AUDIT, BREAKPOINT, CLUSTER, CLUSTER_WAIT, DEBUGGER, PAUSED_JOURNEY};
 use crate::plane::caller;
 use crate::plane::grant::Presented;
 use crate::plane::listener::Serve;
@@ -233,7 +234,10 @@ fn called(serve: &Serve, (caller, role, presented): Caller<'_>, request: &Reques
         Ok(message) => message,
         Err(why) => return call::refusal("INVALID_ARGUMENT", &why),
     };
-    if matches!(method, ACT | SECRET | SECRETS) {
+    if matches!(
+        method,
+        ACT | SECRET | SECRETS | DEBUGGER | BREAKPOINT | PAUSED_JOURNEY
+    ) {
         let target = message["node"].as_str().unwrap_or_default();
         if !target.is_empty() && !serve.grants.contains(target) {
             let refused = "REFUSED. Target outside this cluster".to_string();
@@ -246,10 +250,27 @@ fn called(serve: &Serve, (caller, role, presented): Caller<'_>, request: &Reques
         ACT => acted(serve, asker, &message),
         AUDIT => audit::read(serve, &message),
         SECRET => secret_set(serve, asker, &message),
+        DEBUGGER | BREAKPOINT | PAUSED_JOURNEY => debugged(method, asker.who, &message),
         _ => match crate::secret::listed(message["node"].as_str().unwrap_or_default()) {
             Ok(listed) => call::answer(&listed),
             Err(refused) => call::answer(&json!({ "refused": refused })),
         },
+    }
+}
+
+/// What a call on the debugger answers, its caller admitted: what is asked,
+/// or why not, in words (`crate::debugging::surface`).
+fn debugged(method: &str, who: &str, message: &serde_json::Value) -> Response {
+    let node = message["node"].as_str().unwrap_or_default();
+    let answer = match method {
+        DEBUGGER => surface::state(node, message),
+        BREAKPOINT => surface::set(node, message, who),
+        _ => surface::journey(node, message, who),
+    };
+    match answer {
+        Ok(answer) => call::answer(&answer),
+        Err(why) if why.starts_with("FAILED") => outcome("failed", &why),
+        Err(why) => outcome("refused", &why),
     }
 }
 
@@ -259,7 +280,7 @@ const NOT_A_RELAY: &str = "relays for no one: [operate] relay does not name it";
 /// A refusal, as the call's method answers one.
 fn answered_refused(method: &str, refused: &str) -> Response {
     match method {
-        ACT | SECRET => outcome("denied", refused),
+        ACT | SECRET | DEBUGGER | BREAKPOINT | PAUSED_JOURNEY => outcome("denied", refused),
         SECRETS => call::answer(&json!({ "refused": refused })),
         _ => call::refusal("PERMISSION_DENIED", refused),
     }
@@ -306,12 +327,18 @@ fn asked(method: &str) -> &'static str {
         AUDIT => "read the cluster's audit",
         SECRET => "set a secret",
         SECRETS => "list the secrets",
+        DEBUGGER => "read the debugger",
+        BREAKPOINT => "set a breakpoint",
+        PAUSED_JOURNEY => "read a paused Journey's content",
         _ => "act",
     }
 }
 
 /// Every method the listener answers.
-const METHODS: [&str; 11] = [
+const METHODS: [&str; 14] = [
+    DEBUGGER,
+    BREAKPOINT,
+    PAUSED_JOURNEY,
     AUDIT,
     PUBLICATION,
     WAIT,

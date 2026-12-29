@@ -209,6 +209,8 @@ impl Running {
         let received = receiving.iter().map(|one| one.configured.name.as_str());
         let tally = Arc::new(Tally::of(received, &tree.subscriptions));
         let budget = Arc::new(NodeBudget::of(&tree.tuning));
+        let gathering = Arc::new(gathering);
+        pickup.debugging().gathers(Arc::clone(&gathering));
         let served = Served {
             storage: Arc::clone(storage.storage()),
             chunk: storage.chunk(),
@@ -224,6 +226,7 @@ impl Running {
             budget: Arc::clone(&budget),
             receiving,
             clock: Arc::clone(&clock),
+            storage_wait: tree.tuning.storage_wait,
         };
 
         Ok(Self {

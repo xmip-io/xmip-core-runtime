@@ -22,9 +22,11 @@
 //! queue, to be read again from its place, so nothing is passed over that
 //! was not read.
 
-use persist::storage::{HandOn, Hold};
+use journey::Journey;
+use persist::storage::{Claim, HandOn, Hold};
 use xcore::told::told;
 
+use crate::debugging::PausedHere;
 use crate::departure::Progress;
 use crate::message_path::Runtime;
 use crate::pickup::{Pickup, Released};
@@ -104,35 +106,30 @@ pub fn pick_up(runtime: &Runtime<'_>, pickup: &Pickup, released: &Released) -> R
         .send_port
         .clone()
         .map_or_else(|| released.destination.clone(), route::Subscriber::SendPort);
-    let queue = step.queue(&to);
+    // A breakpoint on its Subscription pauses it here, as it does one that is
+    // published to an active one: it waits paused then, sent by nobody.
+    let paused = pauses_here(runtime, pickup, released, &work);
+    let queue = paused
+        .as_ref()
+        .map_or_else(|| step.queue(&to), |(queue, _)| *queue);
     // Sent here only under a place the Send pool admits in its Port's lane;
     // without one it waits in the Port's queue, unclaimed, for room, and so
     // it does where an operator paused the Port (`crate::scope_pause`).
     let lane = runtime.sends.lane(&to);
-    let sent_here = runtime.sends.serves(&to)
+    let sent_here = paused.is_none()
+        && runtime.sends.serves(&to)
         && !send_step::sequential(runtime.sends, &to)
         && !step.held(&to)
         && step.admit(lane, 1) == 1;
-    let moved = HandOn {
-        claim: claim.clone(),
-        result: crate::ledger::journey_record(&work.journey),
-        messages: Vec::new(),
-        next: Vec::new(),
-        leaves: vec![released.held.hold.queue],
-        queued: vec![Hold {
-            queue,
-            journey: id,
-            body: body.clone(),
-        }],
-        requeued: Vec::new(),
-        failed: None,
-        cleared: Vec::new(),
-        waits: None,
-        kept_for_nanos: sent_here
-            .then(|| u64::try_from(step.lease().as_nanos()).unwrap_or(u64::MAX)),
-        audit: None,
-        hop: None,
+    let onward = Hold {
+        queue,
+        journey: id,
+        body: body.clone(),
     };
+    let mut moved = moved_on(claim.clone(), &work.journey, onward);
+    moved.leaves = vec![released.held.hold.queue];
+    moved.kept_for_nanos =
+        sent_here.then(|| u64::try_from(step.lease().as_nanos()).unwrap_or(u64::MAX));
     let not_moved = |why: String| {
         step.withdraw(lane, usize::from(sent_here));
         Err(why)
@@ -151,6 +148,9 @@ pub fn pick_up(runtime: &Runtime<'_>, pickup: &Pickup, released: &Released) -> R
             return not_moved(error.to_string());
         }
     }
+    if let Some((_, paused)) = &paused {
+        paused.written();
+    }
     pickup.moved(released, Some(work.payload_bytes()));
     if sent_here {
         step.hand(Departure {
@@ -168,8 +168,54 @@ pub fn pick_up(runtime: &Runtime<'_>, pickup: &Pickup, released: &Released) -> R
             measured: None,
             steps: send_step::Steps::default(),
         });
-    } else {
+    } else if paused.is_none() {
         step.ask(queue);
     }
     Ok(())
+}
+
+/// The hand-on that moves the Message of `journey` under `claim` to the end
+/// of `onward`'s queue as it is, its claim released with it: a held Message
+/// picked up, and a paused one resumed (`crate::debugging`). The queues it
+/// leaves are its caller's to say.
+pub(crate) fn moved_on(claim: Claim, journey: &Journey, onward: Hold) -> HandOn {
+    HandOn {
+        claim,
+        result: crate::ledger::journey_record(journey),
+        messages: Vec::new(),
+        next: Vec::new(),
+        leaves: Vec::new(),
+        queued: vec![onward],
+        requeued: Vec::new(),
+        failed: None,
+        cleared: Vec::new(),
+        waits: None,
+        kept_for_nanos: None,
+        audit: None,
+        hop: None,
+    }
+}
+
+/// `released` paused at a breakpoint on its Subscription, where it reaches
+/// one, and the queue it waits in then (`crate::debugging`). Its Message is
+/// promoted again only where a breakpoint stands there.
+fn pauses_here(
+    runtime: &Runtime<'_>,
+    pickup: &Pickup,
+    released: &Released,
+    work: &crate::generation::ReceivedWork,
+) -> Option<(u128, PausedHere)> {
+    let reaching = pickup.debugging().reaching()?;
+    let name = released.subscription.as_str();
+    if !reaching.stands_on(name) {
+        return None;
+    }
+    let promoted = told(
+        runtime.gathering.promote(&work.message),
+        "a held Message promoted for a breakpoint",
+    )
+    .unwrap_or_default();
+    let kept = &released.held.hold.body;
+    let paused = reaching.paused((name, &work.journey), &promoted, kept)?;
+    Some((reaching.queue(), paused))
 }

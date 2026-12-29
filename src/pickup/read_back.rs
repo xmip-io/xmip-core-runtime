@@ -1,7 +1,7 @@
 //! What a node's pickup reads back from Xmip Storage (`super`): each
-//! Subscription's standing and how many its queue holds. A node whose own
-//! Storage node has no primary yet reads it once there is one
-//! (`crate::scope_pause`), taking no work until then.
+//! Subscription's standing and how many its queue holds, and the debugger's
+//! breakpoints. A node whose own Storage node has no primary yet reads it once
+//! there is one (`crate::scope_pause`), taking no work until then.
 
 use std::fmt;
 
@@ -27,6 +27,7 @@ impl Pickup {
             drop(state);
             asks
         };
+        self.debugging.read_back()?;
         let mut read = Vec::with_capacity(asks.len());
         for (name, queue) in asks {
             let unread = |error: &dyn fmt::Display| format!("the Subscription '{name}': {error}");

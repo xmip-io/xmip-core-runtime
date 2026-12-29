@@ -46,6 +46,8 @@
 //! - `stopped.rs`: an operate listener stopped and a surface dropped, over
 //!   loopback TLS and on the local endpoint, each within a millisecond
 //!   beyond its wakes;
+//! - `debugging.rs`: while the debugger is not active, a Publication asks
+//!   nothing of the breakpoints set;
 //! - `woken.rs`: a Message another node published is sent over the wire,
 //!   through one in-memory Storage node within a millisecond of one the
 //!   sending node published itself, each Storage call of the sending node
@@ -101,6 +103,7 @@ mod work_turning;
 mod acted;
 mod clustered;
 mod deadline;
+mod debugging;
 mod directory_watch;
 mod due;
 mod gathered;

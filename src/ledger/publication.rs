@@ -228,7 +228,7 @@ pub(crate) fn plan(
         let identity = body();
         let streamed = crate::sequence::streamed(Some(&received));
         let holding = pickup
-            .holding(&opened, || {
+            .holding(&opened, promoted, || {
                 crate::sequence::Kept::write(streamed, &identity)
             })
             .measured(message.length());

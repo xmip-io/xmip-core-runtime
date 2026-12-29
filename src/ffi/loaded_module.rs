@@ -47,15 +47,12 @@
               (ADR-0057), in the runtime's one C boundary folder (ADR-0050)"
 )]
 
-#[cfg(feature = "dynamic-loading")]
 use std::ffi::c_void;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use abi::ffi::{CreateModuleFn, Host, Module, status};
-#[cfg(feature = "dynamic-loading")]
-use abi::{Expectation, accepts};
-use abi::{ModuleDescriptor, XMIP_ENTRYPOINT};
+use abi::{Expectation, ModuleDescriptor, XMIP_ENTRYPOINT, accepts};
 use libloading::Library;
 
 use crate::ffi::host_table::{Heard, host_table};
@@ -120,6 +117,9 @@ cfg_select! {
         }
     }
 }
+
+/// What a refusal names a module the program links by, which has no path.
+pub(crate) const LINKED: &str = "linked";
 
 /// One module instance, its library, and the descriptor copied out of it.
 ///
@@ -219,18 +219,19 @@ impl LoadedModule {
     /// [`accepts`] turns down — which names the field that disagreed. A
     /// refusal after creation still destroys the instance and unloads the
     /// library, because the guard is built before the judgment is made.
-    #[cfg(feature = "dynamic-loading")]
     pub fn open(path: &Path, expected: &Expectation) -> Result<Self, String> {
         let (create, library) = Self::resolved(path)?;
         Self::accepted(Self::instance(path, create, Some(library), None), expected)
     }
 
-    /// A module whose entrypoint is linked into this test program: the
+    /// A module whose entrypoint the program links (`crate::provided`): the
     /// boundary crossed as a library's would be, with no library opened.
-    #[cfg(all(test, feature = "dynamic-loading"))]
+    ///
+    /// # Errors
+    /// As [`open`](Self::open), less what only a library can refuse.
     pub(crate) fn linked(create: CreateModuleFn, expected: &Expectation) -> Result<Self, String> {
         Self::accepted(
-            Self::instance(Path::new("linked"), create, None, None),
+            Self::instance(Path::new(LINKED), create, None, None),
             expected,
         )
     }
@@ -242,7 +243,6 @@ impl LoadedModule {
     /// is destroyed and the library closed: a module the host will not take
     /// is still a module it created (ADR-0055: refused, never half-loaded
     /// anyway).
-    #[cfg(feature = "dynamic-loading")]
     fn accepted(instance: Result<Self, Refused>, expected: &Expectation) -> Result<Self, String> {
         let loaded = instance.map_err(|refused| refused.sentence)?;
         accepts(&loaded.descriptor, expected).map_err(|refusal| refusal.to_string())?;
@@ -319,7 +319,6 @@ impl LoadedModule {
 
     /// Module-private state, opaque to the host and handed back untouched to
     /// every call on this instance.
-    #[cfg(feature = "dynamic-loading")]
     pub(crate) const fn state(&self) -> *mut c_void {
         self.module.state
     }
@@ -328,7 +327,6 @@ impl LoadedModule {
     /// type by that name; a mismatch is a load-time rejection, not a cast,
     /// which is why this hands back the untyped pointer the header defines
     /// and the trait's own file does the selecting.
-    #[cfg(feature = "dynamic-loading")]
     pub(crate) const fn vtable(&self) -> *const c_void {
         self.module.vtable
     }

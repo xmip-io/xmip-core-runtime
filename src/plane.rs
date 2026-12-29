@@ -69,5 +69,5 @@ pub use grant::Grants;
 pub use line::host_of;
 #[cfg(feature = "node")]
 pub use listener::Listener;
-pub use remote::{Outcome, Remote, State};
+pub use remote::{DebuggerAsk, Outcome, Remote, State};
 pub use role::Role;

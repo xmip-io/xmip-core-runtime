@@ -65,4 +65,12 @@ impl AdministrationStorage for Failing {
     fn read_acts(&self, node: &str, page: (u64, u32), open: bool) -> Result<Vec<ActRecord>> {
         self.beneath.read_acts(node, page, open)
     }
+
+    fn change_debugger(&self, change: &debugger::Change) -> Result<bool> {
+        self.beneath.change_debugger(change)
+    }
+
+    fn read_debugger(&self, read: &debugger::Read) -> Result<debugger::Standing> {
+        self.beneath.read_debugger(read)
+    }
 }

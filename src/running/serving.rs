@@ -35,7 +35,7 @@ pub(super) struct Served {
     pub(super) chunk: usize,
     pub(super) origin: Origin,
     pub(super) linked: Linked,
-    pub(super) gathering: Gathering,
+    pub(super) gathering: Arc<Gathering>,
     pub(super) subscriptions: Vec<route::Subscription>,
     /// The Parties the configuration declares: what a verified identity
     /// resolves to, and what the send side reads a Party's identity from;
@@ -50,6 +50,9 @@ pub(super) struct Served {
     pub(super) receiving: Vec<Receiving>,
     /// The nodes one Clock, which the message path tells time by.
     pub(super) clock: Arc<dyn Clock>,
+    /// How long one wait on Xmip Storage lasts at most: `[tuning]
+    /// storage_wait`, what the debugger waits on a change by.
+    pub(super) storage_wait: Duration,
 }
 
 /// Startup phase 9's second half: the Runtime built once, and every Receive
@@ -73,6 +76,7 @@ pub(super) fn serve(served: Served, stopping: Arc<Stopping>, tally: Arc<Tally>) 
             budget,
             receiving,
             clock,
+            storage_wait,
         } = served;
         let authenticators: Vec<&dyn Authenticator> =
             linked.authenticators.iter().map(AsRef::as_ref).collect();
@@ -92,7 +96,7 @@ pub(super) fn serve(served: Served, stopping: Arc<Stopping>, tally: Arc<Tally>) 
             authenticators: &authenticators,
             parties: &*parties,
             subscriptions: &subscriptions,
-            gathering: &gathering,
+            gathering: gathering.as_ref(),
             treatment: MessageTreatment::default(),
             sends: &sends,
             send: &send,
@@ -138,10 +142,14 @@ pub(super) fn serve(served: Served, stopping: Arc<Stopping>, tally: Arc<Tally>) 
                 }
                 let (pickup, stopping) = (&*pickup, &*stopping);
                 serving.spawn(move || pick_up_released(runtime, pickup, stopping));
+                // The debugger: told of each change, and moving on what is resumed.
+                let debugging = pickup.debugging();
+                serving.spawn(move || debugging.run(runtime, pickup, storage_wait));
                 let receiving = &receiving;
                 // A receive that waits on its far end is ended, not waited out.
                 serving.spawn(move || {
                     while !stopping.wait(Duration::MAX) {}
+                    debugging.stop();
                     for location in receiving {
                         location.transport.stop_waiting();
                     }

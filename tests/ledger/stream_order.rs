@@ -61,7 +61,7 @@ fn route_header() -> String {
     context::property::header("http", "x-route")
 }
 
-fn enrich() -> Running {
+pub(super) fn enrich() -> Running {
     let program = Bpmn.compile(ENRICH, &NoResources).expect("compiles");
     let flow = Compiled::new(program).expect("opens");
     let cluster = configure::fixture::test_cluster().scope();
@@ -75,7 +75,7 @@ fn enrich() -> Running {
     .expect("it runs")
 }
 
-fn routes() -> Vec<Subscription> {
+pub(super) fn routes() -> Vec<Subscription> {
     let header = route_header();
     let route = |name: &str, to: Subscriber, filter: String| {
         Subscription::new(name, to, Expression::parse(&filter).expect("compiles"))
@@ -99,7 +99,7 @@ fn routes() -> Vec<Subscription> {
     ]
 }
 
-fn stream(text: &str, route: &str) -> ReceivedStream {
+pub(super) fn stream(text: &str, route: &str) -> ReceivedStream {
     ReceivedStream::new(Cursor::new(text.as_bytes().to_vec()), "tcp://127.0.0.1:1").with_header(
         "http",
         "x-route",

@@ -26,10 +26,11 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use action::{Act, ActionKind, ObjectType, Order};
-use action::{EVENT_SUBSCRIPTION, HELD, JOURNEY, MESSAGE, SUBSCRIPTION};
+use action::{BREAKPOINT, DEBUGGER, EVENT_SUBSCRIPTION, HELD, JOURNEY, MESSAGE, SUBSCRIPTION};
 use journey::Journey;
 use xcore::JourneyId;
 
+use crate::debugging::{Debugging, PAUSED, surface};
 use crate::pickup::Pickup;
 use crate::scope_pause::ScopePause;
 use crate::send_step::SendStep;
@@ -93,6 +94,10 @@ pub fn apply(order: &Order) -> Applied {
     let absent = || Applied::Refused(format!("REFUSED: no node at {node} runs in this process"));
     let target = order.target.as_str();
     match of.number {
+        n if act == Act::Debug || n == DEBUGGER.number || n == BREAKPOINT.number => pickup(node)
+            .map_or_else(absent, |pickup| {
+                Applied::of(debugged(pickup.debugging(), act, (target, &order.who)))
+            }),
         n if n == SUBSCRIPTION.number || n == MESSAGE.number => {
             pickup(node).map_or_else(absent, |pickup| {
                 Applied::of(if act == Act::Replay {
@@ -103,6 +108,19 @@ pub fn apply(order: &Order) -> Applied {
             })
         }
         n if n == JOURNEY.number => {
+            // One paused at a breakpoint goes on from there, on any node.
+            if act == Act::Resume
+                && let Some(pickup) = pickup(node)
+                && let Ok(id) = JourneyId::from_str(target)
+            {
+                match pickup.debugging().holds(id.value()) {
+                    Ok(true) => {
+                        return Applied::of(pickup.debugging().resume(id.value(), &order.who));
+                    }
+                    Ok(false) => {}
+                    Err(failed) => return Applied::Failed(failed),
+                }
+            }
             let working = WorkStep::registered()
                 .into_iter()
                 .find(|step| step.node() == node && step.holds(target));
@@ -127,6 +145,24 @@ pub fn apply(order: &Order) -> Applied {
              is another process's"
         )),
         _ => Applied::Refused(format!("REFUSED: {} takes no act at {node}", of.called)),
+    }
+}
+
+/// `act` on the debugger, on one of its breakpoints or the Debug of a
+/// Subscription, by `who`.
+fn debugged(
+    debugging: &Debugging,
+    act: Act,
+    (target, who): (&str, &str),
+) -> Result<String, String> {
+    match act {
+        Act::Activate | Act::Deactivate if !debugging.is_of(target) => {
+            Err(format!("REFUSED: '{target}' is not this node's cluster"))
+        }
+        Act::Activate => debugging.activate(true, who),
+        Act::Deactivate => debugging.activate(false, who),
+        Act::Debug => debugging.debug(target, who),
+        _ => debugging.remove(surface::identifier(target, "breakpoint")?, who),
     }
 }
 
@@ -178,6 +214,9 @@ fn now(order: &Order, of: &ObjectType) -> Result<Option<String>, String> {
         let Ok(id) = JourneyId::from_str(target) else {
             return Ok(None);
         };
+        if pickup.debugging().holds(id.value())? {
+            return Ok(Some(PAUSED.to_string()));
+        }
         return match pickup.storage().read_journey(id) {
             Ok(Some(record)) => Ok(Journey::from_record(&record.body)
                 .ok()

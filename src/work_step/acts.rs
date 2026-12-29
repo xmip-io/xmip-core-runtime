@@ -355,11 +355,11 @@ fn plan(
     let places = crate::sequence::places(cluster, runtime.sends, &mut opened, &promoted)?;
     made.holds.extend(places);
     let mut holding = pickup
-        .holding(&opened, || body.to_vec())
+        .holding(&opened, &promoted, || body.to_vec())
         .measured(published.length());
     let departing = holding.departing(&opened);
     made.holds.extend(holding.take_holds());
-    made.pickups.add(&holding);
+    made.pickups.add(&mut holding);
     let identity = crate::sequence::Kept::read(body)?.identity;
     for (journey, to) in departing {
         made.holds.push(Hold {

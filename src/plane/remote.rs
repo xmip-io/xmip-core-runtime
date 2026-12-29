@@ -41,6 +41,7 @@ mod act;
 mod asking;
 mod audit;
 mod cluster;
+mod debugger;
 #[cfg(feature = "node")]
 pub(crate) mod fresh;
 mod named;
@@ -52,6 +53,7 @@ pub use act::Outcome;
 pub(crate) use asking::Unanswered;
 pub(crate) use cluster::Waited;
 pub use cluster::{Clustered, Follows};
+pub use debugger::DebuggerAsk;
 
 /// How long a stop waits for the follow to end once its reads are ended.
 const FOLLOW_ENDS: Duration = Duration::from_secs(1);

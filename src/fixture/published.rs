@@ -48,7 +48,7 @@ pub fn published(
     };
     let opened = crate::ledger::opened(&routing, pickup, held, &ids);
     let journeys: Vec<Journey> = opened.iter().map(|o| o.journey.clone()).collect();
-    let holding = pickup.holding(&opened, || body.as_bytes().to_vec());
+    let holding = pickup.holding(&opened, &Promoted::new(), || body.as_bytes().to_vec());
     let publication = Publication {
         message: MessageRecord {
             message,

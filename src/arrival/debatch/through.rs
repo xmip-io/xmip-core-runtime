@@ -118,7 +118,7 @@ pub(crate) fn through(
             index: 0,
             bytes: payload.load().map_err(|why| why.to_string())?.to_vec(),
         };
-        let (mut child, prepared) = plan(&publish, pickup, gate, &arrived)?;
+        let (mut child, mut prepared) = plan(&publish, pickup, gate, &arrived)?;
         runtime.send.withdrawn(&prepared.lined);
         child.claims.clear();
         runtime
@@ -126,8 +126,8 @@ pub(crate) fn through(
             .prepare_child(stage.parent, summary.count, child, chunk)
             .map_err(|why| why.to_string())?;
         summary.held += prepared.holding.holds().len();
-        totals.add(&prepared.holding);
         queues.extend(prepared.lined.queued.iter().map(|(_, q)| *q));
+        totals.add(&mut prepared.holding);
         summary.count += 1;
         Ok(())
     });

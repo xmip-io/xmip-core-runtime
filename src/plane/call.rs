@@ -47,6 +47,26 @@ pub const SECRETS: &str = "Secrets";
 /// A bounded query of audit records in the connected node's declared cluster.
 pub const AUDIT: &str = "Audit";
 
+/// The debugger as it stands, or once it is past the revision a surface
+/// last saw (`crate::debugging::surface`).
+pub const DEBUGGER: &str = "Debugger";
+
+/// A breakpoint set: an Operator's.
+pub const BREAKPOINT: &str = "SetBreakpoint";
+
+/// One paused Journey with its Message's content: a Developer's.
+pub const PAUSED_JOURNEY: &str = "PausedJourney";
+
+/// How long the node may hold a call of `method` with `message` before it
+/// answers, where the call waits for a change: a line of its own waits for
+/// it, and holds no other call up.
+pub(crate) fn held_for(method: &str, message: &Value) -> Option<Duration> {
+    (method == DEBUGGER && message["after"].is_u64()).then(|| {
+        let within = message["within_ms"].as_u64().map(Duration::from_millis);
+        within.map_or(LONGEST_WAIT, |within| within.min(LONGEST_WAIT))
+    })
+}
+
 /// A relay asks the node for fresh nonces to bind its browsers' handshakes
 /// to (`plane::fresh`).
 pub const NONCES: &str = "Nonces";
@@ -80,7 +100,15 @@ pub const REFUSED_CALL: &str = "the node refused the call";
 pub fn reads(method: &str) -> bool {
     matches!(
         method,
-        PUBLICATION | WAIT | CLUSTER | CLUSTER_WAIT | SECRETS | AUDIT | NONCES
+        PUBLICATION
+            | WAIT
+            | CLUSTER
+            | CLUSTER_WAIT
+            | SECRETS
+            | AUDIT
+            | NONCES
+            | DEBUGGER
+            | PAUSED_JOURNEY
     )
 }
 

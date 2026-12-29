@@ -386,4 +386,12 @@ impl AdministrationStorage for Halts {
     ) -> Result<Vec<ActRecord>, PersistError> {
         self.0.read_acts(node, page, open)
     }
+
+    fn change_debugger(&self, change: &debugger::Change) -> Result<bool, PersistError> {
+        self.0.change_debugger(change)
+    }
+
+    fn read_debugger(&self, read: &debugger::Read) -> Result<debugger::Standing, PersistError> {
+        self.0.read_debugger(read)
+    }
 }

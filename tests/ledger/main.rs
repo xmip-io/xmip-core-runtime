@@ -130,6 +130,7 @@ mod bounded;
 mod child_process;
 mod claim_ahead;
 mod dead_message_queue;
+mod debugging;
 mod direct_recovery;
 mod drained;
 mod fenced;

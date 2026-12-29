@@ -30,6 +30,7 @@ use process::form::{self, read_acts, write_turn};
 use process::{Act, Declared, Event, Flow, Instance, Refused};
 
 use crate::budget::{Ceiling, Over};
+use crate::ffi::answered::answered;
 use crate::ffi::lent::lent;
 use crate::ffi::lifecycle::{self, Started};
 use crate::ffi::loaded_module::LoadedModule;
@@ -43,11 +44,6 @@ pub const WORK_PROCESS: &str = abi::UnitCapability::WorkProcess.word();
 pub fn expectation() -> Expectation {
     Expectation::new(WORK_PROCESS, 1, 1)
 }
-
-/// The room a turn's answer is first given; a unit asking for more is
-/// asked again with what it said it needs, twice what it had at least, up
-/// to the node's ceiling.
-const FIRST_ROOM: usize = 4096;
 
 /// A loaded Work Process unit's module, started once and shared by every
 /// flow taken from it: stopped, then destroyed, when the last lets it go.
@@ -154,43 +150,21 @@ impl LoadedFlow {
             return Err(Unturned::NoAdvance);
         };
         let turn = Slice::new(bytes);
-        let mut room = vec![0u8; FIRST_ROOM];
-        loop {
-            let mut written = 0usize;
-            // SAFETY: `state` is the module's; `turn` and `room` are ours and
-            // valid for the call; the module writes at most `room.len()`.
-            let answer = unsafe {
-                advance(
-                    self.module.module().state(),
-                    turn,
-                    room.as_mut_ptr(),
-                    room.len(),
-                    &raw mut written,
-                )
-            };
-            match answer {
-                status::OK => {
-                    room.truncate(written);
-                    return Ok(room);
-                }
-                status::CAPACITY if written > room.len() => {
-                    let wide = |size: usize| u64::try_from(size).unwrap_or(u64::MAX);
-                    self.ceiling
-                        .admits(wide(written))
-                        .map_err(|over| Unturned::Over(&self.declared.name, over))?;
-                    let most = usize::try_from(self.ceiling.bytes()).unwrap_or(usize::MAX);
-                    let twice = room.len().saturating_mul(2).min(most);
-                    room.resize(written.max(twice), 0);
-                }
-                other => {
-                    return Err(Unturned::Answered(
-                        &self.declared.name,
-                        other,
-                        self.module.module().last_error(),
-                    ));
-                }
-            }
+        let state = self.module.module().state();
+        let (answer, acts) = answered(self.ceiling, |out, cap, written| {
+            // SAFETY: `state` is the module's; `turn` and the room are ours
+            // and valid for the call; the module writes at most `cap`.
+            unsafe { advance(state, turn, out, cap, written) }
+        })
+        .map_err(|over| Unturned::Over(&self.declared.name, over))?;
+        if answer == status::OK {
+            return Ok(acts);
         }
+        Err(Unturned::Answered(
+            &self.declared.name,
+            answer,
+            self.module.module().last_error(),
+        ))
     }
 }
 
