@@ -191,13 +191,7 @@ impl SecureListener {
     /// its sessions proved revoked (`plane::held::revoke`). A connection
     /// already handed over is its holder's to close.
     pub fn stop(&self) {
-        held::revoke(self.prover);
-        self.waiting.stopping.store(true, Ordering::SeqCst);
-        self.waiting.cuts.end();
-        {
-            let _finished = self.waiting.finished();
-            self.waiting.ready.notify_all();
-        }
+        self.ask_to_stop();
         let accepting = self.accepting.locked().take();
         if let Some(accepting) = accepting {
             let ended = net::accepting::woken(accepting, WAKE, || self.shuts.shut(WAKE));
@@ -207,11 +201,33 @@ impl SecureListener {
             );
         }
     }
+
+    /// Every accept waiting woken, every handshake in progress ended and
+    /// every caller its sessions proved revoked, waiting for no thread.
+    fn ask_to_stop(&self) {
+        held::revoke(self.prover);
+        self.waiting.stopping.store(true, Ordering::SeqCst);
+        self.waiting.cuts.end();
+        {
+            let _finished = self.waiting.finished();
+            self.waiting.ready.notify_all();
+        }
+    }
 }
 
+/// A listener dropped unstopped asks its threads to end and shuts its door
+/// once, waiting for none of them: [`SecureListener::stop`] waits.
 impl Drop for SecureListener {
     fn drop(&mut self) {
-        self.stop();
+        self.ask_to_stop();
+        if self.accepting.locked().is_some() {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a drop asks once and waits on nothing; an accept that did not hear \
+                          ends with the process, and a stop asks until it has"
+            )]
+            let _ = self.shuts.shut(WAKE);
+        }
     }
 }
 

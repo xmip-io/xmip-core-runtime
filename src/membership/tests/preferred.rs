@@ -128,7 +128,7 @@ fn loss_of_the_preferred_workers_storage_connection_allows_takeover_then_recover
             storage,
             (row(process, place, "same"), nowhere(), unfloored()),
             (Duration::from_millis(200), Duration::from_millis(50)),
-            Some(policy),
+            (Some(policy), None),
         )
         .expect("joined")
     };

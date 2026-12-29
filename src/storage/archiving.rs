@@ -5,19 +5,23 @@
 //! database, and where it is.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::fmt;
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use archive::{ArchiveError, ArchiveItem, ArchiveReceipt, ArchiveStore};
+use configure::PartyConfiguration;
 use configure::retention::Retention;
 use persist::PersistError;
-use persist::storage::{AuditArchive, AuditPage, StreamRecord};
+use persist::storage::{AuditArchive, AuditPage, StoredSecrets, StreamRecord, XmipStorage};
+use transport::Presenting;
 use xaudit::program_audit::ProgramAudit;
 use xcore::told::told;
-use xcore::{AuditId, ExecutionPhase, Severity, audit_chain};
+use xcore::{AuditId, ExecutionPhase, Failure, Secret, SecretName, Secrets, Severity, audit_chain};
 
 use super::archived_page::written_page;
 use crate::linked::Linked;
+use crate::presenting::to_archive;
 
 /// What a page of audit records is archived as.
 pub(super) const PAGES: &str = "audit";
@@ -28,13 +32,85 @@ pub(super) const STREAMS: &str = "audit-stream";
 /// How long a node keeps its audit, and the archive it goes to then.
 pub(super) type Archived = (Duration, Arc<dyn AuditArchive>);
 
-/// What `retention` asks, opened; the archive it names was found as the
-/// start was validated.
-pub(super) fn archived(linked: &Linked, retention: Option<Retention>) -> Option<Archived> {
-    let asked = retention?;
-    let store = linked.archive(&asked.archive)?.open(&asked.location);
-    let audit = linked.audit.clone();
-    Some((asked.audit, Arc::new(Archive { store, audit })))
+/// What `[retention]` asks of a Storage node, found as its start is
+/// validated.
+#[derive(Debug)]
+pub struct Archiving {
+    asked: Retention,
+    presenting: Option<Presenting>,
+    secrets: Arc<Lent>,
+}
+
+impl Archiving {
+    /// What `asked` says, of the archives and presenters `linked` carries
+    /// and the Parties `parties` declare.
+    ///
+    /// # Errors
+    /// In words: the archive is not one this node was built with, or is not
+    /// presented the identity it names.
+    pub(super) fn plan(
+        asked: Retention,
+        parties: &[PartyConfiguration],
+        linked: &Linked,
+    ) -> Result<Self, String> {
+        let named = &asked.archive;
+        let archive = linked.archive(named).ok_or_else(|| {
+            format!("[retention] names the archive '{named}', which this node was not built with")
+        })?;
+        let secrets = Arc::new(Lent::default());
+        let presenting = asked
+            .presents
+            .as_ref()
+            .map(|identity| {
+                let carried = archive
+                    .carried()
+                    .ok_or_else(|| format!("the archive '{named}' is presented no identity"))?;
+                let read: Arc<dyn Secrets> = Arc::<Lent>::clone(&secrets);
+                to_archive(identity, parties, carried, (linked.linking(), &read))
+            })
+            .transpose()
+            .map_err(|why| format!("[retention]: {why}"))?;
+        Ok(Self {
+            asked,
+            presenting,
+            secrets,
+        })
+    }
+
+    /// The archive opened, reading what it is presented from `storage`, the
+    /// Xmip Storage whose audit it takes.
+    pub(super) fn opened(
+        self,
+        linked: &Linked,
+        storage: &Arc<dyn XmipStorage>,
+    ) -> Option<Archived> {
+        self.secrets.0.get_or_init(|| Arc::downgrade(storage));
+        let archive = linked.archive(&self.asked.archive)?;
+        let store = archive.open(&self.asked.location, self.presenting);
+        let audit = linked.audit.clone();
+        Some((self.asked.audit, Arc::new(Archive { store, audit })))
+    }
+}
+
+/// The secrets an archive is presented, read as it connects from the Xmip
+/// Storage it is an archive of, which holds the archive and is not held by
+/// it.
+#[derive(Default)]
+struct Lent(OnceLock<Weak<dyn XmipStorage>>);
+
+/// Its name alone: the Xmip Storage it reads from is not shown.
+impl fmt::Debug for Lent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Lent").finish_non_exhaustive()
+    }
+}
+
+impl Secrets for Lent {
+    fn secret(&self, name: &SecretName) -> Result<Option<Secret>, Failure> {
+        let open = self.0.get().and_then(Weak::upgrade);
+        let storage = open.ok_or_else(|| Failure::retryable("Xmip Storage is not open"))?;
+        StoredSecrets(storage).secret(name)
+    }
 }
 
 struct Archive {
@@ -131,15 +207,19 @@ fn refused(error: &ArchiveError) -> PersistError {
 mod tests {
     use std::sync::Mutex;
 
+    use configure::retention::ArchiveIdentity;
     use persist::EncryptedStore;
     use persist::fixture::Memory;
-    use persist::storage::{AuditEntry, AuditFacts, Embedded, XmipStorage};
+    use persist::storage::{AuditEntry, AuditFacts, Embedded, SecretRecord};
     use secret::{Held, KekName};
+    use transport::Frame;
     use xcore::clock::Stepped;
     use xcore::lock::Locked;
+    use xcore::{SecretKind, SystemClock};
 
     use super::*;
     use crate::ledger::verify_audit_chain;
+    use crate::linked::LinkedArchive;
     use crate::storage::{read_page, whole_page};
 
     /// An archive in memory.
@@ -211,5 +291,86 @@ mod tests {
         let left = verify_audit_chain(node.as_ref(), "node").expect("walked");
         assert!(left.whole(), "{left}");
         assert!(left.records < 600, "the archived page is not walked again");
+    }
+
+    /// A store that files nothing and answers what it is presented.
+    struct Asking(Option<Presenting>);
+
+    impl ArchiveStore for Asking {
+        fn archive(&self, _: ArchiveItem) -> Result<ArchiveReceipt, ArchiveError> {
+            let said = transport::presenting::presented(self.0.as_ref(), "nothing", "Asking");
+            Ok(ArchiveReceipt {
+                location: said.map_err(ArchiveError::caused_by)?,
+                checksum: None,
+            })
+        }
+
+        fn restore(&self, receipt: &ArchiveReceipt) -> Result<ArchiveItem, ArchiveError> {
+            Err(ArchiveError::caused_by(&receipt.location))
+        }
+    }
+
+    #[test]
+    fn an_archive_is_presented_its_secret_as_it_is_set_when_it_connects() {
+        let asked = |archive: &str, presents: ArchiveIdentity| Retention {
+            audit: Duration::from_hours(24),
+            archive: archive.to_string(),
+            location: "kept".into(),
+            presents: Some(presents),
+        };
+        let own = SecretName::new("archive").expect("a name");
+        let own = || ArchiveIdentity::Secret(own.clone());
+        let open = |_: &std::path::Path, presenting| -> Box<dyn ArchiveStore> {
+            Box::new(Asking(presenting))
+        };
+        let linked = Linked {
+            archives: vec![
+                LinkedArchive::new("asking", open).carrying((&[Frame::Login], &[])),
+                LinkedArchive::new("open", open),
+            ],
+            ..Linked::default()
+        };
+        let plan = |retention| Archiving::plan(retention, &[], &linked).map(drop);
+        for (refused, why) in [
+            (asked("other", own()), "not built with"),
+            (asked("open", own()), "presented no identity"),
+            (
+                asked("asking", ArchiveIdentity::Party("example".to_string())),
+                "not declared",
+            ),
+        ] {
+            let said = plan(refused).expect_err(why);
+            assert!(said.contains(why), "{said}");
+        }
+
+        let planned = Archiving::plan(asked("asking", own()), &[], &linked).expect("planned");
+        let presenting = planned.presenting.clone();
+        let storage = crate::ledger::in_memory();
+        assert!(planned.opened(&linked, storage).is_some());
+        let store = Asking(presenting);
+        let item = || ArchiveItem {
+            data_type: PAGES.to_string(),
+            identifier: "one".to_string(),
+            bytes: Vec::new(),
+            metadata: Vec::new(),
+        };
+        assert!(store.archive(item()).is_err(), "no secret set yet");
+        let drawn = format!(
+            "drawn-{:x}",
+            xcore::Clock::unix_timestamp_nanos(&SystemClock)
+        );
+        let secret = Secret::new(
+            SecretName::new("archive").expect("a name"),
+            SecretKind::Password,
+            drawn.clone().into_bytes(),
+        );
+        let record = SecretRecord {
+            id: 41,
+            secret: secret.expect("a secret"),
+            set_unix_nanos: 1,
+            set_by: "alice".to_string(),
+        };
+        storage.write_secret(&record).expect("set");
+        assert_eq!(store.archive(item()).expect("read").location, drawn);
     }
 }

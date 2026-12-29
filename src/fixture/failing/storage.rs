@@ -1,13 +1,14 @@
 //! Xmip Storage's operations through a [`Failing`]: each it can be told to
 //! fail asked, counted and timed (`super`), every other passed through.
 
+mod administration;
+
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use persist::PersistError;
 use persist::storage::{
-    ActOutcome, ActRecord, AdministrationKind, AdministrationRecord, AdministrationStorage,
     AuditEntry, Claim, Claimed, DeadEntry, DeadQueue, DuePart, DueQueue, Durable, FailedQueue,
     HandOn, Head, HeldQueue, JourneyRecord, KeptAudit, MessageRecord, Moved, Position, Publication,
     Query, Replay, Replayed, StreamChunk, StreamRecord, Waiter, XmipStorage,
@@ -282,10 +283,21 @@ impl XmipStorage for Failing {
     /// Asked, counted and timed; and, taken, when it was answered by its
     /// Journey — once durable, as every hand-on answers.
     fn hand_on(&self, hand_on: HandOn) -> Result<(bool, Durable)> {
+        self.hand_on_read(hand_on, &[], 0)
+            .map(|(taken, durable, _)| (taken, durable))
+    }
+
+    /// Asked as the hand-on it is, its heads answered with it.
+    fn hand_on_read(
+        &self,
+        hand_on: HandOn,
+        queues: &[u128],
+        most: u32,
+    ) -> Result<(bool, Durable, Vec<Head>)> {
         let asked = self.asked(Operation::HandOn)?;
         let journey = hand_on.claim.journey;
-        let answer = self.beneath.hand_on(hand_on);
-        if matches!(answer, Ok((true, _))) {
+        let answer = self.beneath.hand_on_read(hand_on, queues, most);
+        if matches!(answer, Ok((true, ..))) {
             let answered = std::time::Instant::now();
             self.handed_on.locked().push((journey, answered));
         }
@@ -297,7 +309,9 @@ impl XmipStorage for Failing {
     }
 
     fn turn_summary(&self, location: &str, delivered: Option<u128>) -> Result<Option<Vec<u8>>> {
-        self.beneath.turn_summary(location, delivered)
+        self.measured(Operation::TurnSummary, || {
+            self.beneath.turn_summary(location, delivered)
+        })
     }
 
     fn keep_audit(&self, most: u32, chunk: usize) -> Result<u32> {
@@ -339,60 +353,5 @@ impl XmipStorage for Failing {
 
     fn query(&self, query: &Query) -> Result<Vec<u128>> {
         self.beneath.query(query)
-    }
-}
-
-impl AdministrationStorage for Failing {
-    fn write_administration(&self, record: &AdministrationRecord) -> Result<()> {
-        self.measured(Operation::WriteAdministration, || {
-            self.beneath.write_administration(record)
-        })
-    }
-
-    fn read_administration(
-        &self,
-        kind: AdministrationKind,
-        id: u128,
-    ) -> Result<Option<AdministrationRecord>> {
-        self.beneath.read_administration(kind, id)
-    }
-
-    fn remove_administration(&self, kind: AdministrationKind, id: u128) -> Result<()> {
-        self.beneath.remove_administration(kind, id)
-    }
-
-    fn write_secret(&self, secret: &persist::storage::SecretRecord) -> Result<()> {
-        self.beneath.write_secret(secret)
-    }
-
-    fn read_secret(
-        &self,
-        name: &xcore::SecretName,
-    ) -> Result<Option<persist::storage::SecretRecord>> {
-        self.beneath.read_secret(name)
-    }
-
-    fn list_secrets(&self) -> Result<Vec<persist::storage::SecretEntry>> {
-        self.beneath.list_secrets()
-    }
-
-    fn write_member(&self, member: &persist::storage::MemberRecord) -> Result<()> {
-        self.measured(Operation::WriteMember, || self.beneath.write_member(member))
-    }
-
-    fn read_members(&self) -> Result<Vec<persist::storage::MemberRecord>> {
-        self.beneath.read_members()
-    }
-
-    fn ask_act(&self, act: &ActRecord) -> Result<ActRecord> {
-        self.beneath.ask_act(act)
-    }
-
-    fn decide_act(&self, act: u128, decided: (ActOutcome, &str)) -> Result<ActRecord> {
-        self.beneath.decide_act(act, decided)
-    }
-
-    fn read_acts(&self, node: &str, page: (u64, u32), open: bool) -> Result<Vec<ActRecord>> {
-        self.beneath.read_acts(node, page, open)
     }
 }

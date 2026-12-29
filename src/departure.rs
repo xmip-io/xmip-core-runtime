@@ -264,7 +264,9 @@ fn depart_one(
     // words above the node's ceiling, never held — a chunk or two where it
     // streams. A send with no room waits here for one.
     let length = work.payload_bytes();
-    let gathered = sending.transport.sending().gathered();
+    let steps = runtime.sends.steps(to, &location.name);
+    // A step reads the Message whole, whatever its transport does.
+    let gathered = steps.is_some() || sending.transport.sending().gathered();
     let lane = runtime.sends.lane(to);
     let held = match runtime.budget.hold_send(lane, length, gathered) {
         Ok(held) => held,
@@ -302,6 +304,22 @@ fn depart_one(
     if !owned() {
         return None;
     }
+    // What leaves is the Message its steps make of it, and it is still the
+    // Message routed: its identifier and its context go with it.
+    let ceiling = runtime.budget.ceiling;
+    let made = match steps.map(|steps| steps.sent(runtime, &work.message, ceiling)) {
+        None => None,
+        Some(Ok(made)) => Some(made),
+        Some(Err(unsent)) => {
+            return Some(Departed::Failed {
+                to: to.clone(),
+                retryable: unsent.retryable,
+                delivery: Delivery::NotSent,
+                detail: unsent.detail,
+            });
+        }
+    };
+    let length = made.as_ref().map_or(length, stream::Stream::length);
     let key = work.journey.journey_id().to_string();
     let share = runtime.send.share();
     let still = || {
@@ -315,8 +333,9 @@ fn depart_one(
     // the identifier (ADR-0024, amendments 2026-10-20 and 2026-10-21).
     let message = work.message.message_id().to_string();
     let delivery = Cell::new(Delivery::NotSent);
-    let outgoing = Outgoing::new(length, || {
-        Ok(Box::new(share.sections(work.message.sections())) as Box<dyn Read + '_>)
+    let outgoing = Outgoing::new(length, || match &made {
+        Some(made) => Ok(made.reader()? as Box<dyn Read + '_>),
+        None => Ok(Box::new(share.sections(work.message.sections())) as Box<dyn Read + '_>),
     })
     .reporting(&delivery)
     .keyed(&key)

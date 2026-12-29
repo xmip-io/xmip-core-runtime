@@ -16,7 +16,8 @@
 //! start, is `listening.rs`'s (the owner, 2026-11-16, *Bind at open*). That
 //! a scope an operator paused takes no new work until it is resumed is
 //! `paused.rs`'s (ADR-0014, amendment 2026-12-09). That its stop ends a
-//! receive that waits is `stopping.rs`'s. How long a node takes to
+//! receive that waits is `stopping.rs`'s, and that a Storage node started
+//! before the others starts is `alone.rs`'s (ADR-0056). How long a node takes to
 //! carry a Message is the module's timing program's (`tests/measured`).
 #![expect(
     clippy::expect_used,
@@ -26,6 +27,7 @@
 
 mod acceptance;
 mod activated;
+mod alone;
 mod drawing;
 mod listening;
 mod node;
@@ -33,6 +35,7 @@ mod own_share;
 mod paused;
 mod ready;
 mod receive_steps;
+mod send_steps;
 mod sharing;
 mod stopping;
 mod subscriptions;

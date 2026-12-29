@@ -34,12 +34,14 @@ use std::sync::Arc;
 
 use authenticate::present::Presenters;
 use configure::presenting::{Holder, OWN, Presents};
-use configure::{ConfiguredLocation, PartyConfiguration};
+use configure::retention::ArchiveIdentity;
+use configure::{ConfiguredLocation, PartyConfiguration, PartyIdentity};
 use send::SendLevel;
 use transport::{Form, Frame, Presented, Presenting, Secured};
 use xcore::{Mechanism, Purpose, SecretName, Secrets};
 
 use crate::execution_tree::ExecutionTree;
+use crate::linked::Carried;
 
 mod own_certificate;
 
@@ -219,14 +221,9 @@ pub fn resolved(
     let presenting = match &presents.holder {
         Holder::Own(_) => own(location)?,
         Holder::Party(party) => {
-            let identities = sending(
-                &tree.parties,
-                party,
-                location,
-                frames,
-                linking,
-                &held.secrets,
-            )?;
+            let declared = declared(&tree.parties, party)?;
+            let selected = configure::connection::outgoing(declared, location)?;
+            let identities = sending(declared, selected, (frames, linking, &held.secrets))?;
             if identities.is_empty() && presents.level == SendLevel::Location {
                 return Err(format!(
                     "the {} Location '{}' names the Party '{party}', which holds no send \
@@ -265,25 +262,65 @@ pub fn resolved(
     Ok((Some(presentation), Some(presenting)))
 }
 
-/// The `send` identities `party`, among `parties`, holds that a presenter
-/// `linking` links presents in one of `frames`, in the order it declares
-/// them, each with every such presenter and form, each reading its secret
-/// from `secrets`.
-fn sending(
+/// What an archive that carries an identity as `carried` says is presented:
+/// its own secret, or the `send` identities of a Party among `parties`, as
+/// a Send Location's far end is.
+///
+/// # Errors
+/// In words: the Party is not declared, or holds no `send` identity the
+/// archive carries; or no linked presenter says the archive's own secret.
+pub(crate) fn to_archive(
+    asked: &ArchiveIdentity,
     parties: &[PartyConfiguration],
+    (frames, own): Carried,
+    (linking, secrets): (Linking<'_>, &Arc<dyn Secrets>),
+) -> Result<Presenting, String> {
+    match asked {
+        ArchiveIdentity::Secret(name) => {
+            let secured = Secured::new(name.clone(), Arc::clone(secrets));
+            Presenting::own(secured, Vec::new())
+                .own_in(own, linking.0)
+                .map_err(|why| why.to_string())
+        }
+        ArchiveIdentity::Party(party) => {
+            let declared = declared(parties, party)?;
+            let identities = sending(declared, None, (frames, linking, secrets))?;
+            Presenting::party(party.clone(), identities).ok_or_else(|| {
+                format!(
+                    "the Party '{party}' holds no send identity the archive is presented{}",
+                    carried(frames)
+                )
+            })
+        }
+    }
+}
+
+/// The Party `party` as `parties` declare it.
+fn declared<'a>(
+    parties: &'a [PartyConfiguration],
     party: &str,
-    location: &ConfiguredLocation,
-    frames: &[Frame],
-    (presenters, mechanisms): Linking<'_>,
-    secrets: &Arc<dyn Secrets>,
+) -> Result<&'a PartyConfiguration, String> {
+    parties
+        .iter()
+        .find(|declared| declared.name == party)
+        .ok_or_else(|| format!("the Party '{party}' is not declared in [[parties]]"))
+}
+
+/// What a Party's identities are found and read by: the frames its
+/// technology carries, what the program links, and the secrets.
+type By<'a> = (&'a [Frame], Linking<'a>, &'a Arc<dyn Secrets>);
+
+/// The `send` identities `declared` holds, `selected` alone where one is,
+/// that a presenter linked presents in one of the frames, in the order it
+/// declares them, each with every such presenter and form, each reading its
+/// secret as it connects.
+fn sending(
+    declared: &PartyConfiguration,
+    selected: Option<&PartyIdentity>,
+    (frames, (presenters, mechanisms), secrets): By<'_>,
 ) -> Result<Vec<Presented>, String> {
-    let Some(declared) = parties.iter().find(|declared| declared.name == party) else {
-        return Err(format!(
-            "the Party '{party}' is not declared in [[parties]]"
-        ));
-    };
+    let party = &declared.name;
     let mut identities = Vec::new();
-    let selected = configure::connection::outgoing(declared, location)?;
     for identity in declared.configured_for(Purpose::Send) {
         if selected.is_some_and(|one| one != identity) {
             continue;

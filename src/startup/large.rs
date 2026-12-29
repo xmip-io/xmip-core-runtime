@@ -227,6 +227,7 @@ mod tests {
     fn a_send_port_taking_large_messages_is_refused_where_its_location_gathers() {
         let port = |name: &str, large: bool| configure::DesignedSendPort {
             name: name.to_string(),
+            contact: None,
             send_locations: Vec::new(),
             retry: None,
             failover: None,

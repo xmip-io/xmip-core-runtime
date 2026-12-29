@@ -16,8 +16,8 @@ fn send_presents_shared_and_outgoing_secrets_but_never_incoming_ones() {
     );
     let identities = &mut tree.parties[0].identities;
     identities[1].purpose = Purpose::Both;
-    let incoming = configure::PartyIdentity::new("password", Purpose::Receive, "external")
-        .presenting("incoming.only");
+    let incoming =
+        PartyIdentity::new("password", Purpose::Receive, "external").presenting("incoming.only");
     identities.insert(0, incoming);
     let kept = Arc::new(Kept::default());
     let held = held(&kept, None);
@@ -215,8 +215,7 @@ fn polling_uses_outgoing_or_both_and_never_accepted_credentials() {
     identities[1].purpose = Purpose::Both;
     identities.insert(
         0,
-        configure::PartyIdentity::new("password", Purpose::Receive, "external")
-            .presenting("incoming.only"),
+        PartyIdentity::new("password", Purpose::Receive, "external").presenting("incoming.only"),
     );
     let held = held(&Arc::new(Kept::default()), None);
     let read = |tree: &ExecutionTree| {

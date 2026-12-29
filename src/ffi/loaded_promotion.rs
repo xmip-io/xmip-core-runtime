@@ -3,15 +3,10 @@
 //! ADR-0075).
 //!
 //! A Promote unit reads values out of a Message's content into its context,
-//! at receive. It ships apart from Xmip as a library a node loads, written
-//! in any language that exports the table — Rust, C, or .NET published
-//! with NativeAOT over `Xmip.Module`. This is the host side of it: a step
-//! entry opened once with its settings in their transfer form, the content
-//! handed in through a `XmipReader`, and each value the unit hands the
-//! host's sink copied out as the `ScalarValue` it is.
-//!
-//! A node does not run a step entry yet (`configure::step::unrun`): this is
-//! the table's loader, and its tests are what call it.
+//! at receive. This is the host side of its call: the content handed in
+//! through a `XmipReader`, and each value the unit hands the host's sink
+//! copied out as the `ScalarValue` it is. How its module is held and a step
+//! of it opened is `super::loaded_step`'s, every step unit's.
 #![expect(
     unsafe_code,
     reason = "the promote trait is called through a module's table (header \
@@ -20,133 +15,90 @@
 
 use std::ffi::c_void;
 use std::fmt;
+use std::io::Read;
 use std::num::ParseFloatError;
 use std::str::Utf8Error;
+use std::sync::Arc;
 
-use abi::Expectation;
-use abi::ffi::{PromoteVtable, PromotionSink, Reader, Slice, Str, status, value_kind};
-use codec::cursor::Cursor;
+use abi::ffi::{PromotionSink, Reader, Slice, Str, status, value_kind};
 use node::Stage;
 use xcore::ScalarValue;
 use xcore::settings::Given;
 
 use crate::ffi::lent::{lent, read_str};
-use crate::ffi::lifecycle::{self, Lifecycle, Undriven};
-use crate::ffi::loaded_contract::read_source;
-use crate::ffi::loaded_module::LoadedModule;
+use crate::ffi::lifecycle::Undriven;
+use crate::ffi::loaded_step::{Opened, Source, StepModule};
 
-/// The trait this file drives, as `descriptor.module` spells it: the
-/// promote capability's word, as a manifest writes it.
-pub const PROMOTE: &str = abi::UnitCapability::Promote.word();
+type Promote =
+    unsafe extern "C" fn(*mut c_void, *mut c_void, *const Reader, *const PromotionSink) -> i32;
 
-/// What this host requires of a module offering the promote trait.
-#[must_use]
-pub fn expectation() -> Expectation {
-    Expectation::new(PROMOTE, 1, 0)
-}
-
-/// The promote table of one loaded module, borrowed for as long as the
-/// module is held.
+/// One step opened of a loaded Promote unit.
 #[derive(Debug)]
-pub struct LoadedPromotion<'a> {
-    module: &'a LoadedModule,
-    table: &'a PromoteVtable,
+pub struct PromoteStep {
+    opened: Opened,
+    promote: Promote,
 }
 
-impl<'a> LoadedPromotion<'a> {
-    /// Select this module's promote table, by the name in its descriptor.
+impl PromoteStep {
+    /// The Promote unit of `module` opened for one step entry at `stage`,
+    /// with its settings `given` as read through the unit's declaration,
+    /// every default filled in.
     ///
     /// # Errors
-    /// A module that answers another trait, or one with no table or whose
-    /// table disagrees with its descriptor (`lifecycle::head`).
-    pub fn of(module: &'a LoadedModule) -> Result<Self, String> {
-        let descriptor = module.descriptor();
-        if descriptor.module != PROMOTE {
-            return Err(format!(
-                "{descriptor} answers the '{}' trait, not '{PROMOTE}'",
-                descriptor.module
-            ));
-        }
-        lifecycle::head(module)?;
-        // SAFETY: header section 7 — the table is the one `descriptor.module`
-        // names, checked above, which `head` found and judged, and lives
-        // in the library `module` holds, which this borrow cannot outlive.
-        let table = unsafe { &*module.vtable().cast::<PromoteVtable>() };
-        Ok(Self { module, table })
+    /// A module of another trait, a table that carries no `open` or no
+    /// `promote`, or the unit's refusal, with why.
+    pub fn open(
+        module: Arc<StepModule>,
+        stage: Stage,
+        given: &[(String, Given)],
+    ) -> Result<Self, String> {
+        let table = module.promotes()?;
+        let promote = table
+            .promote
+            .ok_or_else(|| Undriven::Missing(module.module().descriptor(), "promote"))?;
+        let calls = (table.open, table.release);
+        Ok(Self {
+            opened: Opened::of(module, calls, stage, given)?,
+            promote,
+        })
     }
 
-    /// Header section 8: `configure` once, before `start`, then `start`
-    /// and `stop`.
-    #[must_use]
-    pub const fn lifecycle(&self) -> Lifecycle<'a> {
-        Lifecycle::of(self.module, &self.table.header)
-    }
-
-    /// Open the unit for one step entry at `stage`, with its settings
-    /// `given` as read through the unit's declaration, every default
-    /// filled in (header section 14).
+    /// The values the unit promotes from `content`, each under its
+    /// property, in the order it handed them.
     ///
     /// # Errors
-    /// A table with no `open`, or the unit's refusal, with why.
-    pub fn open(&self, stage: Stage, given: &[(String, Given)]) -> Result<PromoteStep<'_>, String> {
-        let open = self
-            .table
-            .open
-            .ok_or_else(|| format!("{} carries no open", self.module.descriptor()))?;
-        let (word, settings) = (stage.name(), transferred(given).to_string());
-        let mut step: *mut c_void = std::ptr::null_mut();
-        // SAFETY: `word` and `settings` outlive the call and the unit copies
-        // what it keeps; `step` is a live local it writes at most once.
+    /// The unit's own status with why, a value handed in a kind the header
+    /// does not give a promoted value, or the content could not be read.
+    pub fn promote(&self, content: &mut dyn Read) -> Result<Vec<(String, ScalarValue)>, String> {
+        let module = self.opened.module();
+        let mut source = Source::of(content);
+        let reader = source.lent();
+        let mut gathered = Gathered::default();
+        let sink = PromotionSink {
+            ctx: (&raw mut gathered).cast(),
+            promoted: Some(take_promoted),
+        };
+        // SAFETY: `source`, `reader`, `gathered` and `sink` live across the
+        // call and the unit may keep none of them; the step came from this
+        // table's own `open` and is not yet released.
         let answer = unsafe {
-            open(
-                self.module.state(),
-                Str::new(word),
-                Str::new(&settings),
-                &raw mut step,
+            (self.promote)(
+                module.state(),
+                self.opened.step(),
+                &raw const reader,
+                &raw const sink,
             )
         };
-        if answer != status::OK || step.is_null() {
-            return Err(format!(
-                "{} refused the step: status {answer}: {}",
-                self.module.descriptor(),
-                self.module.last_error()
-            ));
+        if let Some(why) = source.failure() {
+            return Err(why.to_string());
         }
-        Ok(PromoteStep { of: self, step })
+        if let Some(refused) = gathered.refused {
+            return Err(format!("{}: {refused}", module.descriptor()));
+        }
+        self.opened.judged("promote", answer)?;
+        Ok(gathered.values)
     }
 }
-
-/// A step entry's settings in their transfer form, one JSON object: text
-/// as a string, an integer as a number, a boolean as itself, a table as an
-/// object of its values (header section 14).
-fn transferred(given: &[(String, Given)]) -> serde_json::Value {
-    serde_json::Value::Object(
-        given
-            .iter()
-            .map(|(name, value)| (name.clone(), transferred_value(value)))
-            .collect(),
-    )
-}
-
-fn transferred_value(value: &Given) -> serde_json::Value {
-    match value {
-        Given::Text(text) => serde_json::Value::from(text.as_str()),
-        Given::Integer(integer) => serde_json::Value::from(*integer),
-        Given::Boolean(boolean) => serde_json::Value::from(*boolean),
-        Given::Table(table) => transferred(table),
-        // Refused by the unit's declaration before any step opens.
-        Given::Other(_) => serde_json::Value::Null,
-    }
-}
-
-/// One opened step. Released through the unit that opened it — no
-/// allocator is shared across the boundary (specification section 4).
-#[derive(Debug)]
-pub struct PromoteStep<'a> {
-    of: &'a LoadedPromotion<'a>,
-    step: *mut c_void,
-}
-
 /// What the sink was handed during one `promote`, or the first thing it
 /// refused.
 #[derive(Default)]
@@ -190,67 +142,6 @@ impl std::error::Error for Unpromoted {
             Self::NotUtf8(error) => Some(error),
             Self::Number(_, error) => Some(error),
             Self::Boolean(_) | Self::Kind(_) => None,
-        }
-    }
-}
-
-impl PromoteStep<'_> {
-    /// The values the unit promotes from `content`, each under its
-    /// property, in the order it handed them.
-    ///
-    /// # Errors
-    /// A table with no `promote`, the unit's own status with why, or a value
-    /// handed in a kind the header does not give a promoted value.
-    pub fn promote(&self, content: &[u8]) -> Result<Vec<(String, ScalarValue)>, String> {
-        let module = self.of.module;
-        let promote = self
-            .of
-            .table
-            .promote
-            .ok_or_else(|| Undriven::Missing(module.descriptor(), "promote"))?;
-        let mut source = Cursor::new(content);
-        let reader = Reader {
-            ctx: (&raw mut source).cast(),
-            read: Some(read_source),
-        };
-        let mut gathered = Gathered::default();
-        let sink = PromotionSink {
-            ctx: (&raw mut gathered).cast(),
-            promoted: Some(take_promoted),
-        };
-        // SAFETY: `source`, `reader`, `gathered` and `sink` live across the
-        // call and the unit may keep none of them; `step` came from this
-        // table's own `open` and is not yet released.
-        let answer = unsafe {
-            promote(
-                module.state(),
-                self.step,
-                &raw const reader,
-                &raw const sink,
-            )
-        };
-        if let Some(refused) = gathered.refused {
-            return Err(format!("{}: {refused}", module.descriptor()));
-        }
-        if answer != status::OK {
-            return Err(Undriven::Answered {
-                module: module.descriptor(),
-                call: "promote",
-                answer,
-                said: module.last_error(),
-            }
-            .into());
-        }
-        Ok(gathered.values)
-    }
-}
-
-impl Drop for PromoteStep<'_> {
-    fn drop(&mut self) {
-        if let Some(release) = self.of.table.release {
-            // SAFETY: `step` came from this table's own `open` and is
-            // released exactly once, here, through the unit that opened it.
-            unsafe { release(self.of.module.state(), self.step) };
         }
     }
 }

@@ -102,6 +102,7 @@ mod counted;
 mod drawn;
 mod overdue;
 mod pressed;
+mod processed;
 mod staged;
 mod stopped;
 mod traffic;
@@ -110,7 +111,7 @@ use crate::{capability_registry::Load, pickup::PUBLISHED};
 use counted::failed_messages;
 use drawn::{Seen, drawn};
 pub(crate) use staged::Started;
-use staged::{not_started_records, stage_records};
+use staged::{asking, not_started_records, stage_records};
 pub use stopped::stopped;
 
 /// The file a node's program writes its publication to, in the node's data
@@ -221,7 +222,8 @@ impl Running {
                 &failures,
                 &figures,
                 overdue.suspension,
-            ));
+            ))
+            .map(|record| asking(&node, &self.contacts, record));
         // Its Subscriptions: none where it routes by none
         // (`Pickup::routing_none`; ADR-0018, amendment 2026-11-11).
         let subscriptions = self.pickup.standing();
@@ -303,6 +305,8 @@ impl Running {
             }
             snapshot.record_work_process_instances(instances);
         }
+        let works = (self.work.figures(), &*self.pause);
+        processed::record(&mut snapshot, &node, works, (now, overdue.suspension));
         overdue.publish(&mut snapshot, &node, now);
         for population in self.populations.published() {
             snapshot.record_process_population(population);
@@ -712,6 +716,29 @@ mod tests {
             location(&cluster.name, &cluster.node(0).name),
             cluster.node_scope(0)
         );
+    }
+
+    #[test]
+    fn a_failing_location_names_whom_to_ask_and_no_other_does() {
+        let node = configure::fixture::test_cluster().node_scope(0);
+        let contacts = [
+            ("SendPort/Out", "contact ERP support"),
+            ("ReceiveLocation/In", "contact Warehouse"),
+        ]
+        .map(|(at, asked)| (at.to_string(), asked.to_string()));
+        let said = |at: &str| {
+            let done = (Health::Done, Health::Done.severity());
+            let record = (format!("{node}/{at}"), done, "refused".to_string());
+            asking(&node, &contacts, record).2
+        };
+
+        assert_eq!(said("SendPort/Out"), "refused; contact ERP support");
+        assert_eq!(
+            said("SendPort/Out/SendLocation/A"),
+            "refused; contact ERP support"
+        );
+        assert_eq!(said("ReceiveLocation/In"), "refused; contact Warehouse");
+        assert_eq!(said("SendPort/Outbound"), "refused");
     }
 
     /// A Location the configuration does not say `true` to is published

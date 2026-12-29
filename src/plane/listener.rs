@@ -267,20 +267,10 @@ impl Listener {
     /// Stop: nothing accepted after, every wait woken, every connection
     /// ended and every thread finished.
     pub fn stop(&mut self) {
-        if self.serve.stopping.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        self.serve.cuts.end();
-        self.serve.published.wake();
-        if let Some(gathered) = self.serve.gathered.get() {
-            gathered.wake();
-        }
+        self.ask_to_stop();
         // Asked until it has heard (`net::accepting`).
         if let Some(accepting) = self.accepting.take() {
-            let woken = net::accepting::woken(accepting, WAKE, || match &self.place {
-                Place::Network(shuts) => shuts.shut(WAKE),
-                Place::Local(path) => local::wake(path),
-            });
+            let woken = net::accepting::woken(accepting, WAKE, || self.shut());
             told(
                 woken.map_err(|thrown| said(thrown.as_ref())),
                 "the operate listener's accepting thread",
@@ -293,11 +283,39 @@ impl Listener {
         }
         self.served.workers.stop(WAKE);
     }
+
+    /// Ask every thread it started to end, once: no connection accepted
+    /// after, every read and every wait ended now. Whether this was the
+    /// first asking.
+    fn ask_to_stop(&self) -> bool {
+        let first = !self.serve.stopping.swap(true, Ordering::SeqCst);
+        if first {
+            self.serve.cuts.end();
+            self.serve.published.wake();
+            if let Some(gathered) = self.serve.gathered.get() {
+                gathered.wake();
+            }
+        }
+        first
+    }
+
+    /// Its door shut, which wakes its accept: whether it heard.
+    fn shut(&self) -> bool {
+        match &self.place {
+            Place::Network(shuts) => shuts.shut(WAKE),
+            Place::Local(path) => local::wake(path),
+        }
+    }
 }
 
+/// A listener dropped unstopped asks its threads to end and shuts its door
+/// once, waiting for none of them: [`Listener::stop`] waits.
 impl Drop for Listener {
     fn drop(&mut self) {
-        self.stop();
+        if self.ask_to_stop() && self.accepting.is_some() {
+            // An accept that did not hear ends with the process.
+            let _heard = self.shut();
+        }
     }
 }
 

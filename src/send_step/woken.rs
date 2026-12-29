@@ -11,64 +11,44 @@ use crate::sequence::{Queued, TakenUp};
 
 impl SendStep {
     /// Read what is due in `queue` now, starting from what `woken` brought
-    /// of it: a write, on any node, put a Message in it, or moved what a
-    /// Message it passed over waits on (`crate::queue_watch`), the first
-    /// behind that then taken up (`super::behind`) — but a head this node's
-    /// own send heads, whose next is taken up by that send (`super::beside`)
-    /// — and named to the watch again where more wait on it. Woken again
-    /// before it is read, what the latest wake brought is read, since the
-    /// earliest wake.
+    /// of it: a write, on any node, put a Message in it, or moved a head it
+    /// keeps Messages behind (`crate::queue_watch`). Woken again before it
+    /// is read, what the latest wake brought is read, since the earliest
+    /// wake.
     pub(crate) fn woken(&self, queue: u128, woken: Woken) {
         // A head it keeps Messages behind moved, on any node: who heads it
         // now handed over, the queue not read for it
-        // (`crate::sequence::Heads`).
-        let kept = woken.moved.is_some_and(|moved| match moved.watched {
-            persist::storage::Watched::Head(sequence) => {
+        // (`crate::sequence::Heads`). One it read since the move already is
+        // named to the watch again, which let go of it.
+        let (kept, again) = match woken.moved.map(|moved| (moved.watched, moved.at)) {
+            Some((persist::storage::Watched::Head(sequence), at)) => {
                 let mut heads = self.heads.locked();
-                heads
-                    .get_mut(&queue)
-                    .is_some_and(|heads| heads.moved_to(sequence, moved.at))
+                heads.get_mut(&queue).map_or((false, None), |heads| {
+                    let kept = heads.moved_to(sequence, at);
+                    (kept, heads.waits_at(sequence))
+                })
             }
-            _ => false,
-        });
+            _ => (false, None),
+        };
+        if let Some(again) = again {
+            self.wait_on_remote(&[again], queue);
+        }
         let mut state = self.lock();
         state.hand |= kept;
-        // What waits behind it otherwise was passed by the reads since,
-        // which go on from where they went: read from the start.
-        let behind = woken
-            .moved
-            .is_some_and(|moved| state.behind.waits_on(queue, moved.watched));
-        if kept && !behind && woken.due.is_none() {
-            drop(state);
-            self.wake.notify_all();
-            return;
-        }
-        let again = woken.moved.filter(|moved| match moved.watched {
-            persist::storage::Watched::Head(head) if state.ahead.contains_key(&head) => {
-                state.behind.more_than_one(queue, moved.watched)
+        if !kept || woken.due.is_some() {
+            match state.woken.iter_mut().find(|(kept, _)| *kept == queue) {
+                Some((_, kept)) => kept.due = woken.due,
+                None => state.woken.push((queue, woken)),
             }
-            watched => state.behind.moved(queue, watched),
-        });
-        if behind {
-            state.whole.insert(queue);
-        }
-        match state.woken.iter_mut().find(|(kept, _)| *kept == queue) {
-            Some((_, kept)) => kept.due = woken.due,
-            None => state.woken.push((queue, woken)),
         }
         drop(state);
-        if let Some(moved) = again {
-            self.watch.wait_on(&[moved], queue);
-        }
         self.wake.notify_all();
     }
 
-    /// The Stream holding `places` ended a Journey, here or on another step:
-    /// each of those heads may have moved, and who heads it now is handed
-    /// over in every queue that keeps Messages behind one, no queue read —
-    /// what waits behind one that the step does not keep taken up by a read
-    /// of its queue (ADR-0018, amendment 2026-12-05). Until then every queue
-    /// was read from its start.
+    /// A pass here, or a turn of the Work Process step, of what holds
+    /// `places` ended: each of those heads may have moved, and who heads it
+    /// now is handed over in every queue that keeps Messages behind one, no
+    /// queue read (ADR-0018, amendment 2026-12-05).
     #[expect(
         clippy::iter_over_hash_type,
         reason = "each queue's heads are told alone, so no order among them is seen"
@@ -83,13 +63,9 @@ impl SendStep {
                 }
             }
         }
-        let mut state = self.lock();
-        for (sequence, _) in places {
-            state.take_up(persist::storage::Watched::Head(*sequence));
+        if moved {
+            self.heads_moved();
         }
-        state.hand |= moved;
-        drop(state);
-        self.wake.notify_all();
     }
 
     /// A head the step keeps Messages behind moved: who heads it now is
@@ -109,11 +85,22 @@ impl SendStep {
     }
 
     /// `owned`, of `queue`, let go of: where the step's heads took it up,
-    /// ended as `how` says, and who heads what it held handed over.
-    pub(super) fn let_go_kept(&self, queue: u128, owned: Option<&Owned>, how: TakenUp) {
+    /// gone from them, and who heads what it held handed over.
+    pub(super) fn let_go_kept(&self, queue: u128, owned: Option<&Owned>) {
         if let Some(kept) = owned.and_then(|owned| owned.kept.as_ref()) {
-            self.recheck(queue, kept, how);
+            self.recheck(queue, kept, TakenUp::Gone);
         }
+    }
+
+    /// `queued`, of `queue`, its pass here ended behind a head: kept by the
+    /// step's heads by every place it holds, `owned` as it was let go of.
+    pub(super) fn kept_behind(&self, queue: u128, owned: Option<&Owned>, queued: &Queued) {
+        self.heads
+            .locked()
+            .entry(queue)
+            .or_default()
+            .behind(owned.and_then(|owned| owned.kept.as_ref()), queued);
+        self.heads_moved();
     }
 
     /// Revisit the lane even when a local claim was refused. The dispatcher
@@ -153,9 +140,8 @@ impl SendStep {
     }
 
     /// The bound on a wake that never came, at every scan of every queue:
-    /// each head the step keeps Messages behind read again, what waits
-    /// behind another forgotten (`super::behind`), and every queue read
-    /// from its start.
+    /// each head the step keeps Messages behind read again, and every queue
+    /// read from its start.
     #[expect(
         clippy::iter_over_hash_type,
         reason = "each queue's heads are read again alone, so no order among them is seen"
@@ -164,9 +150,7 @@ impl SendStep {
         for heads in self.heads.locked().values_mut() {
             heads.moved_every();
         }
-        let mut state = self.lock();
-        state.behind.forget();
-        state.fresh.clear();
+        self.lock().fresh.clear();
     }
 
     /// Where a read of `queue` begins now: from its start where `whole`

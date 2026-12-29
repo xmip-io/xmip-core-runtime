@@ -31,6 +31,7 @@ mod turn;
 mod watched;
 
 pub use contracts::Contracts;
+pub(crate) use contracts::{Debatching, Level, Units};
 pub use gate::ReceiveGate;
 
 /// How long a Location an operator paused rests before it looks again

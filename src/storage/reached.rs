@@ -134,6 +134,28 @@ impl Reached {
         }
     }
 
+    /// Whether Xmip Storage is there to be asked: anything but a Storage
+    /// node of several that has no primary yet, the others not started.
+    pub(crate) fn has_primary(&self) -> bool {
+        match &self.behind {
+            Behind::Several(node) => node.has_primary(),
+            Behind::Given | Behind::Alone(..) | Behind::Reaching(_) => true,
+        }
+    }
+
+    /// What waits until its own Storage node of several has a primary, or
+    /// the waiter handed it is stopped (`StorageNode::await_primary`);
+    /// nothing to wait for where it keeps none of several.
+    pub(crate) fn awaiting(&self) -> Box<dyn Fn(&persist::storage::Waiter) -> bool + Send + Sync> {
+        match &self.behind {
+            Behind::Several(node) => {
+                let node = Arc::clone(node);
+                Box::new(move |waiter| node.await_primary(waiter))
+            }
+            Behind::Given | Behind::Alone(..) | Behind::Reaching(_) => Box::new(|_| true),
+        }
+    }
+
     /// `told` called each time what its own Storage node of several is
     /// changes (`StorageNode::telling`): what its program publishes by at
     /// once, so a deployment waiting for the node to be ready is told
@@ -197,7 +219,8 @@ impl Reached {
             Behind::Alone(said, ..) => (Health::Fine, said.clone()),
             Behind::Several(node) => {
                 let handed = node.is_primary() || node.is_following();
-                let health = stands(node.is_finding(), handed, node.bootstrap());
+                let copied = handed && node.uncopied() == 0;
+                let health = stands(node.is_finding(), copied, node.bootstrap());
                 (health, format!("its own Storage node, {}", node.said()))
             }
             Behind::Reaching(client) => reached(client),
@@ -267,18 +290,21 @@ impl Drop for Reached {
 /// `<node>/storage`: Done while it finds its primary, Working while it is a
 /// standby copied whole and not ready yet — copying, or catching up, never
 /// promoted meanwhile (ADR-0056, amendments 2026-11-12 and 2026-11-13) —
-/// or one its primary has `handed` nothing yet on its connection, and Fine
-/// otherwise: the primary, or a standby ready and following, which its
+/// or one its primary has handed nothing yet on its connection, or the
+/// primary while another Storage node listed is no ready copy of its writes
+/// (`StorageNode::uncopied`): not `copied` as the cluster was built to be.
+/// Fine otherwise: the primary with every standby ready, or a standby ready
+/// and following, which its
 /// primary's stop in order hands over to (amendment 2026-11-23), what a
 /// deployment waits for before it restarts the next
 /// (`running::activation::readiness`). A standby not ready is drawn so by
 /// its own record, not by its primary's link to it: only the standby knows
 /// how far its bootstrap is, kept durable across its restarts, while its
 /// primary knows only what it handed it.
-fn stands(finding: bool, handed: bool, bootstrap: Bootstrap) -> Health {
+fn stands(finding: bool, copied: bool, bootstrap: Bootstrap) -> Health {
     if finding {
         Health::Done
-    } else if bootstrap.is_ready() && handed {
+    } else if bootstrap.is_ready() && copied {
         Health::Fine
     } else {
         Health::Working
@@ -301,7 +327,7 @@ fn reached(client: &StorageClient) -> (Health, String) {
         .iter()
         .enumerate()
         .map(|(place, (address, last))| {
-            let follows = following.as_ref().and_then(|each| each.get(place).copied());
+            let follows = following.as_ref().and_then(|each| each.get(place));
             format!("{address} {}", standing(last.as_ref(), follows))
         })
         .collect();
@@ -322,22 +348,30 @@ fn reached(client: &StorageClient) -> (Health, String) {
 }
 
 /// What a node says of one Storage node it lists, `last` what its last ask
-/// of it came to and `follows` whether its primary's list holds it: answered
+/// of it came to and `follows` what its primary's list says of it, how far
+/// its copy is where the list holds it: answered
 /// where it answered as the primary; otherwise, where a primary said who
-/// follows it, a standby following the primary, or not following it with
+/// follows it, a standby following the primary, one still being copied, or
+/// not following it with
 /// why its last ask failed where that was no standby's word; and where none
 /// said, what its last ask came to. What a standby said of itself is never
 /// shown once a primary's list says it: a standby is not asked again once
 /// known, so its words stay as they were when it went (open problem 95;
 /// ADR-0056, amendment 2026-11-22).
-fn standing(last: Option<&persist::storage::Reached>, follows: Option<bool>) -> String {
+fn standing(
+    last: Option<&persist::storage::Reached>,
+    follows: Option<&Option<Bootstrap>>,
+) -> String {
     match (last, follows) {
         (Some(last), _) if last.answered => "answered".to_string(),
-        (_, Some(true)) => "a standby following the primary".to_string(),
-        (Some(last), Some(false)) if !last.standby => {
+        (_, Some(Some(Bootstrap::Ready))) => "a standby following the primary".to_string(),
+        (_, Some(Some(copy))) => {
+            format!("a standby {}, no copy of the primary yet", copy.word())
+        }
+        (Some(last), Some(None)) if !last.standby => {
             format!("not following the primary; {}", last.said)
         }
-        (_, Some(false)) => "not following the primary".to_string(),
+        (_, Some(None)) => "not following the primary".to_string(),
         (None, None) => "not asked yet".to_string(),
         (Some(last), None) => last.said.clone(),
     }
@@ -371,7 +405,7 @@ mod tests {
             assert_eq!(
                 stands(false, false, bootstrap),
                 Health::Working,
-                "handed nothing yet: {bootstrap:?}"
+                "handed nothing yet, or a primary one copy short: {bootstrap:?}"
             );
         }
     }
@@ -390,20 +424,32 @@ mod tests {
         let primary = last(true, false, "answered");
         let standby = last(false, true, "a standby Storage node, epoch 6, ready");
         let refused = last(false, false, "connection refused");
+        let ready = Some(Some(Bootstrap::Ready));
+        let copying = Some(Some(Bootstrap::Copying));
+        let catching_up = Some(Some(Bootstrap::CatchingUp {
+            epoch: 6,
+            through: [9, 1, 1],
+        }));
         for (last, follows, said) in [
-            (Some(&primary), Some(false), "answered"),
+            (Some(&primary), Some(None), "answered"),
+            (Some(&standby), ready, "a standby following the primary"),
             (
                 Some(&standby),
-                Some(true),
-                "a standby following the primary",
+                copying,
+                "a standby copying, no copy of the primary yet",
             ),
-            (Some(&standby), Some(false), "not following the primary"),
+            (
+                None,
+                catching_up,
+                "a standby catching up, no copy of the primary yet",
+            ),
+            (Some(&standby), Some(None), "not following the primary"),
             (
                 Some(&refused),
-                Some(false),
+                Some(None),
                 "not following the primary; connection refused",
             ),
-            (None, Some(true), "a standby following the primary"),
+            (None, ready, "a standby following the primary"),
             (None, None, "not asked yet"),
             (
                 Some(&standby),
@@ -411,7 +457,11 @@ mod tests {
                 "a standby Storage node, epoch 6, ready",
             ),
         ] {
-            assert_eq!(standing(last, follows), said, "{last:?}, {follows:?}");
+            assert_eq!(
+                standing(last, follows.as_ref()),
+                said,
+                "{last:?}, {follows:?}"
+            );
         }
     }
 }

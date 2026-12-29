@@ -21,6 +21,10 @@ pub(crate) mod lent;
 /// held started.
 #[cfg(feature = "dynamic-loading")]
 pub mod lifecycle;
+/// The content traits of a loaded module: a unit that prepares, demotes,
+/// transforms or splits content (header section 15).
+#[cfg(feature = "dynamic-loading")]
+pub mod loaded_content;
 /// The contract trait of a loaded module (ADR-0057 clause 8 step 2).
 #[cfg(feature = "dynamic-loading")]
 pub mod loaded_contract;
@@ -32,6 +36,9 @@ pub mod loaded_module;
 /// language that exports the table (header section 14; ADR-0075).
 #[cfg(feature = "dynamic-loading")]
 pub mod loaded_promotion;
+/// A step unit's module, started once, and what a step entry opens of it.
+#[cfg(feature = "dynamic-loading")]
+pub mod loaded_step;
 /// The work process trait of a loaded module: a Work Process unit compiled
 /// from a design (ADR-0066, amendment 2026-10-22).
 #[cfg(feature = "dynamic-loading")]

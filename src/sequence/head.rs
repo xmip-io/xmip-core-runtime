@@ -58,7 +58,7 @@ pub fn may_go(
 }
 
 /// The same head check, retaining the second holder from a fresh read
-/// solely to schedule a local wait. A cached proof has no successor hint.
+/// solely to schedule a local wait, or the one a remembered head was read with.
 pub(crate) fn for_send(
     storage: &dyn XmipStorage,
     journey: &Journey,
@@ -138,7 +138,7 @@ pub(super) fn standing_with_next(
     member: u128,
 ) -> Result<(Stands, Option<u128>), String> {
     if let Some(proof) = headed().get(&(queue, member)) {
-        return Ok((proof, None));
+        return Ok(proof);
     }
     fresh(storage, queue, member)
 }
@@ -148,7 +148,7 @@ fn fresh(
     queue: u128,
     member: u128,
 ) -> Result<(Stands, Option<u128>), String> {
-    let read = read_with(storage, queue, 2)?;
+    let read = read_with(storage, queue, HEAD_AND_NEXT)?;
     Ok((read.stands(queue, member), read.second))
 }
 
@@ -162,6 +162,23 @@ pub struct HeadRead {
     holds: bool,
     at: Position,
     moving: Option<Durable>,
+}
+
+/// How many places are read of a sequence for the one heading it and the
+/// one behind it.
+pub(crate) const HEAD_AND_NEXT: u32 = 2;
+
+/// `heads`, those of the sequences `queues` as a hand-on left them, each
+/// remembered with its disk barrier: the one heading it now asks the Ledger
+/// nothing more, and knows who is behind it.
+pub(crate) fn remember(queues: &[u128], heads: Vec<persist::storage::Head>) {
+    for (queue, head) in queues.iter().zip(heads) {
+        let read = HeadRead::of(*queue, head);
+        if let Some(first) = read.first {
+            let heading = Observed::Heads(read.moving, read.second);
+            headed().remember((*queue, first), heading);
+        }
+    }
 }
 
 /// The head of the sequence `queue`, read from the Ledger.
@@ -203,6 +220,12 @@ impl HeadRead {
         self.at.at
     }
 
+    /// Its head as read, to wait on.
+    #[must_use]
+    pub const fn position(&self) -> Position {
+        self.at
+    }
+
     /// Who held its first place as read, where one did.
     #[must_use]
     pub const fn first(&self) -> Option<u128> {
@@ -227,7 +250,7 @@ impl HeadRead {
         };
         if self.first.is_some() || self.holds {
             let observed = match &standing {
-                Stands::Heads(moving) => Observed::Heads(moving.clone()),
+                Stands::Heads(moving) => Observed::Heads(moving.clone(), None),
                 Stands::Behind(at) => Observed::Behind {
                     at: Some(*at),
                     next_to: (self.second == Some(member))
@@ -287,7 +310,8 @@ pub fn stream_heads(storage: &dyn XmipStorage, journey: &Journey) -> Result<bool
 struct Headed(std::sync::Mutex<std::collections::HashMap<(u128, u128), Observed>>);
 
 enum Observed {
-    Heads(Option<Durable>),
+    // Who a hand-on left behind it, a one-use hint for a local wait.
+    Heads(Option<Durable>, Option<u128>),
     // Both are one-use wait hints, never authorization to proceed.
     Behind {
         at: Option<Position>,
@@ -299,9 +323,9 @@ enum Observed {
 const REMEMBERED: usize = 65_536;
 
 impl Headed {
-    fn get(&self, place: &(u128, u128)) -> Option<Stands> {
+    fn get(&self, place: &(u128, u128)) -> Option<(Stands, Option<u128>)> {
         let mut known = self.lock();
-        let Observed::Heads(moving) = known.get_mut(place)? else {
+        let Observed::Heads(moving, next) = known.get_mut(place)? else {
             return None;
         };
         let proof = match moving.as_ref().and_then(Durable::told) {
@@ -311,9 +335,9 @@ impl Headed {
             }
             Some(true) => {
                 *moving = None;
-                Some(Stands::Heads(None))
+                Some((Stands::Heads(None), next.take()))
             }
-            None => Some(Stands::Heads(moving.clone())),
+            None => Some((Stands::Heads(moving.clone()), next.take())),
         };
         drop(known);
         proof

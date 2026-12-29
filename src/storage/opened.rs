@@ -12,8 +12,9 @@ use persist::storage::{Embedded, StorageClient, StorageNode, StorageServer, Xmip
 use secret::{KekName, KeyStore};
 use xcore::lock::Locked;
 
-use super::archiving;
 use super::reached::Behind;
+use super::refusals;
+use super::turned;
 use super::{KEK, Planned, Reached};
 use crate::linked::Linked;
 use crate::running::Refusal;
@@ -63,9 +64,9 @@ impl Planned {
                 key_store,
                 keys,
                 serving,
-                retention,
+                archiving,
             } => {
-                let archived = archiving::archived(linked, retention);
+                let refusals = refusals::audited(linked);
                 let [runtime, administration, audit] = places.each_ref().map(|p| p.display());
                 let at = format!(
                     "runtime at {runtime}, administration at {administration}, audit at {audit}"
@@ -100,7 +101,14 @@ impl Planned {
                         )
                         .map_err(|problem| did_not_open(problem.to_string()))?;
                         node.configure_cadence(tuning.cadence());
-                        if let Some((window, archive)) = archived {
+                        if let Some(audit) = refusals {
+                            node.audit_refusals(audit);
+                        }
+                        turned::recorded(&node, linked.audit.as_ref(), &serving.scope);
+                        let storage = node.reaching();
+                        if let Some((window, archive)) =
+                            archiving.and_then(|asked| asked.opened(linked, &storage))
+                        {
                             node.archive_audit(window, archive);
                         }
                         if let Some(witness) = &serving.witness {
@@ -118,7 +126,7 @@ impl Planned {
                         server.limit(tuning.storage_listener());
                         node.start(timings.silence + timings.timeout)
                             .map_err(|problem| refused(problem.to_string()))?;
-                        (node.reaching(), Behind::Several(node), Some(server))
+                        (storage, Behind::Several(node), Some(server))
                     }
                     (serving, bound) => {
                         let [runtime, administration, audit] = engines;
@@ -127,15 +135,20 @@ impl Planned {
                                 .map_err(|problem| did_not_open(problem.to_string()))?;
                         opened.keep_unwaited(tuning.storage_unwaited);
                         opened.keep_written(tuning.storage_writer_kept);
-                        if let Some((window, archive)) = archived {
-                            opened.archive_audit(window, archive);
+                        if let Some(audit) = &refusals {
+                            opened.audit_refusals(audit);
                         }
                         let versions = *opened.versions();
-                        let opened = Arc::new(opened);
-                        let keeper = opened
+                        let embedded = Arc::new(opened);
+                        let opened = Arc::clone(&embedded) as Arc<dyn XmipStorage>;
+                        if let Some((window, archive)) =
+                            archiving.and_then(|asked| asked.opened(linked, &opened))
+                        {
+                            embedded.archive_audit(window, archive);
+                        }
+                        let keeper = embedded
                             .keep_audit_pages(tuning.chunk())
                             .map_err(|problem| refused(problem.to_string()))?;
-                        let opened: Arc<dyn XmipStorage> = opened;
                         let server = match (serving, bound) {
                             (Some(serving), Some(bound)) => {
                                 let server = StorageServer::start(

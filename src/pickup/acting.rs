@@ -1,12 +1,11 @@
 //! An operator's pause and resume of a Subscription (`super`): its standing
-//! written as its operator record before the act is said to be done, and
+//! written to its row before the act is said to be done, and
 //! audited; a resume picks up what it held, oldest first.
 
 use std::collections::BTreeMap;
 
 use action::{Act, SUBSCRIPTION};
 use observe::{PauseState, now_unix_nanos};
-use persist::storage::{AdministrationKind, AdministrationRecord};
 use xcore::lock::Locked;
 use xcore::told::told;
 use xcore::{ExecutionPhase, Severity};
@@ -41,6 +40,10 @@ impl Pickup {
                 self.node
             ));
         }
+        // An act is on what is kept, read back first where nothing was yet.
+        self.read_back().map_err(|why| {
+            format!("FAILED: Subscription '{name}' is as it was, its standing not read: {why}")
+        })?;
         // One act on this Subscription at a time, so its standing is written
         // in the order it changes; the node's own work takes only the state,
         // which is let go of while Xmip Storage is asked.
@@ -75,14 +78,9 @@ impl Pickup {
             },
             since_unix_nanos: now_unix_nanos(),
         };
-        let record = AdministrationRecord {
-            kind: AdministrationKind::Operator,
-            id: entry.queue,
-            body: standing.record(),
-            updated_unix_nanos: 0,
-        };
+        let record = standing.record(entry.queue, &self.node, name);
         drop(state);
-        if let Err(error) = self.storage.write_administration(&record) {
+        if let Err(error) = self.storage.write_subscription_state(&record) {
             self.failed("subscription.standing", &error.to_string());
             return Err(format!(
                 "FAILED: Subscription '{name}' is not {}: Xmip Storage did not take its \

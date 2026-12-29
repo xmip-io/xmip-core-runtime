@@ -278,8 +278,9 @@ pub(crate) fn arriving(
         return unreadable(gate, &kept).unwrap_or(Arrived::Refused { reason });
     }
 
-    if let Some(records) = gate.contracts.records() {
+    if let Some(debatching) = gate.contracts.debatching() {
         if let Some(pickup) = pickup
+            && let Some(records) = debatching.delimited()
             && debatch::streamed(runtime, gate, &message)
         {
             return debatch::through(
@@ -292,7 +293,7 @@ pub(crate) fn arriving(
                 source.as_ref(),
             );
         }
-        return debatch::receive(runtime, gate, records, &message, received_bytes, &facts);
+        return debatch::receive(runtime, gate, debatching, &message, received_bytes, &facts);
     }
     let message = match gate
         .contracts
@@ -839,7 +840,7 @@ settings={delimiter="<>",max_records=100,max_record_bytes=4}
             ..location()
         };
         gate.contracts = crate::receiving::Contracts::open(
-            &doc.receive_locations[0],
+            (&doc.receive_locations[0], configure::step::Steps::default()),
             app.receive_levels("party-x")
                 .map(|levels| (levels, configure::step::Steps::of_application(&app))),
             gate.lane,
@@ -1007,9 +1008,12 @@ settings={delimiter="<>",max_records=100,max_record_bytes=4}
         );
         let mut gate = location();
         gate.contracts = crate::receiving::Contracts::open(
-            &configure::parse_toml(CONTRACT_NODE)
-                .expect("node")
-                .receive_locations[0],
+            (
+                &configure::parse_toml(CONTRACT_NODE)
+                    .expect("node")
+                    .receive_locations[0],
+                configure::step::Steps::default(),
+            ),
             None,
             gate.lane,
             &crate::linked::Linked {
@@ -1081,7 +1085,7 @@ contract_settings = {{ reference = '{external}' }}
             .expect("application");
             let mut gate = location();
             gate.contracts = crate::receiving::Contracts::open(
-                &doc.receive_locations[0],
+                (&doc.receive_locations[0], configure::step::Steps::default()),
                 app.receive_levels("party-x")
                     .map(|levels| (levels, configure::step::Steps::of_application(&app))),
                 gate.lane,

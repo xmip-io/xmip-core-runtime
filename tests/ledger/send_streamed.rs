@@ -97,6 +97,7 @@ fn fan_out(
                 party: None,
             }],
             points: Vec::new(),
+            steps: Vec::new(),
         },
         tuning: quick(),
         node: node(),

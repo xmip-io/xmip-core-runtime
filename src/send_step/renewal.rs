@@ -29,7 +29,6 @@ use xcore::clock::{between, nanos};
 
 use super::figures::at;
 use super::{Departure, SendStep};
-use crate::sequence::TakenUp;
 
 /// Where a claim this node owns stands, each moment a reading of the
 /// step's Clock (ADR-0068, amendment 2026-11-15).
@@ -228,7 +227,7 @@ impl SendStep {
         let owned = state.let_go((id, departure.queue), self.letting_go(), false);
         state.freed();
         drop(state);
-        self.let_go_kept(departure.queue, owned.as_ref(), TakenUp::Gone);
+        self.let_go_kept(departure.queue, owned.as_ref());
         self.wake.notify_all();
         if !said {
             self.failed(&format!(

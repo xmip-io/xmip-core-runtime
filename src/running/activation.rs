@@ -146,11 +146,29 @@ impl Running {
             storage,
             (row, self.storage.placing(), floor),
             timings,
-            self.send.preference.clone(),
+            (self.send.preference.clone(), self.opening()),
         ) {
             Ok(joined) => self.membership = Some(joined),
             Err(problem) => self.tally.fail(&self.node, problem),
         }
+    }
+
+    /// What is left to read of Xmip Storage where its own Storage node
+    /// started before the others and had no primary: what an operator paused,
+    /// once it has one, everything held until then.
+    fn opening(&self) -> Option<membership::Opening> {
+        if !self.pause.is_unread() {
+            return None;
+        }
+        let pause = Arc::clone(&self.pause);
+        let primary = self.storage.awaiting();
+        Some(Box::new(move |waiter| {
+            if primary(waiter) {
+                pause.read_back()
+            } else {
+                Err("its own Storage node has no primary".to_string())
+            }
+        }))
     }
 
     /// What the node runs, and what of its candidate was refused: none

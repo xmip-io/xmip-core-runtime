@@ -6,12 +6,14 @@
 
 mod located;
 mod operator;
+mod validated;
+
+use validated::validated;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use configure::{XmipApplication, XmipConfigurationDocument};
 use transport::{Guard, Pinned};
 use xcore::{Clock, SystemClock};
 
@@ -20,8 +22,8 @@ use super::serving::Served;
 use super::{Refusal, Running, certificate_standing, origin, publication};
 use crate::budget::{Ceiling, NodeBudget};
 use crate::configured_subscription::ConfiguredSubscription;
-use crate::execution_tree::{ExecutionTree, build_execution_tree};
-use crate::host::{self, HostService};
+use crate::execution_tree::ExecutionTree;
+use crate::host::HostService;
 use crate::linked::Linked;
 use crate::outcome::Tally;
 use crate::parties::Parties;
@@ -29,7 +31,7 @@ use crate::receiving::{ReceiveGate, Receiving};
 use crate::send_step::SendStep;
 use crate::sending::{SendGuards, Sends};
 use crate::service::StartupPhase;
-use crate::startup::{Checked, check, load, open, start_host_services};
+use crate::startup::{load, open};
 use crate::stopping::Stopping;
 use crate::storage::Reached;
 use crate::work_step::WorkStep;
@@ -70,12 +72,17 @@ impl Running {
             .map_err(|unread| Refusal::at(StartupPhase::ReadConfiguration, vec![unread.reason]))?;
         let data = document.service.data_directory(Path::new(path));
         let provision = document.provision.clone();
+        // The calls the node's own lists declare, which its Locations'
+        // bindings attach once its modules are open.
+        let own = configure::step::Steps::of_node(&document)
+            .lists
+            .map(<[configure::step::StepEntry]>::to_vec);
         let nodes = document.service.cluster_nodes();
         let base = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
         let certificates = certificate_standing::CertificateStanding::configured(&document, base);
         let operate = document.operate.clone();
         let proxy = document.proxy.clone();
-        let own = crate::presenting::OwnCertificate::configured(operate.as_ref(), base);
+        let certificate = crate::presenting::OwnCertificate::configured(operate.as_ref(), base);
         let bound = configure::binding::bound_nodes(&document.applications);
         let bindings = document.applications.clone();
         let priorities = document.execution_priorities.clone();
@@ -93,7 +100,7 @@ impl Running {
             .map_err(|problems| Refusal::at(StartupPhase::ValidateStartup, problems))?;
         let Validated {
             tree,
-            gates,
+            mut gates,
             gathering,
             parties,
             guards,
@@ -109,6 +116,19 @@ impl Running {
                     .map_err(|problems| Refusal::at(StartupPhase::LoadModules, problems))?;
             }
         }
+        // Every call a Port or Location attaches, opened before anything is
+        // received or sent.
+        let units = crate::receiving::Units {
+            linked: &linked,
+            #[cfg(feature = "dynamic-loading")]
+            libraries: Some(&libraries),
+        };
+        let calls = configure::step::Steps {
+            lists: own.each_ref().map(Vec::as_slice),
+        };
+        let send_steps =
+            crate::startup::steps::opened(&tree, &mut gates, (&applications, calls), units)
+                .map_err(|problems| Refusal::at(StartupPhase::ValidateStartup, problems))?;
         let capabilities = load(&tree, &linked, &gathering, base)
             .map_err(|problems| Refusal::at(StartupPhase::RegisterCapabilities, problems))?;
 
@@ -130,7 +150,9 @@ impl Running {
         // transport carry the one (ADR-0024, amendment 2026-11-22).
         let process = crate::membership::process();
         let handed = (gates, (guards, process), guard, data.as_path());
-        let (receiving, sends) = opened(&tree, &linked, handed, (&storage, own), &clock)?;
+        let (receiving, mut sends) =
+            opened(&tree, &linked, handed, (&storage, certificate), &clock)?;
+        sends.steps = send_steps;
         let scope = publication::location(&tree.service.cluster_name, &tree.service.node_name);
         let deployment = super::deployment::started(&scope, &tree, &bindings);
         let configured = routes(&receiving, &tree).then(|| {
@@ -140,11 +162,12 @@ impl Running {
                 .collect()
         });
         let ceiling = Ceiling::node(&tree.tuning);
-        let pickup = picked_up(&scope, configured, (&storage, &linked), (&clock, ceiling))?;
+        let pickup = picked_up(&scope, configured, (&storage, &linked), (&clock, ceiling));
         accepted_only(&mut linked, &receiving);
         let locations = locations(&receiving, &sends, &tree);
         let delivered = delivered(&sends);
         let not_started = tree.not_started();
+        let contacts = tree.contacts();
         let running = cfg_select! {
             feature = "dynamic-loading" => {
                 crate::work_step::opened(
@@ -180,7 +203,7 @@ impl Running {
         let pause = paused(
             &scope,
             (&receiving, &sends, &tree),
-            (&send, &work),
+            (&send, &work, &pickup),
             (&storage, &linked),
         )?;
         let received = receiving.iter().map(|one| one.configured.name.as_str());
@@ -218,6 +241,7 @@ impl Running {
             locations,
             delivered,
             not_started,
+            contacts,
             stopping: Arc::new(Stopping::default()),
             served: Some(served),
             serving: None,
@@ -252,69 +276,6 @@ impl Running {
     }
 }
 
-/// Phases 2 to 5: what the node starts, bound; every gate, filter and
-/// compiled call checked against what the program linked; the Parties lent
-/// to this process while it serves (the operate library's `ffi::event`), and its connects' SYN
-/// retransmission (`net::retransmit_by`); the receive policies set
-/// up from the Locations it starts, before the capabilities are registered;
-/// and the Host Services its Modules need, started.
-fn validated(
-    document: XmipConfigurationDocument,
-    applications: &[XmipApplication],
-    linked: &mut Linked,
-) -> Result<Validated, Refusal> {
-    let declared = linked.declarations();
-    // Refuse attachments outside the supported receive path before binding.
-    let unrun = configure::step::unrun(&document, applications);
-    if !unrun.is_empty() {
-        return Err(Refusal::at(StartupPhase::ValidateStartup, unrun));
-    }
-    let (tree, _) = build_execution_tree(document, applications, &declared)
-        .map_err(|report| Refusal::at(StartupPhase::ValidateStartup, report.errors))?;
-    let Checked {
-        gates,
-        gathering,
-        parties,
-        guards,
-    } = check(&tree, linked, applications)
-        .map_err(|problems| Refusal::at(StartupPhase::ValidateStartup, problems))?;
-    // Lent to this process while the node serves: a program in it is
-    // resolved through them, never by a Party it names (the operate library's
-    // `ffi::event`).
-    let parties = Arc::new(parties);
-    Parties::serve(&parties);
-    // Lent the same way: every TCP connect the process makes from here on,
-    // Xmip Storage's first, sends a SYN nobody answered again as the node's
-    // `[tuning]` says, and a refusal is answered at once (`net::connect`).
-    net::retransmit_by(tree.tuning.retransmission());
-    let started = crate::linked::Started {
-        receive: &gates,
-        send: &tree.send_locations_to_start,
-    };
-    let set_up: Vec<_> = linked
-        .location_policies
-        .iter()
-        .map(|policy| policy(started))
-        .collect();
-    linked.policies.extend(set_up);
-    let manifests: Vec<_> = tree
-        .modules_to_start
-        .iter()
-        .map(|module| module.manifest.clone())
-        .collect();
-    let mut host_services = host::plan(&manifests);
-    start_host_services(&mut host_services)
-        .map_err(|problems| Refusal::at(StartupPhase::StartHostServices, problems))?;
-    Ok(Validated {
-        tree,
-        gates,
-        gathering,
-        parties,
-        guards,
-        host_services,
-    })
-}
-
 /// Phase 9's Locations: each Location's transport built once, on the start
 /// `guards` carries with the Send Ports' guards, its handshake read under
 /// its own bound, `[tuning] receive_handshake`, apart from each Location's
@@ -334,6 +295,7 @@ fn opened(
     let sharing = storage.location_sharing();
     let secrets = persist::storage::StoredSecrets(Arc::clone(storage.storage()));
     let held = crate::presenting::Held::new(Arc::new(secrets), own);
+    linked.secrets.get_or_init(|| Arc::clone(&held.secrets));
     open(
         tree,
         linked,

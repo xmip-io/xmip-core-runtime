@@ -406,3 +406,12 @@ name = "approval_unit"
 path = "examples/approval_unit.rs"
 crate-type = ["cdylib"]
 required-features = ["dynamic-loading"]
+
+# A Promote unit as a node loads it, written over `abi::export_unit!`. Built
+# by cargo test, which starts a node whose Receive Location promotes by it
+# (`tests/running/send_steps.rs`).
+[[example]]
+name = "order_number"
+path = "examples/order_number.rs"
+crate-type = ["cdylib"]
+required-features = ["dynamic-loading"]

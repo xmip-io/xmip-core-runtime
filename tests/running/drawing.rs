@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use file::temporary::Folder;
 use net::fixture::unheld;
 use node::{Capability, NodeRole};
-use observe::Relation;
 use observe::topology::link_id;
 use observe::topology::window::Window;
+use observe::{Figure, Kind, Relation};
 use tcp::TcpTransport;
 use xmip_core_runtime::fixture::started;
 use xmip_core_runtime::running::Running;
@@ -132,6 +132,34 @@ fn published(running: &Running) -> (Capability, String) {
 /// that starts no Receive Location and runs no Work Process publishes no
 /// Subscription, though its slice carries one; and it declares what its
 /// slice declares, sending, never what it serves (amendment 2026-11-25).
+/// What a node counts opens as it starts its counters and stays there over
+/// every publication, so a figure sent on as a cumulative sum counts from
+/// one start; a level is of the moment it was read.
+#[test]
+fn a_running_node_s_counts_open_at_one_start_over_every_publication() {
+    let (receive, far) = (unheld().to_string(), unheld().to_string());
+    let folder = Folder::new("runtime-running-counted");
+    let path = written(&folder, &node(&receive, &far));
+    let running = started(path_text(&path), || linked(&path)).expect("the node starts");
+
+    let snapshots = [running.snapshot(), running.snapshot()];
+    let mut opened = Vec::new();
+    for count in snapshots.iter().flat_map(observe::Snapshot::all_counts) {
+        match Figure::of(count.counted).kind {
+            Kind::Window => opened.push(count.window_start_unix_nanos),
+            Kind::Gauge => assert_eq!(
+                count.window_start_unix_nanos, count.window_end_unix_nanos,
+                "{count:?}"
+            ),
+        }
+    }
+    opened.dedup();
+    assert_eq!(opened.len(), 1, "one start: {opened:?}");
+    let ended = snapshots[1].all_counts().next().expect("counted");
+    assert!(opened[0] < ended.window_end_unix_nanos, "{opened:?}");
+    running.stop();
+}
+
 #[test]
 fn a_node_that_starts_no_receive_location_declares_no_processing_and_publishes_no_subscription() {
     let receive = unheld().to_string();

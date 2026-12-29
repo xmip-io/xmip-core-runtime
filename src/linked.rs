@@ -13,7 +13,10 @@
 //! `[[modules]]`, and the node opens it through the C ABI (ADR-0057); this is
 //! the other way a Module is in a process.
 
+mod named;
 mod technology;
+
+pub use named::{LinkedArchive, LinkedEngine, LinkedKeyStore};
 
 use std::path::Path;
 use std::sync::Arc;
@@ -28,7 +31,7 @@ use persist::storage::XmipStorage;
 use persist::{Engine, PersistError};
 use route::Source;
 use secret::KeyStore;
-use transport::{Guard, NodeStart, Pinned, Presenting, Sharing, Transport};
+use transport::{Form, Frame, Guard, NodeStart, Pinned, Presenting, Sharing, Transport};
 
 use crate::receiving::ReceiveGate;
 use xaudit::program_audit::ProgramAudit;
@@ -70,100 +73,17 @@ pub const PINNED: &str = "pinned-keys";
 /// file for `SQLite`.
 pub type OpenEngine = fn(&Path) -> Result<Box<dyn Engine>, PersistError>;
 
-/// An engine linked into the program, by its module name: the runtime
-/// database's, `xmip-core-persist-rocksdb` (`configure::store::ENGINE`),
-/// or the administration database's, `xmip-core-persist-sqlite`
-/// (`crate::storage::ADMINISTRATION`) — the two engines of an embedded
-/// Storage node (ADR-0015, amendment 2026-10-01).
-#[derive(Debug)]
-pub struct LinkedEngine {
-    technology: &'static str,
-    open: OpenEngine,
-}
-
-impl LinkedEngine {
-    /// The engine called `technology`, opened by `open`.
-    #[must_use]
-    pub const fn new(technology: &'static str, open: OpenEngine) -> Self {
-        Self { technology, open }
-    }
-
-    /// Its module name.
-    #[must_use]
-    pub const fn technology(&self) -> &'static str {
-        self.technology
-    }
-
-    /// Open it at `place`.
-    ///
-    /// # Errors
-    /// The engine's refusal: the place cannot be opened, or another
-    /// process holds it.
-    pub fn open(&self, place: &Path) -> Result<Box<dyn Engine>, PersistError> {
-        (self.open)(place)
-    }
-}
-
 /// How a key store is built over the place it keeps its keys.
 pub type OpenKeyStore = fn(&Path) -> Box<dyn KeyStore>;
 
-/// A key store linked into the program (`xmip-core-secret`'s technologies),
-/// by the module name a node's `[store]` names it by.
-#[derive(Debug)]
-pub struct LinkedKeyStore {
-    technology: &'static str,
-    open: OpenKeyStore,
-}
+/// How a program opens an archive of a technology at its place, presenting
+/// the identity handed it, where one is.
+pub type OpenArchive = fn(&Path, Option<Presenting>) -> Box<dyn archive::ArchiveStore>;
 
-impl LinkedKeyStore {
-    /// The key store called `technology`, built by `open`.
-    #[must_use]
-    pub const fn new(technology: &'static str, open: OpenKeyStore) -> Self {
-        Self { technology, open }
-    }
-
-    /// Its module name.
-    #[must_use]
-    pub const fn technology(&self) -> &'static str {
-        self.technology
-    }
-
-    /// Build it over `keys`.
-    #[must_use]
-    pub fn open(&self, keys: &Path) -> Box<dyn KeyStore> {
-        (self.open)(keys)
-    }
-}
-
-/// How a program opens an archive of a technology at its place.
-pub type OpenArchive = fn(&Path) -> Box<dyn archive::ArchiveStore>;
-
-/// An archive technology a program carries, which a Storage node's
-/// `[retention]` names (ADR-0040, amendment 2026-12-28).
-#[derive(Debug)]
-pub struct LinkedArchive {
-    technology: &'static str,
-    open: OpenArchive,
-}
-
-impl LinkedArchive {
-    #[must_use]
-    pub const fn new(technology: &'static str, open: OpenArchive) -> Self {
-        Self { technology, open }
-    }
-
-    /// Its module name.
-    #[must_use]
-    pub const fn technology(&self) -> &'static str {
-        self.technology
-    }
-
-    /// The archive at `place`.
-    #[must_use]
-    pub fn open(&self, place: &Path) -> Box<dyn archive::ArchiveStore> {
-        (self.open)(place)
-    }
-}
+/// Where an archive technology carries an identity: the frames a Party's
+/// goes out in, and the forms the archive's own secret does, as it is where
+/// there are none.
+pub type Carried = (&'static [Frame], &'static [Form]);
 
 /// The Locations a node starts, as a policy set up from them reads them:
 /// each Receive Location as its gate declares it
@@ -201,11 +121,24 @@ pub struct Linked {
     /// Path units compiled by the program with its selected path languages.
     pub promotion: Option<&'static node::unit::Unit<promote::Promotion>>,
     pub demotion: Option<&'static node::unit::Unit<demote::PayloadDemotion>>,
+    /// Xmip's own prepare units that hold a technology the program chose,
+    /// beside those `prepare` opens itself.
+    pub prepares: &'static [&'static prepare::PrepareUnit],
+    /// Xmip's own transform units that hold a technology the program chose,
+    /// beside those `transform` opens itself.
+    pub transforms: &'static [&'static transform::TransformUnit],
     pub transports: Vec<LinkedTransport>,
     /// Route technologies, each the source a filter's prefix names
     /// (ADR-0046).
     pub sources: Vec<Box<dyn Source>>,
     pub authenticators: Vec<Box<dyn Authenticator>>,
+    /// The mechanisms a Party is proven under by a secret it shares, set up
+    /// from `[[parties]]` and added to [`Linked::authenticators`] as the
+    /// node starts.
+    pub shared: Vec<crate::party_secret::Shared>,
+    /// The secrets those are held to, where the node has reached its
+    /// Storage.
+    pub secrets: crate::party_secret::Reached,
     /// The outward side of each mechanism the program links, its module's:
     /// what a Location presents an identity by (`authenticate::present`;
     /// ADR-0019 clause 3 and ADR-0068, amendments 2026-12-04).

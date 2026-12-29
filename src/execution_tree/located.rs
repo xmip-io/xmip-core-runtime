@@ -1,6 +1,7 @@
 //! Where a Location the tree knows is published beneath its node, by kind
 //! and name, the Port it belongs to, and which it knows and does not start.
 
+use configure::contact::Contact;
 use configure::{BoundReceivePort, DesignedReceiveLocation, DesignedSendPort};
 use node::Stage;
 use node::artifact::{self, ArtifactKind};
@@ -25,6 +26,26 @@ impl ExecutionTree {
             .chain(send)
             .map(|(stage, name)| self.scoped(stage, name))
             .collect()
+    }
+
+    /// Whom to ask about each Receive Location the node starts and each Send
+    /// Port of its Applications, in words, by where it is published beneath
+    /// its node: its own `contact`, else its Party's (`configure::contact`).
+    #[must_use]
+    pub fn contacts(&self) -> Vec<(String, String)> {
+        let receive = self.receive_locations_to_start.iter().filter_map(|at| {
+            let own = self.receive_contacts.iter().find(|(of, _)| *of == at.name);
+            let own = own.map(|(_, whom)| whom.as_str());
+            let asked = Contact::of(own, at.source_party(), &self.parties)?;
+            Some((self.scoped(Stage::Receive, &at.name), asked.said()))
+        });
+        let send = self.designed_send_ports.iter().filter_map(|port| {
+            let own = port.contact.as_deref();
+            let asked = Contact::of(own, port.party.as_deref(), &self.parties)?;
+            let at = artifact::relative(ArtifactKind::SendPort, &port.name);
+            Some((at, asked.said()))
+        });
+        receive.chain(send).collect()
     }
 
     /// Where the Location `name` of `stage` is published beneath its node,

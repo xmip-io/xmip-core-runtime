@@ -91,7 +91,7 @@
 //! **A Send Port naming a Correlation keeps its order** per key, and a
 //! Message of a Stream that holds its Receive Location's sequence waits for
 //! it: a Message that does not head its sequences is passed, its claim given
-//! back, and taken up once what it waits on moves (`behind`); one that
+//! back, and handed over once what it waits on moves (`crate::sequence::Heads`); one that
 //! failed blocks its sequence, or is set aside, as its set's `on_failure`
 //! says (`crate::sequence`; `runtime-model.md` section 3, *A claim is not
 //! ordering*).
@@ -138,7 +138,7 @@ use crate::tuning::Tuning;
 
 mod admission;
 mod asking;
-mod behind;
+
 mod beside;
 mod claimed;
 mod departure;

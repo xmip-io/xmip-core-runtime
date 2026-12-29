@@ -18,7 +18,7 @@ use xcore::{MessageId, Outcomes, SectionId, StreamId};
 use crate::ledger::{Chunks, Kept};
 use crate::message_path::Runtime;
 use crate::outcome::{Arrived, Refused};
-use crate::receiving::ReceiveGate;
+use crate::receiving::{Debatching, ReceiveGate};
 use crate::split::{self, Record, Records, Split};
 
 /// Temporary ownership ends in the same writer stage that publishes the batch.
@@ -314,19 +314,19 @@ fn fresh(runtime: &Runtime<'_>, message: &Message, stage: &Staged) -> Result<Mes
 pub(super) fn receive(
     runtime: &Runtime<'_>,
     gate: &ReceiveGate,
-    records: &Records,
+    debatching: &Debatching,
     parent: &Message,
     received_bytes: u64,
     facts: &IdentityFacts,
 ) -> Arrived {
     let mut stage = Staged::new(runtime, parent);
-    let mut splitter = records.bounded(gate.ceiling.bytes()).splitter();
+    let mut splitter = debatching.splitter(gate.ceiling);
     let mut messages = Vec::new();
     let failure = match stage.checked(
         runtime,
         Some(gate),
         parent,
-        &mut splitter,
+        splitter.as_mut(),
         None,
         |message, _| {
             messages.push(message);

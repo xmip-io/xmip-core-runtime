@@ -214,7 +214,7 @@ pub(crate) fn plan(
         let now = publisher.clock.unix_timestamp_nanos();
         let at = (pickup.node(), location, now);
         // A Replay opens its Journeys holding no place of the Stream's.
-        let kept = crate::sequence::Kept::write(None, &body());
+        let kept = crate::sequence::Kept::write(std::iter::empty(), &body());
         let entry = dead_message::entry(at, held, routing, unmatched, kept);
         (
             Holding::default(),
@@ -223,16 +223,19 @@ pub(crate) fn plan(
             Some(entry),
         )
     } else {
-        // Beside each, the Stream's places: what a step reads its queue by
+        // Beside each, the places it holds: what a step reads its queue by
         // (`crate::sequence::Kept`).
-        let kept = crate::sequence::Kept::write(Some(&received), &body());
+        let identity = body();
+        let streamed = crate::sequence::streamed(Some(&received));
         let holding = pickup
-            .holding(&opened, || kept.clone())
+            .holding(&opened, || {
+                crate::sequence::Kept::write(streamed, &identity)
+            })
             .measured(message.length());
         let departing = holding.departing(&opened);
         let lined = (publisher.send).line_up(publisher.sends, &departing, publisher.ids);
         let mut waiting = holding.holds().to_vec();
-        waiting.extend(lined.holds(kept));
+        waiting.extend(lined.holds(&departing, &identity));
         waiting.extend(places);
         (holding, lined, waiting, None)
     };

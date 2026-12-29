@@ -94,6 +94,9 @@ struct Lane {
     waiting: VecDeque<Queued>,
     cut: Option<u64>,
     taken: usize,
+    /// Where its head stood as its queue was last read on from the cut and
+    /// no room was left to keep more: read on again once the head moves.
+    sought: Option<u64>,
 }
 
 impl Lane {
@@ -181,6 +184,16 @@ impl Heads {
         true
     }
 
+    /// Where the head of `queue` stood as read, where it was named to wait
+    /// on and no move of it was told since.
+    #[must_use]
+    pub fn waits_at(&self, queue: u128) -> Option<Position> {
+        match &self.lanes.get(&queue)?.head {
+            Seen::Read(read, true) => Some(read.position()),
+            _ => None,
+        }
+    }
+
     /// The head of `queue` stands at `at` now, as the watch says: read again
     /// once asked where it was read before it got there, else nothing, its
     /// move told already. Whether it keeps anything of it.
@@ -224,6 +237,24 @@ impl Heads {
         }
     }
 
+    /// `queued`, its pass ended behind a head it asked under its claim, kept
+    /// by every place it holds now — those of its Send Port, its Send
+    /// Locations and its Group, taken late, among them — so it is handed
+    /// over as that head moves, never claimed to be found behind again.
+    /// `taken` is it as taken up from here, where it was.
+    pub fn behind(&mut self, taken: Option<&Queued>, queued: &Queued) {
+        if let Some(taken) = taken {
+            self.ended(taken, TakenUp::Gone);
+        }
+        if self.known.contains(&queued.journey) {
+            return;
+        }
+        self.keep(queued, None);
+        for (queue, _) in &queued.places {
+            self.moved(*queue);
+        }
+    }
+
     /// Whether the Message of `journey` is kept behind a head here, or taken
     /// up from here and not ended.
     #[must_use]
@@ -241,7 +272,7 @@ impl Heads {
             let cut = lane.cut?;
             let stopped = lane.waiting.is_empty()
                 || (lane.taken == 0
-                    && matches!(lane.head, Seen::Read(..))
+                    && matches!(&lane.head, Seen::Read(read, _) if lane.sought != Some(read.at()))
                     && !lane.waiting.iter().any(|kept| {
                         kept.places
                             .iter()
@@ -290,6 +321,10 @@ impl Heads {
         };
         if let Some(lane) = self.lanes.get_mut(&queue) {
             lane.cut = cut_at;
+            lane.sought = match &lane.head {
+                Seen::Read(read, _) if lane.waiting.len() >= KEPT => Some(read.at()),
+                _ => None,
+            };
         }
         self.check.push(queue);
     }
@@ -298,6 +333,12 @@ impl Heads {
     #[must_use]
     pub const fn kept(&self) -> usize {
         self.kept
+    }
+
+    /// Whether a sequence holds more Messages than it keeps.
+    #[must_use]
+    pub fn cut(&self) -> bool {
+        self.lanes.values().any(|lane| lane.cut.is_some())
     }
 
     /// `queued` kept behind its head in each sequence it holds a place in —

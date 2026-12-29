@@ -64,6 +64,7 @@ fn failing_over(first: FarEnd, second: FarEnd) -> Sender {
             ports,
             groups: Vec::new(),
             points: Vec::new(),
+            steps: Vec::new(),
         },
         tuning: quick(),
         node: node(),

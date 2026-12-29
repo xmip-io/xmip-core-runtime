@@ -45,6 +45,14 @@ pub fn dispatch<'scope, 'env>(
     pickup: &'env Pickup,
 ) {
     let step = runtime.work;
+    if let Some(tell) = pickup.answered() {
+        // The watch that runs here: the Send step's where no Work Process does.
+        if step.running.is_empty() {
+            runtime.send.watched(tell);
+        } else {
+            step.watch.tells(tell);
+        }
+    }
     if step.running.is_empty() {
         return;
     }

@@ -15,9 +15,13 @@
 //! once however many flows are taken from it, and stopped once, when the last
 //! is let go.
 
-use std::path::{Path, PathBuf};
+mod located;
 
-use abi::ModuleEntrypoint;
+pub use located::{library, located};
+
+#[cfg(feature = "dynamic-loading")]
+use std::path::Path;
+
 use configure::{ModuleConfiguration, WorkProcessConfiguration};
 
 /// What a Module's manifest claims it serves, as the trait `descriptor.module`
@@ -76,6 +80,45 @@ pub struct Libraries {
         String,
         std::sync::Arc<crate::ffi::loaded_work_process::UnitModule>,
     )>,
+    /// The step units opened, each by its module and what the manifest
+    /// declares of it: started once, and stopped when the last step opened
+    /// from it is let go.
+    steps: Vec<(
+        String,
+        abi::ModuleUnit,
+        std::sync::Arc<crate::ffi::loaded_step::StepModule>,
+    )>,
+}
+
+/// What a step is opened from: its unit's module, and what it gives.
+#[cfg(feature = "dynamic-loading")]
+type Called = (
+    std::sync::Arc<crate::ffi::loaded_step::StepModule>,
+    Vec<(String, xcore::settings::Given)>,
+);
+
+/// What the manifest of `module` declares of the unit `loaded` is, its
+/// descriptor's standard naming it: a library holds one unit.
+#[cfg(feature = "dynamic-loading")]
+fn declared<'a>(
+    module: &'a ModuleConfiguration,
+    loaded: &crate::ffi::loaded_module::LoadedModule,
+    capability: abi::UnitCapability,
+) -> Result<&'a abi::ModuleUnit, String> {
+    let unit = &loaded.descriptor().standard;
+    module
+        .manifest
+        .units
+        .iter()
+        .find(|declared| &declared.name == unit && declared.capability == capability)
+        .ok_or_else(|| {
+            format!(
+                "the module '{}' holds the unit '{unit}', which its manifest does not \
+                 declare as a {} unit",
+                module.name,
+                capability.word()
+            )
+        })
 }
 
 #[cfg(feature = "dynamic-loading")]
@@ -85,6 +128,11 @@ impl std::fmt::Debug for Libraries {
             .flows
             .iter()
             .map(|(module, unit, _)| (module.as_str(), unit.as_str()))
+            .chain(
+                self.steps
+                    .iter()
+                    .map(|(module, unit, _)| (module.as_str(), unit.name.as_str())),
+            )
             .collect();
         f.debug_struct("Libraries")
             .field("opened", &self.opened.len())
@@ -154,6 +202,7 @@ impl Libraries {
     ) -> Result<(), String> {
         use crate::ffi::lifecycle::Started;
         use crate::ffi::loaded_contract::{self, CONTRACT};
+        use crate::ffi::loaded_step::{self, STEPS, StepModule};
         use crate::ffi::loaded_work_process::{self, UnitModule, WORK_PROCESS};
 
         let named = |why: String| format!("the module '{}': {why}", module.name);
@@ -161,20 +210,8 @@ impl Libraries {
             // A Work Process unit: opened once, its flow taken by every
             // Work Process naming one of its units (`crate::work_step`).
             let loaded = create(module, &loaded_work_process::expectation())?;
-            // A unit's library holds one unit, its descriptor's standard
-            // naming it (`process::export`), and the manifest declares it
-            // (`abi::ModuleUnit`).
-            let unit = loaded.descriptor().standard.clone();
-            let declared = module.manifest.units.iter().any(|declared| {
-                declared.name == unit && declared.capability == abi::UnitCapability::WorkProcess
-            });
-            if !declared {
-                return Err(format!(
-                    "the module '{}' holds the unit '{unit}', which its manifest does not \
-                     declare as a {WORK_PROCESS} unit",
-                    module.name
-                ));
-            }
+            let unit = declared(module, &loaded, abi::UnitCapability::WorkProcess)?;
+            let unit = unit.name.clone();
             let started = UnitModule::started(loaded).map_err(named)?;
             self.flows.push((module.name.clone(), unit, started));
             return Ok(());
@@ -185,10 +222,21 @@ impl Libraries {
             .iter()
             .map(|claim| claimed_trait(&claim.capability))
             .collect();
+        let step = STEPS
+            .into_iter()
+            .find(|capability| traits == [capability.word()]);
+        if let Some(capability) = step {
+            let loaded = create(module, &loaded_step::expectation(capability))?;
+            let unit = declared(module, &loaded, capability)?.clone();
+            let started = StepModule::started(loaded).map_err(named)?;
+            self.steps.push((module.name.clone(), unit, started));
+            return Ok(());
+        }
         if traits != [CONTRACT] {
+            let steps = STEPS.map(abi::UnitCapability::word).join("', '");
             return Err(format!(
-                "the module '{}' claims {traits:?}; this runtime drives the '{CONTRACT}' and \
-                 '{WORK_PROCESS}' tables of a loaded module and no other yet",
+                "the module '{}' claims {traits:?}; this runtime drives one table of a loaded \
+                 module, '{CONTRACT}', '{WORK_PROCESS}', '{steps}'",
                 module.name
             ));
         }
@@ -204,6 +252,55 @@ impl Libraries {
             .iter()
             .map(crate::ffi::lifecycle::Started::module)
             .chain(units)
+            .chain(self.steps.iter().map(|(_, _, unit)| unit.module()))
+    }
+
+    /// The unit the step entry `entry` calls as `capability` at `stage`,
+    /// where it was opened, and what the entry gives it, every default its
+    /// declaration states filled in.
+    ///
+    /// # Errors
+    /// No such unit was opened, it does not run at `stage`, or its
+    /// declaration refuses a setting.
+    pub(crate) fn step(
+        &self,
+        entry: &configure::step::StepEntry,
+        capability: abi::UnitCapability,
+        stage: node::Stage,
+    ) -> Result<Called, String> {
+        let (name, unit, module) = self
+            .steps
+            .iter()
+            .find(|(module, unit, _)| {
+                *module == entry.module && unit.name == entry.unit && unit.capability == capability
+            })
+            .ok_or_else(|| {
+                format!(
+                    "no module '{}' opened holds the {} unit '{}'",
+                    entry.module,
+                    capability.word(),
+                    entry.unit
+                )
+            })?;
+        if !unit.stages.iter().any(|word| word == stage.name()) {
+            return Err(format!(
+                "the unit '{}' does not run at {}",
+                unit.name,
+                stage.name()
+            ));
+        }
+        let mut given = entry.settings.given();
+        configure::modules::declared(name, unit)?
+            .read(xcore::settings::Applies::Both, &given)
+            .map_err(|refused| refused.to_string())?;
+        for setting in &unit.settings {
+            if let Some(default) = &setting.default
+                && given.iter().all(|(name, _)| *name != setting.name)
+            {
+                given.push((setting.name.clone(), filled(default)));
+            }
+        }
+        Ok((std::sync::Arc::clone(module), given))
     }
 
     /// The flow of the unit `unit` of the module `module`, where it was
@@ -226,69 +323,15 @@ impl Libraries {
     }
 }
 
-/// Where a started Module's library is on this machine: its `library_path`
-/// read against `base`, the folder the node's configuration is in, as every
-/// other path a node's configuration names is — never against the working
-/// directory the service happens to run in; a path written absolute as
-/// written. A path whose last part names the module, not a file, is the
-/// library this platform names for it: naming is the platform's
-/// convention, and the host applies it rather than the module author
-/// (`xmip_module.h` section 1), so one configuration names a module's
-/// library on every system.
-///
-/// # Errors
-/// As [`library`].
-pub fn located(module: &ModuleConfiguration, base: &Path) -> Result<PathBuf, String> {
-    library(module).map(|path| base.join(platform_named(Path::new(path))))
-}
+/// A setting's declared default, as an entry would give it.
+#[cfg(feature = "dynamic-loading")]
+fn filled(default: &abi::UnitDefault) -> xcore::settings::Given {
+    use xcore::settings::Given;
 
-/// `path` with its last part named as this platform names a module's
-/// library, where that part names a module: one written with a library's
-/// suffix, `.dll`, `.so` (a versioned `.so.` too) or `.dylib`, is a file,
-/// as written.
-fn platform_named(path: &Path) -> PathBuf {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-        return path.to_path_buf();
-    };
-    let lower = name.to_ascii_lowercase();
-    let file = [".dll", ".so", ".dylib"]
-        .iter()
-        .any(|suffix| lower.ends_with(suffix))
-        || lower.contains(".so.");
-    if file {
-        path.to_path_buf()
-    } else {
-        path.with_file_name(abi::boundaries::library_file_name(name))
-    }
-}
-
-/// The library a started Module's manifest names, as written.
-///
-/// # Errors
-/// The Module names no library — it runs as its own executable, or names
-/// nothing to load — or names an entrypoint other than the header's one.
-pub fn library(module: &ModuleConfiguration) -> Result<&str, String> {
-    match &module.manifest.entrypoint {
-        ModuleEntrypoint::Library {
-            symbol: Some(symbol),
-            ..
-        } if symbol != abi::XMIP_ENTRYPOINT => Err(format!(
-            "the module '{}' names the entrypoint '{symbol}'; a conforming module exports \
-             exactly {} (header section 7)",
-            module.name,
-            abi::XMIP_ENTRYPOINT
-        )),
-        ModuleEntrypoint::Library { path, .. } => Ok(path),
-        ModuleEntrypoint::Executable { .. } => Err(format!(
-            "the module '{}' runs as its own executable, and this runtime starts no \
-             Module out of process yet",
-            module.name
-        )),
-        // Nothing, and any way of starting a later ABI adds.
-        _ => Err(format!(
-            "the module '{}' names no library to load",
-            module.name
-        )),
+    match default {
+        abi::UnitDefault::Text(text) => Given::Text(text.clone()),
+        abi::UnitDefault::Integer(integer) => Given::Integer(*integer),
+        abi::UnitDefault::Boolean(boolean) => Given::Boolean(*boolean),
     }
 }
 
@@ -320,7 +363,10 @@ pub fn refuse(modules: &[ModuleConfiguration]) -> Result<(), Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
+    use abi::ModuleEntrypoint;
 
     /// The design the runtime's example Work Process unit is generated
     /// from, beside it.

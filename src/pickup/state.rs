@@ -11,17 +11,14 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
-use codec::cursor::Cursor;
-use codec::field::{read_text, text};
-use codec::form::{Form, from_numbered, numbered};
-use codec::writer::ByteWriter;
 use observe::{PauseState, Subscription as Published};
+use persist::storage::SubscriptionStateRecord;
 
 use crate::configured_subscription::ConfiguredSubscription;
 
 /// A Subscription's standing: operator state, what is paused, by whom and
-/// when (`deployment-model.md` section 7), in its one binary form as the
-/// body of an operator record in the administration database.
+/// when (`deployment-model.md` section 7), as the administration database
+/// keeps it in its row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Standing {
     pub(super) paused: bool,
@@ -31,50 +28,42 @@ pub(super) struct Standing {
     pub(super) since_unix_nanos: i64,
 }
 
-/// The form's number, the first byte of every standing written.
-const FORM: u8 = 1;
-
 impl Standing {
-    /// The standing in its one binary form, after the form's number.
-    pub(super) fn record(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(32 + self.by.len());
-        numbered(&mut out, FORM, self);
-        out
-    }
-
-    /// The standing `bytes` hold, and nothing after it, or why not.
-    pub(super) fn from_record(bytes: &[u8]) -> codec::Result<Self> {
-        from_numbered(bytes, FORM, "a standing")
+    /// The row of the Subscription `name` on `node`, whose queue is `queue`.
+    pub(super) fn record(&self, queue: u128, node: &str, name: &str) -> SubscriptionStateRecord {
+        SubscriptionStateRecord {
+            subscription: queue,
+            node: node.to_string(),
+            name: name.to_string(),
+            paused: self.paused,
+            paused_by: self.paused.then(|| self.by.clone()),
+            since_unix_nanos: u64::try_from(self.since_unix_nanos).unwrap_or_default(),
+        }
     }
 }
 
-/// The standing's fields, `codec::form::Form`, without the form's number
-/// [`Standing::record`] writes before them.
-impl Form for Standing {
-    fn write(&self, out: &mut Vec<u8>) {
-        out.byte(u8::from(self.paused));
-        text(out, &self.by);
-        out.i64_be(self.since_unix_nanos);
-    }
-
-    fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
-        Ok(Self {
-            paused: cursor.byte()? != 0,
-            by: read_text(cursor)?,
-            since_unix_nanos: cursor.i64_be()?,
-        })
+impl From<SubscriptionStateRecord> for Standing {
+    fn from(kept: SubscriptionStateRecord) -> Self {
+        Self {
+            paused: kept.paused,
+            by: kept.paused_by.unwrap_or_default(),
+            since_unix_nanos: i64::try_from(kept.since_unix_nanos).unwrap_or(i64::MAX),
+        }
     }
 }
 
 pub(super) struct State {
     pub(super) entries: Vec<Entry>,
+    /// Whether what each entry stands at and holds is still to be read back
+    /// (`super::read_back`).
+    pub(super) unread: bool,
     /// Whether its node stops: nothing more is waited for.
     pub(super) closed: bool,
 }
 
 pub(super) struct Entry {
     pub(super) configured: ConfiguredSubscription,
-    /// Its queue in the Ledger, and its operator record's identifier.
+    /// Its queue in the Ledger, and the identifier its standing is kept by.
     pub(super) queue: u128,
     pub(super) standing: Standing,
     /// Held by an act on it while its standing is written.
@@ -159,40 +148,30 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use std::assert_matches;
-
     use super::*;
 
-    /// The bytes a paused standing is written as, taken from the encoder
-    /// that wrote them before the form was a `Form` (2026-11-13): the form
-    /// may not change.
-    const PAUSED: &str = "010116616e206f70657261746f7220e2809420c3a5c3a4c3b6fffffffffffffffd";
-
     #[test]
-    fn a_standing_is_written_byte_for_byte_as_its_form_was() {
-        let standing = Standing {
+    fn a_standing_comes_back_from_its_row_as_it_was() {
+        let paused = Standing {
             paused: true,
             by: "an operator — åäö".to_string(),
-            since_unix_nanos: -3,
+            since_unix_nanos: 3,
         };
-        assert_eq!(codec::hex::encode(&standing.record()), PAUSED);
-        let bytes = codec::hex::decode(PAUSED).expect("hex");
-        assert_eq!(Standing::from_record(&bytes), Ok(standing));
-    }
-
-    #[test]
-    fn a_standing_comes_back_from_its_record_as_it_was() {
-        let standing = Standing {
-            paused: true,
-            by: "an operator — åäö".to_string(),
-            since_unix_nanos: -3,
+        let active = Standing {
+            since_unix_nanos: 4,
+            ..Standing::default()
         };
-        let record = standing.record();
-        assert_eq!(Standing::from_record(&record), Ok(standing));
-        assert_matches!(Standing::from_record(&record[..record.len() - 1]), Err(_));
-        assert_matches!(
-            Standing::from_record(&[record.as_slice(), &[0]].concat()),
-            Err(_)
-        );
+        let cluster = configure::fixture::test_cluster();
+        let scope = format!("xmip:///{}/node/{}", cluster.name, cluster.node(0).name);
+        for standing in [paused, active] {
+            let row = standing.record(9, &scope, "Orders");
+            assert_eq!((row.subscription, row.name.as_str()), (9, "Orders"));
+            assert_eq!(
+                row.paused_by.is_some(),
+                standing.paused,
+                "none while active"
+            );
+            assert_eq!(Standing::from(row), standing);
+        }
     }
 }

@@ -21,7 +21,7 @@
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::json;
 use xcore::Clock;
@@ -53,7 +53,7 @@ pub(crate) use asking::Unanswered;
 pub(crate) use cluster::Waited;
 pub use cluster::{Clustered, Follows};
 
-/// How long a drop waits for the follow to end once its reads are ended.
+/// How long a stop waits for the follow to end once its reads are ended.
 const FOLLOW_ENDS: Duration = Duration::from_secs(1);
 
 /// How long a connect, a handshake or an answer waits on a node on another
@@ -314,19 +314,30 @@ impl Remote {
         // Both lines read through `net::reads`: one waiting ends now.
         self.shared.cuts.end();
     }
+
+    /// Ended, and its follow waited for, at most a second; one in a connect
+    /// is not: it ends when the connect does.
+    ///
+    /// # Errors
+    ///
+    /// The follow had not ended by then, left to end alone, or panicked.
+    pub fn stop(self) -> Result<(), String> {
+        self.end();
+        let follow = self.follow.locked().take();
+        match follow {
+            Some(follow) if !self.shared.connecting.load(Ordering::SeqCst) => {
+                follow.stopped_within(FOLLOW_ENDS, "the operate follow")
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
+/// Ended, its follow waited for by none: it ends when the call it is in
+/// does, holding nothing of this side's but what it shares.
 impl Drop for Remote {
     fn drop(&mut self) {
         self.end();
-        let follow = self.follow.locked().take();
-        // A follow in a connect is not waited for: it ends when the connect
-        // does, holding nothing of this side's but what it shares.
-        if let Some(follow) = follow
-            && !self.shared.connecting.load(Ordering::SeqCst)
-        {
-            follow.joined_by(Instant::now() + FOLLOW_ENDS, "the operate follow");
-        }
     }
 }
 

@@ -1,5 +1,5 @@
 //! The hand-over: each Message the step keeps behind the head of a sequence
-//! its Stream holds end to end (`crate::sequence::Heads`), handed over as
+//! it holds a place in (`crate::sequence::Heads`), handed over as
 //! that head moves, offered by its place and read under its claim. No
 //! separate read before that claim is needed (ADR-0018, amendment
 //! 2026-12-05). A scan hands over first and reads after.
@@ -26,15 +26,20 @@ pub(super) fn handing(
     let mut goes = step.beside_next(queue);
     let fresh = step.lock().fresh.get(&queue).copied().unwrap_or(0);
     let mut waits = Positions::new();
+    // Where a page read on kept none of what waits: the next page is read at
+    // the next round, after what else the step has to do.
+    let mut on = false;
     {
         let mut heads = step.heads.locked();
         if let Some(heads) = heads.get_mut(&queue) {
             // Twice at most: a hand-over that reads a head heading none kept
             // where its sequence is cut reads on from the cut, and hands over
             // what it found (`Heads::refill`).
+            let mut read = None;
             for _ in 0..2 {
                 if let Some(cut) = heads.refill() {
                     refill(step, queue, heads, (cut, fresh));
+                    read = Some(cut);
                 }
                 if !heads.to_hand() {
                     break;
@@ -50,7 +55,11 @@ pub(super) fn handing(
                     break;
                 }
             }
+            on = read.is_some() && heads.refill().is_some_and(|cut| Some(cut) != read);
         }
+    }
+    if on {
+        step.heads_moved();
     }
     if !waits.is_empty() {
         step.wait_on_remote(&waits, queue);

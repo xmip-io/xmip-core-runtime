@@ -360,11 +360,12 @@ fn plan(
     let departing = holding.departing(&opened);
     made.holds.extend(holding.take_holds());
     made.pickups.add(&holding);
+    let identity = crate::sequence::Kept::read(body)?.identity;
     for (journey, to) in departing {
         made.holds.push(Hold {
             queue: runtime.send.queue(to),
             journey: journey.journey_id(),
-            body: body.to_vec(),
+            body: crate::sequence::Kept::bound(to, journey, identity),
         });
     }
     made.opened

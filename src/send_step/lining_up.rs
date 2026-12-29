@@ -35,26 +35,20 @@ pub struct LinedUp {
 }
 
 impl LinedUp {
-    /// Each Message as its Publication keeps it, at the end of its queue,
-    /// `body` beside each: moved into the last, copied for the rest.
+    /// Each Message of `departing`, lined up here, as its Publication keeps
+    /// it, at the end of its queue: beside each the places it holds and the
+    /// `identity` it arrived with ([`crate::sequence::Kept::bound`]).
     #[must_use]
-    pub fn holds(&self, body: Vec<u8>) -> Vec<Hold> {
-        let mut holds: Vec<Hold> = self
-            .queued
+    pub fn holds(&self, departing: &[(&Journey, &Subscriber)], identity: &[u8]) -> Vec<Hold> {
+        self.queued
             .iter()
-            .map(|&(journey, queue)| Hold {
+            .zip(departing)
+            .map(|(&(journey, queue), (bound, to))| Hold {
                 queue,
                 journey,
-                body: Vec::new(),
+                body: crate::sequence::Kept::bound(to, bound, identity),
             })
-            .collect();
-        if let Some((last, rest)) = holds.split_last_mut() {
-            for hold in rest {
-                hold.body.clone_from(&body);
-            }
-            last.body = body;
-        }
-        holds
+            .collect()
     }
 
     /// The claims this node takes, as its Publication writes them.

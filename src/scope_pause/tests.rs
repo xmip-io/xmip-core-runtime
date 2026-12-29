@@ -189,7 +189,7 @@ fn a_pause_storage_did_not_take_changes_nothing() {
     let storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
     let node = format!("{}-failed", node());
     let pause = opened(&storage, &node);
-    failing.fail(Operation::WriteAdministration, 1);
+    failing.fail(Operation::WriteScopePause, 1);
 
     let failed = act(&pause, &node, Act::Pause, "alice").expect_err("not taken");
     assert!(failed.starts_with("FAILED"), "{failed}");
@@ -243,4 +243,53 @@ fn a_paused_scope_and_what_it_holds_are_published_paused() {
         Health::Fine
     );
     assert_eq!(pause.stages(), Vec::new());
+}
+
+/// What is paused is not known until Xmip Storage is read: everything is
+/// held, an act that cannot read it changes nothing, and once it is read
+/// what was paused earlier is held and nothing else.
+#[test]
+fn everything_is_held_until_what_is_paused_is_read_back() {
+    let failing = Failing::over(Arc::clone(crate::ledger::in_memory()));
+    let storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
+    let node = format!("{}-unread", node());
+    let send = format!("{node}/SendPort/Out");
+    let location = format!("{node}/ReceivePort/Orders/ReceiveLocation/In");
+    let orders = || {
+        vec![
+            crate::configured_subscription::ConfiguredSubscription::unfiled(
+                crate::fixture::subscription("orders"),
+            ),
+        ]
+    };
+    let earlier = Pickup::open(&node, orders(), Arc::clone(&storage), None).expect("opened");
+    earlier.act("orders", Act::Pause, "alice").expect("paused");
+    act(&opened(&storage, &node), &send, Act::Pause, "alice").expect("paused");
+
+    let pickup = Pickup::unread(
+        &node,
+        Some(orders()),
+        Arc::clone(&storage),
+        (None, Arc::new(xcore::SystemClock)),
+        crate::budget::Ceiling::node(&crate::tuning::Tuning::default()),
+    );
+    let works = vec![send.clone(), location.clone()];
+    let kept = (Arc::clone(&storage), None);
+    let pause = ScopePause::unread(&node, works, kept, Some(Arc::clone(&pickup)));
+    assert!(pause.holds(&send) && pause.holds(&location), "not read yet");
+    let (health, said) = pause.over(&location, (Health::Fine, "started".to_string()));
+    assert_eq!(health, Health::Paused);
+    assert!(said.contains("until Xmip Storage has a primary"), "{said}");
+
+    failing.fail(Operation::ReadHeld, 1);
+    let failed = act(&pause, &send, Act::Resume, "bob").expect_err("not read");
+    assert!(failed.starts_with("FAILED: nothing changed"), "{failed}");
+    assert!(pause.holds(&location), "held still");
+
+    pause.read_back().expect("read back");
+    assert!(pause.holds(&send), "paused earlier");
+    assert!(!pause.holds(&location), "taking work");
+    assert_eq!(pickup.standing()[0].state, observe::PauseState::Paused);
+    act(&pause, &send, Act::Resume, "bob").expect("resumed");
+    assert!(!pause.holds(&send));
 }

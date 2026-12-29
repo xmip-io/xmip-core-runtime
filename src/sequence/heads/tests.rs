@@ -271,71 +271,67 @@ fn past_a_page_a_sequence_is_cut_and_read_on_from_where_it_was_cut() {
     );
 }
 
-/// Holders `own + 1` onward placed in [`SEQUENCE`]; the first met and taken
-/// up, then a page kept behind the second, which no read met (a send let it
-/// go, its reads gone past it); the first ended. The Messages, in their
-/// sequence's order.
-fn a_page_behind_one_passed(
-    storage: &dyn XmipStorage,
-    heads: &mut Heads,
-    own: u128,
-) -> Vec<Queued> {
-    let count = u128::try_from(KEPT).expect("small") + 2;
-    for holder in own + 1..=own + count {
-        placed(storage, holder);
-    }
-    let all: Vec<Queued> = (1..=count)
-        .map(|at| queued(own + 100 + at, u64::try_from(at).expect("small"), own + at))
-        .collect();
-    assert_eq!(heads.met(storage, &all[0]).expect("met").0, Met::Goes);
-    for behind in &all[2..] {
-        assert_eq!(heads.met(storage, behind).expect("met").0, Met::Waits);
-    }
-    let_go(storage, all[0].places[0].1);
-    heads.ended(&all[0], TakenUp::Gone);
-    all
-}
-
+/// A Message whose queue names no place of it, its place taken late and
+/// found behind under its claim: kept by that place, passed by every read,
+/// and handed over as the head moves; and the head named to wait on again
+/// where the watch let go of it.
 #[test]
-fn the_one_heading_a_full_sequence_met_again_goes_and_is_never_cut() {
+fn one_found_behind_a_place_its_queue_does_not_name_is_kept_and_handed_over() {
     let storage = counted();
+    let db = storage.as_ref();
+    let (first, next) = (300_001, 300_002);
+    placed(db, first);
+    placed(db, next);
     let mut heads = Heads::default();
-    let all = a_page_behind_one_passed(storage.as_ref(), &mut heads, 2000);
-    let (goes, _) = heads.handed(storage.as_ref()).expect("handed");
-    assert!(goes.is_empty(), "the one heading is kept nowhere: {goes:?}");
-    assert_eq!(
-        heads.met(storage.as_ref(), &all[1]).expect("met").0,
-        Met::Goes,
-        "heading its sequence as read, past a full page"
+    let unnamed = Queued {
+        places: Vec::new(),
+        ..queued(402, 1, next)
+    };
+    assert_eq!(heads.met(db, &unnamed).expect("met").0, Met::Goes);
+    heads.behind(None, &queued(402, 1, next));
+    assert_eq!(heads.met(db, &unnamed).expect("met").0, Met::Known);
+    let (goes, waits) = heads.handed(db).expect("handed");
+    assert!(goes.is_empty(), "behind: {goes:?}");
+    assert_eq!(heads.waits_at(SEQUENCE), waits.first().copied());
+    let read = waits[0].at;
+    assert!(
+        heads.moved_to(SEQUENCE, read),
+        "kept, its move read already"
     );
-    let_go(storage.as_ref(), all[1].places[0].1);
-    heads.ended(&all[1], TakenUp::Gone);
-    let (goes, _) = heads.handed(storage.as_ref()).expect("handed");
-    assert_eq!(goes, std::slice::from_ref(&all[2]), "those behind it go on");
+    assert!(heads.waits_at(SEQUENCE).is_some(), "still to wait on");
+    let_go(db, first);
+    assert!(heads.moved_to(SEQUENCE, read + 1));
+    assert_eq!(heads.waits_at(SEQUENCE), None, "to be read again");
+    let (goes, _) = heads.handed(db).expect("handed");
+    assert_eq!(journeys(&goes), [402]);
+
+    // Taken up from here and behind again: kept once, by its places.
+    heads.behind(goes.first(), &queued(402, 1, next));
+    assert_eq!(heads.kept(), 1);
+    let (goes, _) = heads.handed(db).expect("handed");
+    assert_eq!(journeys(&goes), [402], "it heads");
 }
 
+/// A full page kept behind a head that stands elsewhere: its queue is read
+/// on from the cut once for that head, not at every hand-over.
 #[test]
-fn a_sequence_cut_before_the_one_heading_it_is_read_on_though_a_page_waits() {
+fn a_full_sequence_is_read_on_once_for_each_head() {
     let storage = counted();
     let mut heads = Heads::default();
-    let all = a_page_behind_one_passed(storage.as_ref(), &mut heads, 3000);
-    // Met again before its head is read: past a full page, cut.
+    let all = a_page_behind_one_passed(storage.as_ref(), &mut heads, 400_000);
+    let past = queued(500_000, u64::MAX - 1, 500_000);
     assert_eq!(
-        heads.met(storage.as_ref(), &all[1]).expect("met").0,
+        heads.met(storage.as_ref(), &past).expect("met").0,
         Met::Unkept
     );
-    assert_eq!(heads.refill(), None, "its head not read yet");
+    heads.handed(storage.as_ref()).expect("handed");
+    assert!(heads.refill().is_some(), "the one heading may lie past it");
+    heads.refilled(SEQUENCE, std::slice::from_ref(&past), (None, u64::MAX));
+    assert_eq!(heads.refill(), None, "read on for this head");
+    let_go(storage.as_ref(), all[1].places[0].1);
+    heads.moved(SEQUENCE);
     let (goes, _) = heads.handed(storage.as_ref()).expect("handed");
-    assert!(goes.is_empty(), "the one heading is kept nowhere: {goes:?}");
-    let cut = all[1].place();
-    assert_eq!(
-        heads.refill(),
-        Some((SEQUENCE, cut)),
-        "read on from the cut: what is kept waits on what lies past it"
-    );
-    heads.refilled(SEQUENCE, &all[1..], (None, u64::MAX));
-    let (goes, _) = heads.handed(storage.as_ref()).expect("handed");
-    assert_eq!(goes, std::slice::from_ref(&all[1]), "the one heading goes");
+    assert_eq!(goes, std::slice::from_ref(&all[2]), "those behind it go on");
 }
 
 #[test]
@@ -378,4 +374,8 @@ fn the_successor_hint_never_proves_the_next_send() {
     assert!(matches!(check(next).0, Stands::Heads(_)));
 }
 
+mod answered;
+mod passed;
+
+use passed::a_page_behind_one_passed;
 mod refill;

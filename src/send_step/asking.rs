@@ -52,6 +52,11 @@ impl Serving {
 }
 
 impl SendStep {
+    /// `tell` called each time Xmip Storage answers this step's watch.
+    pub(crate) fn watched(&self, tell: Arc<dyn Fn() + Send + Sync>) {
+        self.watch.tells(tell);
+    }
+
     /// What `ask` was answered: asked again while no Storage node answers
     /// and `held` says the Message is this node's to ask about.
     ///
@@ -72,7 +77,7 @@ impl SendStep {
             // Read before it is asked, so what is told meanwhile counts.
             let seen = self.watch.answers().now();
             let failed = match ask() {
-                Err(failed) if unanswered(&failed) => failed,
+                Err(failed) if failed.is_unanswered() => failed,
                 answered => return answered,
             };
             let left = between(self.clock.monotonic_nanos(), until);
@@ -98,13 +103,4 @@ impl SendStep {
         }
         drop(asking);
     }
-}
-
-/// Whether `failed` says nothing of what was asked: no Storage node
-/// answered, or the one that did is no primary now.
-const fn unanswered(failed: &PersistError) -> bool {
-    matches!(
-        failed,
-        PersistError::Unreachable { .. } | PersistError::Standby { .. }
-    )
 }

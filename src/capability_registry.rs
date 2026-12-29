@@ -62,7 +62,9 @@ impl CapabilityRegistry {
         Ok(())
     }
 
-    /// Register every capability a Module's manifest claims.
+    /// Register every capability a Module's manifest claims. A claim that
+    /// is what its units are called as is each such Module's own, so it is
+    /// registered with the Module's name.
     ///
     /// # Errors
     /// The first capability already registered.
@@ -72,11 +74,14 @@ impl CapabilityRegistry {
         load: &Load,
     ) -> Result<(), String> {
         for capability in &manifest.capabilities {
-            self.register(
-                &capability.capability,
-                &manifest.identity.name,
-                load.clone(),
-            )?;
+            let claim = &capability.capability;
+            let name = &manifest.identity.name;
+            let units = &manifest.units;
+            if units.iter().any(|unit| unit.capability.word() == claim) {
+                self.register(&format!("{claim}:{name}"), name, load.clone())?;
+            } else {
+                self.register(claim, name, load.clone())?;
+            }
         }
 
         Ok(())
@@ -119,5 +124,25 @@ mod tests {
                 .map(|c| &c.load),
             Some(&Load::Linked)
         );
+    }
+
+    #[test]
+    fn two_modules_whose_units_are_called_as_one_thing_are_both_served() {
+        let mut manifest = configure::standard::manifest();
+        manifest.capabilities = vec![abi::ModuleCapability {
+            capability: "promote".to_string(),
+            execution_host: abi::ExecutionHostKind::CAbi,
+            trusted: abi::Trusted::NotRequired,
+        }];
+        let mut registry = CapabilityRegistry::default();
+        for name in ["orders", "invoices"] {
+            manifest.identity.name = name.to_string();
+            registry
+                .register_module(&manifest, &Load::Linked)
+                .expect("each its own");
+            assert!(registry.get(&format!("promote:{name}")).is_some());
+        }
+        let twice = registry.register_module(&manifest, &Load::Linked);
+        assert!(twice.expect_err("once").contains("already registered"));
     }
 }

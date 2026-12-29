@@ -4,7 +4,7 @@
 //! the node waits beside it under its claim, never given back and claimed
 //! again from its queue (`send_step::beside`); one further behind is given
 //! back and taken up from its queue as the one ahead of it heads, never at
-//! every read of the queue (`send_step::behind`). Until 2026-11-15 every
+//! every read of the queue (`crate::sequence::Heads`). Until 2026-11-15 every
 //! read of the queue claimed again whatever waited behind and gave it back.
 //!
 //! The far end holds each send until the test lets it go, so each Stream is

@@ -97,6 +97,28 @@ pub(super) fn not_started_records(node: &str, known: &[String]) -> Vec<StageReco
     known.iter().map(record).collect()
 }
 
+/// `record` with whom to ask of what it is about, among `contacts`, each
+/// where it is published beneath `node`: a Send Port's Send Locations with
+/// it.
+pub(super) fn asking(
+    node: &str,
+    contacts: &[(String, String)],
+    mut record: StageRecord,
+) -> StageRecord {
+    let (scope, _, evidence) = &mut record;
+    let about = |at: &str| {
+        scope
+            .strip_prefix(node)
+            .and_then(|rest| rest.strip_prefix('/')?.strip_prefix(at))
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    if let Some((_, asked)) = contacts.iter().find(|(at, _)| about(at)) {
+        evidence.push_str("; ");
+        evidence.push_str(asked);
+    }
+    record
+}
+
 /// The severity of a Send Port whose sequence is blocked behind a Message
 /// that failed: above every other Done, since nothing more of that order
 /// key goes until an operator acts.

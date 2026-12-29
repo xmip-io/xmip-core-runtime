@@ -121,6 +121,7 @@ pub(super) fn tree(locations: &str) -> ExecutionTree {
 pub(super) fn port(name: &str, by: &str, party: Option<&str>) -> DesignedSendPort {
     DesignedSendPort {
         name: name.to_string(),
+        contact: None,
         send_locations: vec![by.to_string()],
         retry: None,
         failover: None,

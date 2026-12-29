@@ -24,7 +24,7 @@
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use xcore::ending::Ends;
 
@@ -129,7 +129,7 @@ pub fn identity(path: &Path) -> Option<u128> {
     }
 }
 
-/// How long a dropped watch waits for its thread, which ends once the call
+/// How long a stopped watch waits for its thread, which ends once the call
 /// it is in returns, before it is left to end alone.
 const ENDS: Duration = Duration::from_secs(1);
 
@@ -204,14 +204,24 @@ impl DirectoryWatch {
             thread: Some(thread),
         })
     }
+
+    /// Stopped: its thread woken and waited for, at most [`ENDS`].
+    ///
+    /// # Errors
+    ///
+    /// Its thread had not ended by then, left to end alone, or panicked.
+    pub fn stop(mut self) -> Result<(), String> {
+        self.changes.end();
+        self.thread.take().map_or(Ok(()), |thread| {
+            thread.stopped_within(ENDS, "a directory watch")
+        })
+    }
 }
 
+/// Dropped unstopped, it asks its thread to end and waits for nothing.
 impl Drop for DirectoryWatch {
     fn drop(&mut self) {
         self.changes.end();
-        if let Some(thread) = self.thread.take() {
-            thread.joined_by(Instant::now() + ENDS, "a directory watch");
-        }
     }
 }
 
@@ -221,6 +231,8 @@ mod tests {
     use std::sync::mpsc;
 
     use file::temporary::Folder;
+
+    use std::time::Instant;
 
     use super::*;
 
@@ -246,7 +258,7 @@ mod tests {
         let (told, tells) = mpsc::channel();
         let watch = DirectoryWatch::spawn(&directory, move || {
             told.send(Instant::now())
-                .expect("the test should listen until its watch is dropped");
+                .expect("the test should listen until its watch is stopped");
         })
         .expect("watched");
 
@@ -261,7 +273,7 @@ mod tests {
         }
         assert!(last >= left, "told of the rename");
 
-        drop(watch);
+        watch.stop().expect("its thread ends");
     }
 
     /// Linux names each file, in order: one written in place heard begun as
@@ -278,7 +290,7 @@ mod tests {
         let (told, tells) = mpsc::channel();
         let watch = DirectoryWatch::spawn_hearing(&directory, move || {
             told.send(())
-                .expect("the test should listen until its watch is dropped");
+                .expect("the test should listen until its watch is stopped");
         })
         .expect("watched");
 
@@ -316,7 +328,7 @@ mod tests {
             [Heard::Finished("arrived.edi".to_string())],
             "renamed in whole; the folder no file"
         );
-        drop(watch);
+        watch.stop().expect("its thread ends");
     }
 
     #[test]
@@ -328,7 +340,7 @@ mod tests {
         let (told, tells) = mpsc::channel();
         let watch = DirectoryWatch::spawn(&directory, move || {
             told.send(())
-                .expect("the test should listen until its watch is dropped");
+                .expect("the test should listen until its watch is stopped");
         })
         .expect("watched");
 
@@ -337,7 +349,7 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("told of the folder made");
 
-        drop(watch);
+        watch.stop().expect("its thread ends");
     }
 
     #[test]

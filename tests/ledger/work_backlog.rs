@@ -25,7 +25,7 @@ use xmip_core_runtime::split::Split;
 use xmip_core_runtime::work_step::{NoUnits, Thrown, WorkUnits};
 
 use super::receive_cycle::on_working_node;
-use super::sending::{PATIENCE, journey, memory};
+use super::sending::{PATIENCE, journey, memory, until};
 use super::work_bounded::PAGE;
 use super::work_design::{CALLS, carried_through, compiled, opened, routes_to, running_as};
 use super::work_turning::{counted_node, turning};
@@ -173,4 +173,35 @@ fn a_backlog_over_a_few_sequences_drains_claiming_each_message_once_in_its_order
             "{who}'s Messages in their sequence's order"
         );
     }
+}
+
+/// The first of a client's Messages failed in its turn and holds their
+/// sequence: the Work Process says how many wait behind it, and what its
+/// queue holds, where an operator looks.
+#[test]
+fn a_work_process_says_how_many_wait_behind_the_head_of_their_sequence() {
+    let storage = memory();
+    let failing = running_as("Calls", Box::new(compiled(CALLS)), Arc::new(NoUnits));
+    let routes = routes_to(&["Calls"]);
+    let runs = (counted_node(), vec![failing]);
+    on_working_node(&storage, (CHUNK, &routes), runs, |works, pickup, gate| {
+        let gate = opened(gate);
+        for number in 0..4 {
+            let text = format!("work {number}");
+            carried_through((works, pickup), &gate, "Calls", ("work", &text));
+        }
+        turning(works, pickup, || {
+            let told = || {
+                drop(works.work.published());
+                works.work.figures().swap_remove(0)
+            };
+            until(
+                || (told().failed, told().behind) == (1, 3),
+                "three behind the one that failed",
+            );
+            let said = told();
+            assert_eq!((said.queued, said.more), (Some(4), false), "{said}");
+            assert!(said.oldest_failure.is_some(), "{said}");
+        });
+    });
 }

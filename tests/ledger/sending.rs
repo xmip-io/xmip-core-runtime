@@ -146,6 +146,7 @@ pub(crate) fn out(shaped: impl FnOnce(&mut DesignedSendPort)) -> DesignedSendPor
 pub(crate) fn port(name: &str, shaped: impl FnOnce(&mut DesignedSendPort)) -> DesignedSendPort {
     let mut port = DesignedSendPort {
         name: name.to_string(),
+        contact: None,
         send_locations: Vec::new(),
         retry: None,
         failover: None,
@@ -247,6 +248,7 @@ pub(crate) fn senders(
             guards: guards(&ports),
             ports,
             groups,
+            steps: Vec::new(),
         },
         tuning: quick(),
         node,

@@ -139,6 +139,16 @@ impl Monitoring {
     /// waited for at most `ENDS` and one in a gatherer's start left to
     /// end alone. Once is enough.
     pub fn stop(&self) {
+        self.ask_to_stop();
+        let until = Instant::now() + ENDS;
+        let threads = std::mem::take(&mut *self.threads.locked());
+        for thread in threads {
+            thread.joined_by(until, "a monitoring node's gathering");
+        }
+    }
+
+    /// Every wait woken to end, and the gatherer let go.
+    fn ask_to_stop(&self) {
         let shared = &self.shared;
         shared.stopping.store(true, Ordering::SeqCst);
         shared.replaced.wake();
@@ -149,17 +159,13 @@ impl Monitoring {
         if let Some(current) = current {
             current.wake();
         }
-        let until = Instant::now() + ENDS;
-        let threads = std::mem::take(&mut *self.threads.locked());
-        for thread in threads {
-            thread.joined_by(until, "a monitoring node's gathering");
-        }
     }
 }
 
+/// Dropped unstopped, it asks its threads to end and waits for none.
 impl Drop for Monitoring {
     fn drop(&mut self) {
-        self.stop();
+        self.ask_to_stop();
     }
 }
 

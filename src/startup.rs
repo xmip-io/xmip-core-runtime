@@ -29,6 +29,7 @@ pub(crate) use host_services::start_host_services;
 
 mod large;
 mod started;
+pub(crate) mod steps;
 
 /// What startup phase 3 found the configuration needs of what was linked.
 pub(crate) struct Checked {
@@ -46,11 +47,7 @@ pub(crate) struct Checked {
 /// Party's identity names, every name a filter uses and every Send Port's
 /// `retry` is one this node was built with, and every accepted Party one the
 /// configuration declares.
-pub(crate) fn check(
-    tree: &ExecutionTree,
-    linked: &Linked,
-    applications: &[configure::XmipApplication],
-) -> Result<Checked, Vec<String>> {
+pub(crate) fn check(tree: &ExecutionTree, linked: &Linked) -> Result<Checked, Vec<String>> {
     let mut problems = linked.clashes();
 
     for (stage, location) in started(tree) {
@@ -67,14 +64,6 @@ pub(crate) fn check(
                 location.address,
                 location.scheme(),
                 carried.join(", ")
-            ));
-        }
-        if stage == "Send Location"
-            && let Some(contract) = &location.contract
-        {
-            problems.push(format!(
-                "the {stage} '{}' names the contract '{contract}', which cannot run on send yet",
-                location.name
             ));
         }
     }
@@ -98,9 +87,6 @@ pub(crate) fn check(
                     gate.points = points;
                     gate.ceiling = ceiling;
                     gate.lane = tree.lane(Stage::Receive, &location.name);
-                    if let Err(why) = gate.open_contracts(location, tree, applications, linked) {
-                        problems.push(why);
-                    }
                     gates.push(gate);
                 }
                 Err(why) => problems.push(why),
@@ -386,6 +372,7 @@ pub(crate) fn open(
         // was refused as the configuration was bound (`configure::correlation`).
         points: crate::sequence::destinations(tree).unwrap_or_default(),
         guards,
+        steps: Vec::new(),
     };
     problems.extend(large::taking_large_whole(&receiving));
     problems.extend(large::gathering_large(&sends));

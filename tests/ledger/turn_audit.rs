@@ -11,12 +11,13 @@ use xmip_core_runtime::work_step::{Turned, turn_due};
 
 use super::child_process::{ChildProcess, held_until_killed};
 use super::work_design::{carried, published, routing, sending_nothing};
+use super::work_turning::turning;
 use super::{STARTED, directory, say, test_node};
 
 use super::sending::{dispatching, journey, out, sender, taking, took, waiting};
 use audit_file::FileSink;
 use xcore::JourneyId;
-use xmip_core_runtime::fixture::FarEnd;
+use xmip_core_runtime::fixture::{Failing, FarEnd, Operation};
 
 struct Interrupted(Option<FileSink>, Arc<dyn XmipStorage>);
 
@@ -101,13 +102,25 @@ fn the_turn_summary_is_not_appended_twice_after_a_crash_before_acknowledgement()
     recovered("turn-written");
 }
 
-struct OfflineOnce {
-    offline: std::sync::atomic::AtomicBool,
+/// A program's audit output that keeps nothing while it is offline.
+struct Output {
+    offline: Arc<std::sync::atomic::AtomicBool>,
     wrote: std::sync::mpsc::Sender<u128>,
 }
 
-impl xaudit::AuditSink for OfflineOnce {
+impl Output {
+    fn answers(&self) -> Result<(), xaudit::AuditError> {
+        if self.offline.load(std::sync::atomic::Ordering::Acquire) {
+            Err(xaudit::AuditError::new("test output offline"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl xaudit::AuditSink for Output {
     fn write(&self, record: &AuditRecord) -> Result<(), xaudit::AuditError> {
+        self.answers()?;
         if record.action == "subscription.routed" {
             self.wrote
                 .send(record.audit_id.value())
@@ -121,14 +134,7 @@ impl xaudit::AuditSink for OfflineOnce {
         _id: &str,
         _made: i128,
     ) -> Option<Result<Option<xaudit::audit_entry::AuditEntry>, xaudit::AuditError>> {
-        if self
-            .offline
-            .swap(false, std::sync::atomic::Ordering::AcqRel)
-        {
-            Some(Err(xaudit::AuditError::new("test output offline")))
-        } else {
-            Some(Ok(None))
-        }
+        Some(self.answers().map(|()| None))
     }
 }
 
@@ -145,13 +151,15 @@ fn unavailable_output_is_retried_without_another_turn_or_restart() {
     let (wrote, received) = std::sync::mpsc::channel();
     let mut worker = sending_nothing();
     let scope = worker.node.clone();
-    worker.audit = Some(ProgramAudit::new(
+    let offline = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let audit = ProgramAudit::new(
         "recover",
-        Some(OfflineOnce {
-            offline: true.into(),
+        Some(Output {
+            offline: Arc::clone(&offline),
             wrote,
         }),
-    ));
+    );
+    worker.audit = Some(audit.clone());
     routing(&storage, (true, worker), |_, _, _| {
         xaudit::keeper::settle();
         assert!(
@@ -160,6 +168,13 @@ fn unavailable_output_is_retried_without_another_turn_or_restart() {
                 .expect("pending")
                 .is_some()
         );
+        assert!(
+            received.try_recv().is_err(),
+            "nothing tells that the output is back"
+        );
+        // Any record the output keeps says it is, whoever made it.
+        offline.store(false, std::sync::atomic::Ordering::Release);
+        audit.failed("probe", "another record").expect("kept");
         assert_eq!(
             received
                 .recv_timeout(std::time::Duration::from_secs(30))
@@ -173,6 +188,40 @@ fn unavailable_output_is_retried_without_another_turn_or_restart() {
                 .expect("acknowledged")
                 .is_none()
         );
+    });
+}
+
+/// The routing's record is delivered once Xmip Storage answers the node's
+/// watch again: no Message comes, and the output keeps nothing else.
+#[test]
+fn a_storage_that_did_not_answer_is_asked_again_once_it_answers_the_watch() {
+    let place = directory("turn-unanswered");
+    let child = ChildProcess::start("turn-audit", &place);
+    let id = child
+        .heard("pending ", STARTED)
+        .parse::<u128>()
+        .expect("original id");
+    child.killed();
+    let failing = Failing::over(test_node(&place));
+    failing.fail(Operation::TurnSummary, 1);
+    let storage: Arc<dyn XmipStorage> = failing;
+    let (wrote, received) = std::sync::mpsc::channel();
+    let mut worker = sending_nothing();
+    worker.tuning.work_scan = std::time::Duration::from_millis(5);
+    worker.audit = Some(ProgramAudit::new(
+        "recover",
+        Some(Output {
+            offline: Arc::default(),
+            wrote,
+        }),
+    ));
+    routing(&storage, (true, worker), |runtime, pickup, _| {
+        xaudit::keeper::settle();
+        assert!(received.try_recv().is_err(), "Storage did not answer");
+        turning(runtime, pickup, || {
+            let delivered = received.recv_timeout(std::time::Duration::from_secs(30));
+            assert_eq!(delivered.expect("delivered"), id);
+        });
     });
 }
 

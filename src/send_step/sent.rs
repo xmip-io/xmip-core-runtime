@@ -83,14 +83,7 @@ fn passed<'env>(
         ended = beside_or_behind(runtime, &mut sending)?;
     }
     let departure = sending.departure.as_mut()?;
-    let sequenced = departure
-        .work
-        .journey
-        .received()
-        .is_some_and(|received| !received.sequences.is_empty())
-        || departure.work.journey.group.is_some()
-        || !crate::sequence::points_of(runtime.sends, &departure.to).is_empty();
-    let closed = sequenced && matches!(ended, Ended::Completed(_) | Ended::Failed { .. });
+    let closed = matches!(ended, Ended::Completed(_) | Ended::Failed { .. });
     let places: Vec<(u128, u128)> = if closed {
         crate::sequence::streamed(departure.work.journey.received()).collect()
     } else {
@@ -100,10 +93,10 @@ fn passed<'env>(
         .departure
         .take()
         .and_then(|departure| runtime.send.settle(settled, &departure, &ended));
-    // A Message of a Stream that holds a sequence has ended its Journey: what waits
-    // behind it in either step may go on now (`crate::sequence`).
-    if closed {
-        runtime.send.moved(&places);
+    // A Message of a Stream that holds a sequence has ended its Journey: what
+    // waits behind it in the Work Process step may go on now, as what waits
+    // in this one does once its pass is settled (`crate::sequence`).
+    if !places.is_empty() {
         runtime.work.moved(&places);
     }
     next

@@ -7,19 +7,21 @@
 use std::assert_matches;
 use std::ffi::c_void;
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use abi::XMIP_ABI_VERSION;
 use abi::ffi::{
     Host, Module, PromoteVtable, PromotionSink, Reader, Slice, Str, VtableHeader, WireDescriptor,
     status, value_kind,
 };
+use abi::{UnitCapability, XMIP_ABI_VERSION};
 use node::Stage;
 use xcore::ScalarValue;
 use xcore::settings::{Given, given};
 
-use super::{LoadedPromotion, PROMOTE, expectation};
+use super::PromoteStep;
 use crate::ffi::lent::lent;
 use crate::ffi::loaded_module::LoadedModule;
+use crate::ffi::loaded_step::{StepModule, expectation};
 
 // ----------------------------------------------------------------------
 // A Promote unit linked into this test: the content, whole, under the
@@ -137,7 +139,7 @@ unsafe extern "C" fn create(host: *const Host<'_>, out: *mut Module<'_>) -> i32 
             descriptor: WireDescriptor {
                 abi_version: XMIP_ABI_VERSION,
                 provider: Str::new("Whole"),
-                module: Str::new(PROMOTE),
+                module: Str::new(UnitCapability::Promote.word()),
                 standard: Str::new("Whole"),
                 trait_major: 1,
                 trait_minor: 0,
@@ -156,15 +158,17 @@ unsafe extern "C" fn create(host: *const Host<'_>, out: *mut Module<'_>) -> i32 
 
 #[test]
 fn a_promote_unit_opens_a_step_and_promotes_through_its_table() {
-    let module = LoadedModule::linked(create, &expectation()).expect("taken at trait 1.0");
-    let promotion = LoadedPromotion::of(&module).expect("the promote table");
-    promotion.lifecycle().configure("").expect("configures");
-    promotion.lifecycle().start().expect("starts");
+    let module = LoadedModule::linked(create, &expectation(UnitCapability::Promote))
+        .expect("taken at trait 1.0");
+    let module = StepModule::started(module).expect("configured and started");
 
-    let step = promotion
-        .open(Stage::Receive, &[given("property", "Order")])
-        .expect("a step opens");
-    let promoted = step.promote(b"PO-4711").expect("promotes");
+    let step = PromoteStep::open(
+        Arc::clone(&module),
+        Stage::Receive,
+        &[given("property", "Order")],
+    )
+    .expect("a step opens");
+    let promoted = step.promote(&mut &b"PO-4711"[..]).expect("promotes");
     assert_eq!(
         promoted,
         [
@@ -172,13 +176,14 @@ fn a_promote_unit_opens_a_step_and_promotes_through_its_table() {
             ("Length".to_string(), ScalarValue::Integer(7)),
         ]
     );
-    let empty = step.promote(b"").expect("an empty Stream promotes");
+    let empty = step
+        .promote(&mut &b""[..])
+        .expect("an empty Stream promotes");
     assert_eq!(empty[1], ("Length".to_string(), ScalarValue::Integer(0)));
 
-    let refused = promotion.open(Stage::Receive, &[]).expect_err("refused");
+    let refused = PromoteStep::open(Arc::clone(&module), Stage::Receive, &[]).expect_err("refused");
     assert!(refused.contains("names no property"), "{refused}");
     drop(step);
-    promotion.lifecycle().stop().expect("stops");
 }
 
 #[test]
@@ -199,7 +204,7 @@ fn a_value_is_read_as_its_kind_and_one_of_no_promoted_kind_is_refused() {
     );
     assert_matches!(scalar(value_kind::MAP, b""), Err(_));
     assert_matches!(scalar(value_kind::NUMBER, b"many"), Err(_));
-    let settings = super::transferred(&[
+    let settings = crate::ffi::loaded_step::transferred(&[
         given("member", "number"),
         ("lines".to_string(), Given::Integer(3)),
         ("strict".to_string(), Given::Boolean(true)),
@@ -232,11 +237,10 @@ fn a_dotnet_module_from_the_template_promotes_through_the_c_abi() {
     let library = std::env::var("XMIP_PROMOTE_LIBRARY")
         .map(PathBuf::from)
         .expect("XMIP_PROMOTE_LIBRARY names the published library");
-    let module = LoadedModule::open(&library, &expectation()).expect("the host takes it");
+    let module = LoadedModule::open(&library, &expectation(UnitCapability::Promote))
+        .expect("the host takes it");
     assert_eq!(module.descriptor().standard, "OrderNumber");
-    let promotion = LoadedPromotion::of(&module).expect("the promote table");
-    promotion.lifecycle().configure("").expect("configures");
-    promotion.lifecycle().start().expect("starts");
+    let module = StepModule::started(module).expect("configured and started");
 
     // The entry the build wrote beside the library is what a node reads: it
     // names this library on this platform, declares the unit as a promote
@@ -264,22 +268,24 @@ fn a_dotnet_module_from_the_template_promotes_through_the_c_abi() {
         Ok(library.clone())
     );
     let unit = declared.unit("OrderNumber").expect("the unit, declared");
-    assert_eq!(unit.capability, abi::UnitCapability::Promote);
+    assert_eq!(unit.capability, UnitCapability::Promote);
     let read = configure::modules::declared(&declared.name, unit)
         .expect("its settings' declaration")
         .read(xcore::settings::Applies::Both, &[])
         .expect("an empty step reads");
     assert_eq!(read.text("member"), "number");
 
-    let step = promotion
-        .open(Stage::Receive, &[given("member", "number")])
-        .expect("a step");
-    let unread = promotion
-        .open(Stage::Receive, &[])
-        .expect_err("no member given");
+    let step = PromoteStep::open(
+        Arc::clone(&module),
+        Stage::Receive,
+        &[given("member", "number")],
+    )
+    .expect("a step");
+    let unread =
+        PromoteStep::open(Arc::clone(&module), Stage::Receive, &[]).expect_err("no member given");
     assert!(unread.contains("member"), "{unread}");
     let promoted = step
-        .promote(br#"{"number":"PO-4711","lines":3}"#)
+        .promote(&mut &br#"{"number":"PO-4711","lines":3}"#[..])
         .expect("promotes");
     assert_eq!(
         promoted,
@@ -288,18 +294,19 @@ fn a_dotnet_module_from_the_template_promotes_through_the_c_abi() {
             ScalarValue::Text("PO-4711".into())
         )]
     );
-    let named = promotion
-        .open(Stage::Receive, &[given("member", "reference")])
-        .expect("a step naming its member");
+    let named = PromoteStep::open(
+        Arc::clone(&module),
+        Stage::Receive,
+        &[given("member", "reference")],
+    )
+    .expect("a step naming its member");
     let none = named
-        .promote(br#"{"number":"PO-4711"}"#)
+        .promote(&mut &br#"{"number":"PO-4711"}"#[..])
         .expect("promotes nothing");
     assert_eq!(none, []);
-    let refused = promotion
-        .open(Stage::Receive, &[given("member", "")])
+    let refused = PromoteStep::open(Arc::clone(&module), Stage::Receive, &[given("member", "")])
         .expect_err("an empty member is refused");
     assert!(refused.contains("member"), "{refused}");
-    assert_matches!(step.promote(b"not json"), Err(_));
+    assert_matches!(step.promote(&mut &b"not json"[..]), Err(_));
     drop((step, named));
-    promotion.lifecycle().stop().expect("stops");
 }

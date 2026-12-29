@@ -282,11 +282,24 @@ fn drawn(member: &Member) -> relate::Member {
     relate::Member::new(name, member.capability.roles(), place)
 }
 
-impl Drop for Gatherer {
-    /// Every thread woken to end: the assembler waited for, which is woken
-    /// from a wait or ends its assembly, and each follower let go, which
-    /// ends as soon as what it asks its member is answered.
-    fn drop(&mut self) {
+impl Gatherer {
+    /// Stop gathering: the assembler waited for, which is woken from a wait
+    /// or ends its assembly, and each follower let go, which ends as soon as
+    /// what it asks its member is answered. One that panicked is told.
+    pub fn stop(mut self) {
+        self.ask_to_stop();
+        if let Some(assembler) = self.assembler.take() {
+            joined(assembler, "a gatherer's assembler").unwrap_or_default();
+        }
+        for follower in self.followers.drain(..) {
+            if follower.is_finished() {
+                joined(follower, "a gatherer's follower").unwrap_or_default();
+            }
+        }
+    }
+
+    /// Every thread woken to end.
+    fn ask_to_stop(&self) {
         let gathering = &self.gathering;
         gathering.ending.store(true, Ordering::SeqCst);
         gathering.heard.wake();
@@ -298,15 +311,13 @@ impl Drop for Gatherer {
         {
             through.wake();
         }
-        // A thread that panicked is told by `joined`; each answers nothing.
-        if let Some(assembler) = self.assembler.take() {
-            joined(assembler, "a gatherer's assembler").unwrap_or_default();
-        }
-        for follower in self.followers.drain(..) {
-            if follower.is_finished() {
-                joined(follower, "a gatherer's follower").unwrap_or_default();
-            }
-        }
+    }
+}
+
+/// Dropped unstopped, it asks its threads to end and waits for none.
+impl Drop for Gatherer {
+    fn drop(&mut self) {
+        self.ask_to_stop();
     }
 }
 

@@ -50,7 +50,9 @@ mod archiving;
 mod keeping;
 mod opened;
 mod reached;
+mod refusals;
 mod stopped;
+mod turned;
 
 pub use archived_page::{read_page, whole_page};
 pub use keeping::{Keeping, Kept, domains, keeping};
@@ -61,12 +63,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use configure::XmipConfigurationDocument;
-use configure::retention::Retention;
 use node::NodeRole;
 use persist::storage::XmipStorage;
 use persist::storage::database;
 
 use secret::KekName;
+
+use archiving::Archiving;
 
 use crate::linked::{Linked, LinkedKeyStore};
 use crate::running::Refusal;
@@ -112,7 +115,7 @@ pub enum Planned {
         keys: PathBuf,
         serving: Option<Box<Serving>>,
         /// How long it keeps its audit, and where that goes then.
-        retention: Option<Retention>,
+        archiving: Option<Box<Archiving>>,
     },
     /// The Storage nodes listed, reached presenting `identity`.
     Reaching {
@@ -147,6 +150,9 @@ impl std::fmt::Debug for Planned {
 /// nodes (`configure::ServiceConfiguration::cluster_nodes`; ADR-0034,
 /// amendment 2026-12-06).
 pub struct Serving {
+    /// The node: `xmip:///<cluster>/node/<name>`, whose acts its audit
+    /// names.
+    pub scope: String,
     pub listen: String,
     pub witness: Option<configure::storage::WitnessConfiguration>,
     pub identity: tls::Identity,
@@ -233,6 +239,10 @@ pub fn plan(
             ));
         }
         (Some(address), _) => Some(Serving {
+            scope: crate::running::publication::location(
+                &document.service.cluster_name,
+                &document.service.node_name,
+            ),
             listen: address.clone(),
             witness: document.storage.witness.clone(),
             identity: presented().map_err(refused_all)?,
@@ -295,15 +305,11 @@ fn own(
         )),
         Some(key_store) => problems.extend(unanswered(linked, key_store, &store.keys)),
     }
-    let retention = document.retention.resolve(&data, base);
-    if let Some(asked) = &retention
-        && linked.archive(&asked.archive).is_none()
-    {
-        problems.push(format!(
-            "[retention] names the archive '{}', which this node was not built with",
-            asked.archive
-        ));
-    }
+    let archiving = document.retention.resolve(&data, base).and_then(|asked| {
+        Archiving::plan(asked, &document.parties, linked)
+            .map_err(|why| problems.push(why))
+            .ok()
+    });
     if !problems.is_empty() {
         return Err(Refusal::at(StartupPhase::ValidateStartup, problems));
     }
@@ -320,7 +326,7 @@ fn own(
         key_store: store.key_store,
         keys: store.keys,
         serving: serving.map(Box::new),
-        retention,
+        archiving: archiving.map(Box::new),
     })
 }
 
@@ -971,8 +977,88 @@ mod tests {
             "{}",
             first.said()
         );
+        // Every write it takes is kept twice, until its standby is stopped:
+        // the primary itself says so, and stands Fine no more.
+        let scope = cluster.node_scope(0);
+        let stands = |health: Health| {
+            while first.published(&scope)[0].1 != health {
+                assert!(std::time::Instant::now() < deadline, "{}", first.said());
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        stands(Health::Fine);
         second.stop();
+        stands(Health::Working);
+        assert!(
+            first.said().contains("kept on no other Storage node"),
+            "{}",
+            first.said()
+        );
         first.stop();
+    }
+
+    /// A Storage handover is found afterwards in the audit: who was
+    /// promoted, who handed over and to whom, each under its own node.
+    #[test]
+    fn a_handover_between_storage_nodes_is_kept_in_the_audit_of_each() {
+        let authority = crate::fixture::Authority::new();
+        let directory = authority.directory.to_path_buf();
+        certified(&authority, 2);
+        let listed = [net::fixture::unheld(), net::fixture::unheld()].map(|a| a.to_string());
+        let kept = file::temporary::Folder::new("runtime-storage-turned");
+        let audit = xaudit::program_audit::ProgramAudit::new(
+            "xmip-runtime storage tests",
+            Some(audit_file::FileSink::new(&*kept)),
+        );
+        let (first, second) = together(|place| {
+            let at = Some(listed[place].as_str());
+            let (document, path) = reaching_node(&directory, (place, "storage"), &listed, at);
+            let tuning = Tuning::read(&document.tuning).expect("tuning");
+            let linked = Linked {
+                audit: Some(audit.clone()),
+                ..linked()
+            };
+            plan(&document, &path, &linked)
+                .expect("planned")
+                .open(&linked, &tuning)
+                .expect("opened")
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let scope = configure::fixture::test_cluster().node_scope(1);
+        let until = |holds: &dyn Fn() -> bool| {
+            while !holds() {
+                assert!(std::time::Instant::now() < deadline, "{}", second.said());
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        until(&|| second.published(&scope)[0].1 == Health::Fine);
+        first.stop();
+        until(&|| second.said().contains("the primary Storage node, epoch 2"));
+        second.stop();
+        xaudit::keeper::settle();
+        let text = std::fs::read_to_string(kept.join(xaudit::audit_store::FILE_NAME));
+        let records = xaudit::audit_entry::parse(text.expect("kept").as_bytes()).entries;
+        let acts = |place: usize| -> Vec<(String, String)> {
+            let scope = configure::fixture::test_cluster().node_scope(place);
+            let own = records.iter().filter(|one| one.properties["node"] == scope);
+            own.map(|one| (one.action.clone(), one.properties["epoch"].clone()))
+                .collect()
+        };
+        let act = |action: &str, epoch: &str| (action.to_string(), epoch.to_string());
+        assert_eq!(
+            acts(0),
+            [
+                act("storage.promoted", "1"),
+                act("storage.handed-over", "1")
+            ]
+        );
+        assert_eq!(
+            acts(1),
+            [
+                act("storage.promoted", "2"),
+                act("storage.unsucceeded", "2")
+            ]
+        );
     }
 
     /// Open problem 95 (ADR-0056, amendment 2026-11-22): a node reaching

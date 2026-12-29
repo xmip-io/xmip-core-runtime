@@ -22,6 +22,7 @@
 use std::assert_matches;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use action::Act;
 use xcore::JourneyId;
@@ -29,9 +30,9 @@ use xmip_core_runtime::message_path::Runtime;
 use xmip_core_runtime::pickup::Pickup;
 use xmip_core_runtime::work_step::{Turned, turn_due};
 
-use super::sending::memory;
-use super::work_design::published_to;
-use super::work_in_parts::{carried, running, working};
+use super::sending::{memory, until};
+use super::work_design::{published_to, sending_nothing};
+use super::work_in_parts::{carried, running, working, working_as};
 /// Every turn due taken, each written.
 fn turned(runtime: &Runtime<'_>, pickup: &Pickup) {
     let turned = turn_due(runtime, pickup);
@@ -241,6 +242,33 @@ fn a_failed_turn_keeps_its_instance_for_an_operator_and_a_resume_takes_it_again_
         );
     });
     assert_eq!(published_to(&storage, "Out").len(), 1);
+}
+
+/// Two nodes over one Ledger, the first taking no turn after the order's
+/// first: what it publishes says the Instance as the second left it.
+#[test]
+fn a_node_publishes_an_instance_as_another_node_turned_it() {
+    let storage = memory();
+    let broken = Arc::new(AtomicBool::new(false));
+    let mut sender = sending_nothing();
+    sender.tuning.work_scan = Duration::from_millis(5);
+    working_as(&storage, running("PT1H", &broken), sender, |on| {
+        let (first, pickup, _) = on;
+        let published = || first.work.published().swap_remove(0).instances;
+        carried(on, "A-1001", 3);
+        turned(first, pickup);
+        assert_eq!(published()[0].state, "waiting");
+        working(&storage, running("PT1H", &broken), |on| {
+            let (second, pickup, _) = on;
+            carried(on, "A-1001", 3);
+            turned(second, pickup);
+            carried(on, "A-2002", 1);
+            turned(second, pickup);
+        });
+        until(|| published().len() == 2, "the one another node started");
+        let of = |state: &str| published().iter().filter(|one| one.state == state).count();
+        assert_eq!((of("completed"), of("waiting")), (1, 1));
+    });
 }
 
 #[test]

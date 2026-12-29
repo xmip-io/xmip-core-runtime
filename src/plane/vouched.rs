@@ -31,7 +31,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use authenticate::x509::{Anchors, Chain, Usage, verify};
+use authenticate::x509::{Anchors, Chain, Revocation, Usage, verify};
 use context::AuthenticatedIdentity;
 use serde_json::{Value, json};
 use xcore::Clock;
@@ -60,9 +60,20 @@ pub struct Relaying {
     pub fresh: Fresh,
     vouched: Mutex<HashMap<u64, Vouched>>,
     /// The browsers' chains already verified and run through the gate,
-    /// until their leaves end: a browser opens several connections with one
-    /// certificate, and each proves its possession again, not its chain.
-    known: Mutex<HashMap<Vec<Vec<u8>>, Known>>,
+    /// until their leaves end or the revocation lists change: a browser
+    /// opens several connections with one certificate, and each proves its
+    /// possession again, not its chain.
+    known: Mutex<KnownChains>,
+    /// The lists the authority revokes by, the operate listener's own
+    /// (`presented::revocation`); `None` where none is kept.
+    revocation: Option<Arc<tls::Revocation>>,
+}
+
+/// The chains verified under one standing of the revocation lists.
+#[derive(Default)]
+struct KnownChains {
+    generation: u64,
+    chains: HashMap<Vec<Vec<u8>>, Known>,
 }
 
 impl fmt::Debug for Relaying {
@@ -96,7 +107,29 @@ impl Relaying {
             fresh: Fresh::timed_by(clock),
             vouched: Mutex::default(),
             known: Mutex::default(),
+            revocation: None,
         })
+    }
+
+    /// Refusing whom `lists` revoke, as the operate listener refuses them:
+    /// a caller already vouched for among them, from its next act on.
+    #[must_use]
+    pub fn revoking(mut self, lists: Option<Arc<tls::Revocation>>) -> Self {
+        self.revocation = lists;
+        self
+    }
+
+    /// How many times the revocation lists changed, and what reads them as
+    /// they stand now where a chain is verified against them; no list where
+    /// none is kept.
+    fn standing(&self) -> Result<(impl FnOnce() -> Option<Revocation>, u64), String> {
+        let standing = self.revocation.as_deref().map(tls::Revocation::standing);
+        let standing = standing
+            .transpose()
+            .map_err(|failed| format!("REFUSED. {}", failed.message))?;
+        let generation = standing.as_ref().map_or(0, |(_, generation)| *generation);
+        let read = move || standing.map(|(lists, _)| Revocation::from_der(&lists));
+        Ok((read, generation))
     }
 
     /// Whether `who` — the identity a connection proved — is one `relay`
@@ -113,23 +146,31 @@ impl Relaying {
     }
 
     /// A browser's `chain` verified for client authentication and run
-    /// through the gate ([`verified`]), once while its path is valid; at most
-    /// [`KNOWN`] chains are kept, and past that all are let go and verified
-    /// again.
+    /// through the gate ([`verified`]), once while its path is valid and the
+    /// revocation lists stand unchanged; at most [`KNOWN`] chains are kept,
+    /// and past that all are let go and verified again.
     fn verified_once(&self, chain: &[Vec<u8>]) -> Result<Known, String> {
         let at = now();
+        let (lists, generation) = self.standing()?;
         let mut known = self.known.locked();
-        known.retain(|_, (_, until)| *until > at);
-        if let Some(kept) = known.get(chain) {
+        if known.generation != generation {
+            known.chains.clear();
+            known.generation = generation;
+        }
+        known.chains.retain(|_, (_, until)| *until > at);
+        if let Some(kept) = known.chains.get(chain) {
             return Ok(kept.clone());
         }
         drop(known);
-        let verified = verified(self, chain, Usage::ClientAuth)?;
+        let verified = verified_against(self, chain, Usage::ClientAuth, lists().as_ref())?;
         let mut known = self.known.locked();
-        if known.len() >= KNOWN {
-            known.clear();
+        if known.chains.len() >= KNOWN {
+            known.chains.clear();
         }
-        known.insert(chain.to_vec(), verified.clone());
+        // Kept only under the lists it was verified against.
+        if known.generation == generation {
+            known.chains.insert(chain.to_vec(), verified.clone());
+        }
         drop(known);
         Ok(verified)
     }
@@ -141,23 +182,37 @@ struct Vouched {
     role: Option<Role>,
     /// The certificate it proved, which its role is read from.
     presented: Presented,
+    /// The chain it is verified by again on each act, once under each
+    /// standing of the revocation lists.
+    chain: Vec<Vec<u8>>,
     until: i64,
     through: String,
 }
 
 /// The caller `chain` (DER, leaf first) proves — verified against the
-/// anchors `relaying` holds for `usage` and run through the node's own gate
-/// — and until when its path is valid: the earliest end of its leaf, its
+/// anchors `relaying` holds for `usage` and the revocation lists as they
+/// stand, and run through the node's own gate — and until when its path is valid: the earliest end of its leaf, its
 /// intermediates and its anchor ([`authenticate::x509::Path::not_after`]).
 ///
 /// # Errors
 ///
 /// The chain, its verification or the gate, in words.
 pub fn verified(relaying: &Relaying, chain: &[Vec<u8>], usage: Usage) -> Result<Known, String> {
+    let (lists, _) = relaying.standing()?;
+    verified_against(relaying, chain, usage, lists().as_ref())
+}
+
+/// [`verified`], against `lists`, read by its caller.
+fn verified_against(
+    relaying: &Relaying,
+    chain: &[Vec<u8>],
+    usage: Usage,
+    lists: Option<&Revocation>,
+) -> Result<Known, String> {
     let der: Vec<&[u8]> = chain.iter().map(Vec::as_slice).collect();
     let leaf = der.first().copied().ok_or("REFUSED. The chain is empty")?;
     let read = Chain::from_der(&der).map_err(|failed| failed.to_string())?;
-    let path = verify(&read, &relaying.anchors, usage, None, now())
+    let path = verify(&read, &relaying.anchors, usage, lists, now())
         .map_err(|failed| format!("REFUSED. The certificate: {failed}"))?;
     let identity = caller::certificate(leaf)?;
     if !identity.verified.is_proven() {
@@ -201,6 +256,7 @@ pub fn vouch(
             identity,
             role,
             presented,
+            chain: chain.to_vec(),
             until,
             through: through.to_string(),
         },
@@ -211,7 +267,8 @@ pub fn vouch(
 
 /// The caller the node's `handle` holds, the role granted it and the
 /// certificate it proved, where it was vouched for `through` this very
-/// account and its certificate has not ended; `None` — no one — otherwise.
+/// account, its certificate has not ended and the authority has not revoked
+/// it since; `None` — no one — otherwise.
 #[must_use]
 pub fn proven(
     relaying: &Relaying,
@@ -224,12 +281,24 @@ pub fn proven(
         held.remove(&handle);
         return None;
     }
-    let theirs = (caller.through == through).then(|| {
-        let presented = caller.presented.clone();
-        (caller.identity.clone(), caller.role, presented)
-    });
+    if caller.through != through {
+        return None;
+    }
+    let theirs = (
+        caller.identity.clone(),
+        caller.role,
+        caller.presented.clone(),
+    );
+    if relaying.revocation.is_none() {
+        return Some(theirs);
+    }
+    let chain = caller.chain.clone();
     drop(held);
-    theirs
+    if relaying.verified_once(&chain).is_err() {
+        relaying.held().remove(&handle);
+        return None;
+    }
+    Some(theirs)
 }
 
 /// Let the node's `handle` go, where `through` is the account it was
@@ -380,6 +449,39 @@ mod tests {
             Relaying::new(Vec::new(), "", Arc::new(Stepped::default())),
             Err(_)
         );
+    }
+
+    #[test]
+    fn a_caller_the_authority_revokes_is_refused_and_one_vouched_for_is_let_go() {
+        let authority = Authority::new();
+        let leaf = |name: &str, serial: u64| {
+            let (person, _, _) = authority.pem_numbered(name, serial);
+            Chain::from_pem(&person).expect("a chain").leaf().to_vec()
+        };
+        let (alice, bob) = (leaf("alice", 7), leaf("bob", 8));
+        let lists = tls::Revocation::from_lists(&authority.revoking(&[])).expect("a list");
+        let lists = Arc::new(lists);
+        let (_, _, anchors) = authority.pem("anchors");
+        let relaying = relaying(&anchors, Arc::new(Stepped::default()));
+        let relaying = relaying.revoking(Some(Arc::clone(&lists)));
+        let nobody = Vec::new();
+        let grants = Grants::listed([&nobody, &nobody, &nobody]);
+        let vouching =
+            |leaf: &Vec<u8>| vouch(&relaying, "HOST\\gui", std::slice::from_ref(leaf), &grants);
+        let (hers, his) = (
+            vouching(&alice).expect("alice"),
+            vouching(&bob).expect("bob"),
+        );
+        assert_matches!(proven(&relaying, hers, "HOST\\gui"), Some(_));
+
+        lists
+            .replace(&authority.revoking(&[7]))
+            .expect("alice revoked");
+        assert_matches!(proven(&relaying, hers, "HOST\\gui"), None, "let go");
+        assert_matches!(proven(&relaying, his, "HOST\\gui"), Some(_), "bob stands");
+        let refused = vouching(&alice).expect_err("revoked");
+        assert!(refused.contains("revoked"), "{refused}");
+        vouching(&bob).expect("bob again");
     }
 
     #[test]

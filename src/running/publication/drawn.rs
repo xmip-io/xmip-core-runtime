@@ -510,6 +510,7 @@ mod tests {
             bytes: 2 * 1024 * 1024 + 7,
             behind: 3,
             place: Some(1),
+            bootstrap: persist::storage::standby::Bootstrap::Ready,
         }
     }
 

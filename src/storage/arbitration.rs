@@ -21,6 +21,10 @@ pub(super) fn plan(
     local.storage.nodes.clear();
     local.storage.witness = None;
     let serving = Serving {
+        scope: crate::running::publication::location(
+            &document.service.cluster_name,
+            &document.service.node_name,
+        ),
         listen: local.storage.listen.clone().ok_or_else(|| {
             Refusal::at(
                 crate::service::StartupPhase::ValidateStartup,

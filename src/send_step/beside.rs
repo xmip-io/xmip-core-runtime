@@ -28,16 +28,16 @@
 //! no send here heads, one further behind, one where another waits beside
 //! already, and all of them once the step closes. As a Message heads its
 //! sequences here, and again as its pass ends with nothing beside it, the
-//! next behind it is taken up from its queue at once (`super::behind`), so a
+//! next behind it is handed over by the step's heads at once, so a
 //! sequence that fell behind is carried one beside the other again.
 
 use persist::storage::{Position, Watched};
+use xcore::JourneyId;
 use xcore::lock::Locked;
 use xcore::told::told;
 
 use super::state::Ahead;
 use super::{Departure, SendStep};
-use crate::sequence::TakenUp;
 
 /// What a pass found behind is to do ([`SendStep::wait_beside`]).
 pub(super) enum Beside {
@@ -87,7 +87,6 @@ impl SendStep {
                     next: hint,
                 },
             );
-            state.take_up(Watched::Head(sequence));
         }
         state.hand |= !next.is_empty();
         state.beside_next.extend(next);
@@ -203,30 +202,27 @@ impl SendStep {
         Beside::Waits
     }
 
+    /// The sequences the Message waiting beside the send of `ahead` holds a
+    /// place in, none where none waits there: what it asks as it goes on.
+    pub(super) fn beside_waits_on(&self, ahead: JourneyId) -> Vec<u128> {
+        let state = self.lock();
+        state.beside.get(&ahead).map_or_else(Vec::new, |waiting| {
+            crate::sequence::held_by(&waiting.work.journey)
+                .map(|(queue, _)| queue)
+                .collect()
+        })
+    }
+
     /// The pass of `departure` ended — its hand-on answered, or nothing
     /// written: no longer ahead here, and the one waiting beside it to be
     /// passed again now, by the caller; given back instead where the step
-    /// closed. Where none waits beside it, the next behind it is taken up
-    /// from its queue now.
+    /// closed. Where none waits beside it, who heads its sequences now is
+    /// handed over by the step's heads (`super::SendStep::moved`).
     pub(super) fn passed_on(&self, departure: &Departure) -> Option<Departure> {
         let id = departure.work.journey.journey_id();
         let mut state = self.lock();
-        let mut ended = Vec::new();
-        state.ahead.retain(|queue, ahead| {
-            let gone = ahead.id == id;
-            if gone {
-                ended.push(*queue);
-            }
-            !gone
-        });
-        let Some(mut next) = state.beside.remove(&id) else {
-            for queue in ended {
-                state.take_up(Watched::Head(queue));
-            }
-            drop(state);
-            self.wake.notify_all();
-            return None;
-        };
+        state.ahead.retain(|_, ahead| ahead.id != id);
+        let mut next = state.beside.remove(&id)?;
         if state.closed {
             let place = (next.work.journey.journey_id(), next.queue);
             let owned = state.let_go(place, self.letting_go(), false);
@@ -236,7 +232,7 @@ impl SendStep {
                 self.storage.release(&next.claim),
                 "the claim of a Message waiting beside a send given back as its step closed",
             );
-            self.let_go_kept(next.queue, owned.as_ref(), TakenUp::Gone);
+            self.let_go_kept(next.queue, owned.as_ref());
             self.wake.notify_all();
             return None;
         }

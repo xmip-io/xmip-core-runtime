@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use persist::PersistError;
 use persist::storage::{
-    ActOutcome, ActRecord, AdministrationKind, AdministrationRecord, AdministrationStorage,
-    AuditEntry, Claim, DeadEntry, DeadQueue, DuePart, DueQueue, Durable, FailedQueue, HandOn, Head,
-    HeldQueue, JourneyRecord, KeptAudit, MessageRecord, Moved, Position, Publication, Query,
-    Replay, Replayed, StreamChunk, StreamRecord, Waiter, XmipStorage,
+    ActOutcome, ActRecord, AdministrationStorage, AuditEntry, Claim, DeadEntry, DeadQueue, DuePart,
+    DueQueue, Durable, FailedQueue, HandOn, Head, HeldQueue, JourneyRecord, KeptAudit,
+    MessageRecord, Moved, Position, Publication, Query, Replay, Replayed, ScopePauseRecord,
+    StreamChunk, StreamRecord, SubscriptionStateRecord, Waiter, XmipStorage,
 };
 use xcore::{AuditId, JourneyId, MessageId, StreamId};
 
@@ -317,24 +317,30 @@ impl XmipStorage for Halts {
 }
 
 impl AdministrationStorage for Halts {
-    fn write_administration(&self, record: &AdministrationRecord) -> Result<(), PersistError> {
-        self.0.write_administration(record)
+    fn write_scope_pause(&self, pause: &ScopePauseRecord) -> Result<(), PersistError> {
+        self.0.write_scope_pause(pause)
     }
 
-    fn read_administration(
-        &self,
-        kind: AdministrationKind,
-        id: u128,
-    ) -> Result<Option<AdministrationRecord>, PersistError> {
-        self.0.read_administration(kind, id)
+    fn read_scope_pauses(&self, node: &str) -> Result<Vec<ScopePauseRecord>, PersistError> {
+        self.0.read_scope_pauses(node)
     }
 
-    fn remove_administration(
+    fn remove_scope_pause(&self, pause: u128) -> Result<(), PersistError> {
+        self.0.remove_scope_pause(pause)
+    }
+
+    fn write_subscription_state(
         &self,
-        kind: AdministrationKind,
-        id: u128,
+        state: &SubscriptionStateRecord,
     ) -> Result<(), PersistError> {
-        self.0.remove_administration(kind, id)
+        self.0.write_subscription_state(state)
+    }
+
+    fn read_subscription_state(
+        &self,
+        id: u128,
+    ) -> Result<Option<SubscriptionStateRecord>, PersistError> {
+        self.0.read_subscription_state(id)
     }
 
     fn write_secret(&self, secret: &persist::storage::SecretRecord) -> Result<(), PersistError> {

@@ -21,7 +21,7 @@ pub fn steps(design: &str) -> Contracts {
     let design = configure::parse_application(design).expect("an Application");
     let levels = design.receive_levels("In").expect("a Receive Location In");
     Contracts::open(
-        &node.receive_locations[0],
+        (&node.receive_locations[0], Steps::default()),
         Some((levels, Steps::of_application(&design))),
         Lane::Small,
         &Linked::default(),

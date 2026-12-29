@@ -109,6 +109,10 @@ pub struct Running {
     /// Each Location it knows and did not start, where it is published
     /// beneath its node.
     not_started: Vec<String>,
+    /// Whom to ask about each Receive Location and Send Port, where one is
+    /// named, by where it is published beneath its node
+    /// (`ExecutionTree::contacts`).
+    contacts: Vec<(String, String)>,
     stopping: Arc<Stopping>,
     /// What the serving thread owns, held from the start to the activation.
     served: Option<serving::Served>,
@@ -348,7 +352,10 @@ impl Running {
             service.stop();
         }
         // It takes no act more once its own work stopped.
-        drop(xcore::lock::Locked::locked(&self.acts).take());
+        let acts = xcore::lock::Locked::locked(&self.acts).take();
+        if let Some(acts) = acts {
+            xcore::told::told(acts.stop(), "the node's act watch stopped");
+        }
         // It gathers no more before it stops following its members.
         self.stop_gathering();
         // Its row says it stopped in order while its Storage still serves,

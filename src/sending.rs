@@ -38,6 +38,7 @@ use crate::budget::{Ceiling, Lane};
 use crate::departure::{Departed, said};
 use crate::linked::RetryGuard;
 use crate::presenting::Presentation;
+use crate::receiving::Contracts;
 use crate::sequence::{Point, PointKind};
 
 /// Each Send Port's guards, by its name, in the order they are asked.
@@ -119,6 +120,19 @@ pub struct Sends {
     /// Each Send Port's guards, which judge every try of it that did not
     /// send ([`guards`]).
     pub guards: SendGuards,
+    /// What each Send Port and Send Location attach, opened: one of each
+    /// pair that attaches anything.
+    pub steps: Vec<SendSteps>,
+}
+
+/// The compiled calls a Message is sent through at one Send Port by one
+/// Send Location: its Transformations and Demotions, the Port's first, then
+/// its Preparation Steps, the Port's first.
+#[derive(Clone, Debug)]
+pub struct SendSteps {
+    pub port: String,
+    pub location: String,
+    pub calls: Contracts,
 }
 
 impl fmt::Debug for Sends {
@@ -129,6 +143,7 @@ impl fmt::Debug for Sends {
             .field("ports", &self.ports)
             .field("points", &self.points)
             .field("guarded", &self.guards.keys().collect::<Vec<_>>())
+            .field("steps", &self.steps)
             .finish()
     }
 }
@@ -182,6 +197,16 @@ impl Sends {
     #[must_use]
     pub fn lane(&self, to: &Subscriber) -> Lane {
         Lane::of(self.takes_large(to))
+    }
+
+    /// What a Message bound for `to` is sent through by the Send Location
+    /// `location`, where either attaches anything.
+    #[must_use]
+    pub fn steps(&self, to: &Subscriber, location: &str) -> Option<&Contracts> {
+        self.steps
+            .iter()
+            .find(|steps| steps.location == location && steps.port == to.name())
+            .map(|steps| &steps.calls)
     }
 
     /// Where `to` is sent on this node.
@@ -375,6 +400,7 @@ mod tests {
     fn out(retry: Option<Retry>) -> DesignedSendPort {
         DesignedSendPort {
             name: "Out".to_string(),
+            contact: None,
             send_locations: Vec::new(),
             retry,
             failover: None,

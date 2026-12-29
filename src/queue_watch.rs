@@ -27,6 +27,7 @@
 //! duration of nothing). The step's stop ends the watch at once
 //! ([`Waiter::stop`]).
 
+use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -43,7 +44,6 @@ pub(crate) const DUE: u32 = 64;
 
 /// What a step's watch waits as, and what more it waits on than the
 /// step's queues.
-#[derive(Debug)]
 pub(crate) struct QueueWatch {
     waiter: Arc<Waiter>,
     more: Mutex<More>,
@@ -52,6 +52,16 @@ pub(crate) struct QueueWatch {
     asked: Mutex<Option<i128>>,
     /// Raised as Xmip Storage answers a wait: it serves.
     answers: Revision,
+    /// Called as Xmip Storage answers a wait ([`QueueWatch::tells`]).
+    told: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+}
+
+impl fmt::Debug for QueueWatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("QueueWatch")
+            .field("waiter", &self.waiter)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Each more waited on, where the step read it, and the queues to read once
@@ -87,6 +97,7 @@ impl QueueWatch {
             more: Mutex::default(),
             asked: Mutex::default(),
             answers: Revision::new(),
+            told: Mutex::default(),
         }
     }
 
@@ -101,6 +112,11 @@ impl QueueWatch {
     /// Storage node answered waits on (`send_step::asking`).
     pub(crate) const fn answers(&self) -> &Revision {
         &self.answers
+    }
+
+    /// `tell` called each time Xmip Storage answers its wait.
+    pub(crate) fn tells(&self, tell: Arc<dyn Fn() + Send + Sync>) {
+        *self.told.locked() = Some(tell);
     }
 
     /// Stopped: its wait ends now, and no other is asked.
@@ -180,6 +196,10 @@ impl QueueWatch {
             let answer = storage.wait_queues(&seen, (bound, DUE), &self.waiter);
             if answer.is_ok() && !self.waiter.is_stopped() {
                 self.answers.raise();
+                let tell = self.told.locked().clone();
+                if let Some(tell) = tell {
+                    tell();
+                }
             }
             match answer {
                 // Renewed, the rest ends at once.

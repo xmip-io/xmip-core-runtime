@@ -146,9 +146,7 @@ fn scanning(
 ) -> Went {
     let step = runtime.send;
     let whole = from == (0, 0);
-    // Before its first entry: a head that moves from here on is the next
-    // read's to take up (`super::behind`).
-    let began = step.lock().behind.began();
+
     let mut present = HashSet::new();
     // What each it finds took so far: the wake reaching this read.
     let mut steps = Steps::default();
@@ -185,7 +183,7 @@ fn scanning(
                 waits.wakes_at(asked.saturating_add(nanos(left)));
             } else {
                 let entry = Entry::read(&held, steps.clone(), reading.took());
-                let met = (Some((read, began)), false);
+                let met = (Some(read), false);
                 match offer(runtime, (to, queue), entry, met, ready) {
                     Some(mut ahead) => heads.append(&mut ahead),
                     // What is due since it was held comes first, in its
@@ -246,7 +244,7 @@ impl Entry {
 /// `to`: passed where this node sends it already or claimed it in a
 /// Publication not yet handed to its send step, is claiming it, passed it
 /// over, or — where `read` says, the scan's read under way — settled it
-/// since that read began; where its Stream holds a place in a sequence and
+/// since that read began; where it holds a place in a sequence and
 /// it was not `handed` over, met by what the step keeps of its queue's
 /// heads (`crate::sequence::Heads`), kept there where it waits behind one —
 /// each head newly found ahead of it said — and passed; else admitted to a
@@ -257,7 +255,7 @@ pub(super) fn offer(
     runtime: &Runtime<'_>,
     (to, queue): (&Subscriber, u128),
     entry: Entry,
-    (read, handed): (Option<(&ScanRead<'_>, u64)>, bool),
+    (read, handed): (Option<&ScanRead<'_>>, bool),
     ready: &dyn Fn(Ready),
 ) -> Option<Positions> {
     let step = runtime.send;
@@ -293,17 +291,14 @@ pub(super) fn offer(
                     .passed
                     .get(&queue)
                     .is_some_and(|set| set.contains(&place))
-                || read.is_some_and(|(read, began)| {
+                || read.is_some_and(|read| {
                     let settled = read.settled_since(&state, id);
                     if settled == Some(true) {
                         // This scan can itself have consumed the settle's
                         // request while reading a page older than the settle.
                         state.revisit(queue, at);
                     }
-                    // Known to wait behind a head no Stream of it holds — its
-                    // Send Port's, its Group's — that has not moved, or behind
-                    // the one this read took up first (`super::behind`).
-                    settled.is_some() || !state.behind.takes(id, queue, began)
+                    settled.is_some()
                 });
             (known, false)
         };
@@ -320,15 +315,18 @@ pub(super) fn offer(
         }
         return Some(Positions::new());
     }
-    // Behind a head its Stream waits on: kept, never claimed or read again
-    // until the head moves.
-    if let Some(queued) = queued.as_ref().filter(|_| !handed) {
-        let met = step
-            .heads
-            .locked()
-            .entry(queue)
-            .or_default()
-            .met(step.storage.as_ref(), queued);
+    // Behind a head it waits on: kept, never claimed or read again until the
+    // head moves — one found behind a place it took late kept as well, which
+    // its queue does not name.
+    if !handed {
+        let mut every = step.heads.locked();
+        let heads = every.entry(queue).or_default();
+        let met = match &queued {
+            Some(queued) => heads.met(step.storage.as_ref(), queued),
+            None if heads.knows(id) => Ok((Met::Known, Positions::new())),
+            None => Ok((Met::Goes, Positions::new())),
+        };
+        drop(every);
         match met {
             Ok((Met::Goes, _)) => {}
             Ok((Met::Waits, ahead)) => return Some(ahead),

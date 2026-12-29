@@ -83,6 +83,8 @@ pub mod outcome;
 #[cfg(feature = "node")]
 pub mod parties;
 #[cfg(feature = "node")]
+pub mod party_secret;
+#[cfg(feature = "node")]
 pub mod pickup;
 #[cfg(feature = "remote")]
 pub mod plane;

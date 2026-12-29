@@ -34,6 +34,9 @@ pub struct ExecutionTree {
     pub modules_to_start: Vec<ModuleConfiguration>,
     pub work_processes_to_start: Vec<WorkProcessConfiguration>,
     pub receive_locations_to_start: Vec<ConfiguredLocation>,
+    /// Whom to ask about each bound Receive Location, by its name, where
+    /// its design says ([`ExecutionTree::contacts`]).
+    pub receive_contacts: Vec<(String, String)>,
     /// The Receive Ports of the Applications the node binds that its bound
     /// Receive Locations are at, each Location with the depth it states
     /// (ADR-0031, amendment 2026-10-01).
@@ -174,6 +177,7 @@ pub fn build_execution_tree(
             modules_to_start,
             work_processes_to_start,
             receive_locations_to_start,
+            receive_contacts: bound.receive_contacts,
             receive_ports: bound.receive_ports,
             send_locations_to_start,
             send_ports: bound.send_ports,

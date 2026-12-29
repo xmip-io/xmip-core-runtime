@@ -19,6 +19,11 @@ pub type Place = Box<dyn Fn() -> Option<usize> + Send + Sync>;
 /// Storage refused its start below it (`super::numbering::floored`).
 pub type Floor = Box<dyn Fn(u64) -> Result<(), String> + Send + Sync>;
 
+/// What its node does with Xmip Storage first, once that is reached, before
+/// its row is written: tried again as the row is, and waiting by the waiter
+/// it is handed, which the node's stop ends.
+pub type Opening = Box<dyn Fn(&Waiter) -> Result<(), String> + Send>;
+
 /// What the node holds of the members, and what it has to say of them.
 pub struct Followed {
     storage: Arc<dyn XmipStorage>,
@@ -124,9 +129,22 @@ impl Followed {
         &self.read
     }
 
-    /// The row written, then the table followed, until [`Followed::end`];
-    /// a start refused as superseded follows nothing.
-    pub(super) fn run(&self, preference: Option<&super::preference::Preference>) {
+    /// `opening` done where there is one, the row written, then the table
+    /// followed, until [`Followed::end`]; a start refused as superseded
+    /// follows nothing.
+    pub(super) fn run(
+        &self,
+        preference: Option<&super::preference::Preference>,
+        opening: Option<Opening>,
+    ) {
+        if let Some(opening) = opening {
+            while !self.waiter.is_stopped() {
+                match opening(&self.waiter) {
+                    Ok(()) => break,
+                    Err(problem) => self.failed(&problem),
+                }
+            }
+        }
         while !self.waiter.is_stopped() {
             match self.storage.write_member(&self.placed()) {
                 Ok(()) => {

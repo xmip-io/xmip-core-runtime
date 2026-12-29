@@ -32,9 +32,10 @@
 //! resume is taken for any scope paused, whatever it holds now.
 //!
 //! **What is paused is operator state** in the administration database —
-//! what, by whom, since when (`deployment-model.md` section 7) — one record
-//! for the node, written before the act is said to be done and read back as
-//! the node starts: a scope paused before a restart is paused after it.
+//! what, by whom, since when (`deployment-model.md` section 7) — a row for
+//! each scope paused, written, or removed by its resume, before the act is
+//! said to be done, and read back as the node starts: a scope paused before
+//! a restart is paused after it.
 //!
 //! **Paused is a mood** (ADR-0052 clause 4; ADR-0041): the node publishes a
 //! scope paused, and each one taking work that a pause holds, `Paused`,
@@ -44,17 +45,14 @@ use std::fmt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
-use codec::cursor::Cursor;
-use codec::field::{read_text, text};
-use codec::form::{Form, from_numbered};
-use codec::writer::ByteWriter;
 use node::artifact::{self, ArtifactKind};
 use node::{Scope, Stage};
 use observe::Health;
-use persist::storage::{AdministrationKind, XmipStorage, named};
+use persist::storage::XmipStorage;
 use xaudit::program_audit::ProgramAudit;
 use xcore::lock::Locked;
 
+use crate::pickup::Pickup;
 use crate::send_step::SendStep;
 use crate::stopping::Nudge;
 use crate::work_step::WorkStep;
@@ -63,12 +61,12 @@ mod acting;
 #[cfg(test)]
 mod tests;
 
-/// The form's number, the first byte of every record of what is paused.
-const FORM: u8 = 1;
-
 /// Every node's scope pause in this process, for the act its door takes
 /// (`crate::applied`).
 static REGISTERED: crate::registry::Registry<ScopePause> = crate::registry::Registry::new();
+
+/// The count of the scopes paused while what is paused is not read back.
+const UNREAD: usize = usize::MAX;
 
 /// A scope an operator paused: what, by whom, since when.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -77,23 +75,6 @@ pub struct Paused {
     pub scope: String,
     pub by: String,
     pub since_unix_nanos: i64,
-}
-
-/// A paused scope's fields, `codec::form::Form`.
-impl Form for Paused {
-    fn write(&self, out: &mut Vec<u8>) {
-        text(out, &self.scope);
-        text(out, &self.by);
-        out.i64_be(self.since_unix_nanos);
-    }
-
-    fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
-        Ok(Self {
-            scope: read_text(cursor)?,
-            by: read_text(cursor)?,
-            since_unix_nanos: cursor.i64_be()?,
-        })
-    }
 }
 
 /// The scopes paused on one node, and what a resume wakes.
@@ -105,12 +86,13 @@ pub struct ScopePause {
     works: Vec<String>,
     storage: Arc<dyn XmipStorage>,
     audit: Option<ProgramAudit>,
-    /// Its operator record's identifier.
-    record: u128,
     paused: Mutex<Vec<Paused>>,
     /// How many scopes are paused: none, and what takes work asks no
-    /// further ([`ScopePause::holds`]).
+    /// further ([`ScopePause::holds`]); [`UNREAD`] until it is read back.
     count: AtomicUsize,
+    /// The node's Subscriptions, read back with what is paused: work let go
+    /// on routes by them.
+    pickup: Option<Arc<Pickup>>,
     /// Each Location's word that ends its rest while held.
     resting: Mutex<Vec<Nudge>>,
     /// The node's send and Work Process steps, which a resume asks to read
@@ -141,32 +123,72 @@ impl ScopePause {
         storage: Arc<dyn XmipStorage>,
         audit: Option<ProgramAudit>,
     ) -> Result<Arc<Self>, String> {
-        let record = named(&format!("{node}/paused"));
-        let unread = |error: &dyn fmt::Display| {
-            format!("what is paused on {node} could not be read: {error}")
-        };
-        let paused: Vec<Paused> = match storage
-            .read_administration(AdministrationKind::Operator, record)
-            .map_err(|error| unread(&error))?
-        {
-            Some(kept) => {
-                from_numbered(&kept.body, FORM, "what is paused").map_err(|e| unread(&e))?
-            }
-            None => Vec::new(),
-        };
+        let pause = Self::unread(node, works, (storage, audit), None);
+        pause.read_back()?;
+        Ok(pause)
+    }
+
+    /// [`ScopePause::open`], nothing read of Xmip Storage yet: every scope
+    /// is held until it is read back, `pickup`'s Subscriptions with it
+    /// ([`ScopePause::read_back`]).
+    pub(crate) fn unread(
+        node: &str,
+        works: Vec<String>,
+        (storage, audit): (Arc<dyn XmipStorage>, Option<ProgramAudit>),
+        pickup: Option<Arc<Pickup>>,
+    ) -> Arc<Self> {
         let pause = Arc::new(Self {
             node: node.to_string(),
             works,
             storage,
             audit,
-            record,
-            count: AtomicUsize::new(paused.len()),
-            paused: Mutex::new(paused),
+            count: AtomicUsize::new(UNREAD),
+            pickup,
+            paused: Mutex::default(),
             resting: Mutex::default(),
             steps: OnceLock::new(),
         });
         REGISTERED.register(&pause);
-        Ok(pause)
+        pause
+    }
+
+    /// Whether what is paused is still to be read back.
+    pub(crate) fn is_unread(&self) -> bool {
+        self.count.load(Ordering::Acquire) == UNREAD
+    }
+
+    /// What is paused read back from Xmip Storage, the node's Subscriptions
+    /// first, and everything it does not hold let go on at once. Once: a
+    /// second call reads nothing.
+    ///
+    /// # Errors
+    /// Xmip Storage could not be read: every scope is held still, since a
+    /// pause that cannot be read back is a pause that could be lost.
+    pub(crate) fn read_back(&self) -> Result<(), String> {
+        if !self.is_unread() {
+            return Ok(());
+        }
+        if let Some(pickup) = &self.pickup {
+            pickup.read_back()?;
+        }
+        let read: Vec<Paused> = self
+            .storage
+            .read_scope_pauses(&self.node)
+            .map_err(|error| format!("what is paused on {} could not be read: {error}", self.node))?
+            .into_iter()
+            .map(Paused::from)
+            .collect();
+        let mut paused = self.lock();
+        // Read by another meanwhile, an act may have changed it since.
+        if !self.is_unread() {
+            return Ok(());
+        }
+        let count = read.len();
+        *paused = read;
+        self.count.store(count, Ordering::Release);
+        drop(paused);
+        self.resumed();
+        Ok(())
     }
 
     /// The node's `send` and `work` steps keep to this pause, and a resume
@@ -182,10 +204,11 @@ impl ScopePause {
     }
 
     /// Whether `scope` is held: it, a scope above it or its stage whole is
-    /// paused. Nothing is looked through while nothing is paused.
+    /// paused, or what is paused is not read back yet. Nothing is looked
+    /// through while nothing is paused.
     #[must_use]
     pub fn holds(&self, scope: &str) -> bool {
-        self.pausing() && self.holding(scope).is_some()
+        self.pausing() && (self.is_unread() || self.holding(scope).is_some())
     }
 
     /// Whether the work `name` of `kind` on the node at `node` is held, as
@@ -266,6 +289,13 @@ impl ScopePause {
             Some(paused) if Scope::new(&paused.scope) == within || works => (
                 Health::Paused,
                 format!("{}; {evidence}", said(&paused, scope)),
+            ),
+            None if works && self.is_unread() => (
+                health.max(Health::Paused),
+                format!(
+                    "held: takes no new work until Xmip Storage has a primary to say what an \
+                     operator paused; {evidence}"
+                ),
             ),
             _ => (health, evidence),
         }

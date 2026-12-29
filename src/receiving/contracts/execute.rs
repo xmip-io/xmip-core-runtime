@@ -1,5 +1,6 @@
-//! Receive steps on bounded Messages. Only the final rewritten Stream
-//! needs a Ledger write. No configured calls means no buffer or extra I/O.
+//! The calls run on bounded Messages. On receive only the final rewritten
+//! Stream needs a Ledger write; on send nothing is written, and a try again
+//! runs them again. No configured calls means no buffer or extra I/O.
 
 use std::io::{self, Read, Write};
 
@@ -7,6 +8,8 @@ use message::{Message, MessageCreationSource, MessageSection};
 use stream::Stream;
 use xcore::{MessageId, SectionId, StreamId};
 
+#[cfg(feature = "dynamic-loading")]
+use super::opening::OWN;
 use super::{Action, Check, Contracts};
 use crate::budget::Ceiling;
 use crate::message_path::Runtime;
@@ -30,7 +33,7 @@ impl Write for Output {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let length = self.bytes.len().saturating_add(buf.len());
         if length as u64 > self.ceiling.bytes() {
-            return Err(io::Error::other("receive step exceeded its byte ceiling"));
+            return Err(io::Error::other("a step exceeded its byte ceiling"));
         }
         self.bytes.extend_from_slice(buf);
         Ok(buf.len())
@@ -75,16 +78,34 @@ impl Check {
                 let context = message.context().clone().with_value(unit.property(), value);
                 return Ok(message.assigned(MessageId::new(runtime.ids.next_u128()), context));
             }
+            #[cfg(feature = "dynamic-loading")]
+            Action::Promoted(unit) => {
+                let read = source.reader().map_err(|_private| self.refused());
+                let values = read.and_then(|mut content| {
+                    let promoted = unit.promote(&mut content);
+                    promoted.map_err(|_private| self.refused())
+                })?;
+                if values.is_empty() {
+                    return Ok(message);
+                }
+                let mut context = message.context().clone();
+                for (property, value) in values {
+                    // What a unit promotes is known only as it runs.
+                    if property.starts_with(OWN) {
+                        return Err(self.refused());
+                    }
+                    context = context.with_value(property, value);
+                }
+                return Ok(message.assigned(MessageId::new(runtime.ids.next_u128()), context));
+            }
             Action::Transform(unit, _, media) => {
-                let mut output = Output::new(ceiling);
-                let mut input = source.reader().map_err(|_private| self.refused())?;
-                unit.transform(&message, &mut input, &mut output)
-                    .map_err(|_private| self.refused())?;
-                Stream::new(
-                    StreamId::new(runtime.ids.next_u128()),
-                    output.bytes,
-                    Some((*media).to_string()),
-                )
+                let media = media.map(str::to_string);
+                self.transformed(unit.as_ref(), runtime, (&message, media), ceiling)?
+            }
+            #[cfg(feature = "dynamic-loading")]
+            Action::Rewrite(unit) => {
+                let media = source.media_type().map(str::to_string);
+                self.transformed(unit.as_ref(), runtime, (&message, media), ceiling)?
             }
             Action::Demote(unit) => {
                 if !message.context().contains_key(&unit.context_key) {
@@ -102,19 +123,51 @@ impl Check {
             }
         };
         ceiling.admits(changed.length()).map_err(Refused::Ceiling)?;
-        let section = MessageSection {
-            section_id: SectionId::new(runtime.ids.next_u128()),
-            name: None,
-            stream: changed,
-            contract: None,
-        };
-        Ok(message.transformed(
-            MessageId::new(runtime.ids.next_u128()),
-            vec![section],
-            message.context().clone(),
-            MessageCreationSource::Transformation,
-        ))
+        Ok(rewritten(runtime, &message, changed))
     }
+
+    /// What `unit` makes of the content of `message`, of the type `media`.
+    fn transformed(
+        &self,
+        unit: &dyn transform::Transform,
+        runtime: &Runtime<'_>,
+        (message, media): (&Message, Option<String>),
+        ceiling: Ceiling,
+    ) -> Result<Stream, Refused> {
+        let mut output = Output::new(ceiling);
+        let mut input = message.sections()[0]
+            .stream
+            .reader()
+            .map_err(|_private| self.refused())?;
+        unit.transform(message, &mut input, &mut output)
+            .map_err(|_private| self.refused())?;
+        let stream = StreamId::new(runtime.ids.next_u128());
+        Ok(Stream::new(stream, output.bytes, media))
+    }
+}
+
+/// `message` with `content` as its one Section.
+fn rewritten(runtime: &Runtime<'_>, message: &Message, content: Stream) -> Message {
+    let section = MessageSection {
+        section_id: SectionId::new(runtime.ids.next_u128()),
+        name: None,
+        stream: content,
+        contract: None,
+    };
+    message.transformed(
+        MessageId::new(runtime.ids.next_u128()),
+        vec![section],
+        message.context().clone(),
+        MessageCreationSource::Transformation,
+    )
+}
+
+/// Why a Message is not sent as its steps would have it, and whether
+/// another try may come to something else.
+#[derive(Debug)]
+pub(crate) struct Unsent {
+    pub(crate) retryable: bool,
+    pub(crate) detail: String,
 }
 
 // A broken Ledger read is an operational failure, even when the unit
@@ -194,10 +247,53 @@ impl Contracts {
                 .map_err(|reason| Box::new(Arrived::Refused { reason }))?;
         }
         let payload = &message.sections()[0].stream;
-        if payload.id() != original && self.records().is_none() {
+        if payload.id() != original && self.debatching().is_none() {
             keep(runtime, payload, private)?;
         }
         Ok(message)
+    }
+
+    /// What `message` is sent as: its content, read whole, through each call
+    /// in order. It is held in memory, at most `ceiling` of it.
+    pub(crate) fn sent(
+        &self,
+        runtime: &Runtime<'_>,
+        message: &Message,
+        ceiling: Ceiling,
+    ) -> Result<Stream, Unsent> {
+        let refused = |reason: Refused| Unsent {
+            retryable: false,
+            detail: reason.to_string(),
+        };
+        let mut whole = Output::new(ceiling);
+        let share = runtime.send.share();
+        io::copy(&mut share.sections(message.sections()), &mut whole).map_err(|why| Unsent {
+            retryable: true,
+            detail: why.to_string(),
+        })?;
+        let sections = message.sections();
+        let media = sections.first().and_then(|one| one.stream.media_type());
+        let content = |bytes, media: Option<&str>| {
+            let stream = StreamId::new(runtime.ids.next_u128());
+            Stream::new(stream, bytes, media.map(str::to_string))
+        };
+        let mut message = rewritten(runtime, message, content(whole.bytes, media));
+        for check in &self.0 {
+            if let Action::Prepare(unit) = check.action.as_ref() {
+                let mut output = Output::new(ceiling);
+                let prepared = message.sections()[0]
+                    .stream
+                    .reader()
+                    .is_ok_and(|mut input| unit.prepare(&mut input, &mut output).is_ok());
+                if !prepared {
+                    return Err(refused(check.refused()));
+                }
+                message = rewritten(runtime, &message, content(output.bytes, None));
+            } else {
+                message = check.apply(runtime, message, ceiling).map_err(refused)?;
+            }
+        }
+        Ok(message.sections()[0].stream.clone())
     }
 }
 

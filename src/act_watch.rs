@@ -29,7 +29,7 @@
 
 use std::fmt;
 use std::sync::{Arc, Mutex, Weak};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use persist::storage::{ActRecord, Position, Waiter, Watched, XmipStorage};
 use xaudit::program_audit::ProgramAudit;
@@ -72,8 +72,8 @@ impl fmt::Debug for ActWatch {
     }
 }
 
-/// An act watch on its thread, stopped as it is dropped: its thread waited
-/// for at most the bound of one wait, and left to end alone past it.
+/// An act watch on its thread, until it is stopped; dropped, it asks its
+/// thread to end and waits for nothing.
 pub struct ActWatching {
     watch: Arc<ActWatch>,
     thread: Option<Ends<()>>,
@@ -243,14 +243,24 @@ impl ActWatch {
     }
 }
 
+impl ActWatching {
+    /// Stopped: its wait ends now, an act it is taking is decided first, and
+    /// its thread is waited for at most the bound of one wait.
+    ///
+    /// # Errors
+    ///
+    /// Its thread had not ended by then, left to end alone, or panicked.
+    pub fn stop(mut self) -> Result<(), String> {
+        self.watch.stop();
+        self.thread.take().map_or(Ok(()), |thread| {
+            thread.stopped_within(self.bound, "the act watch")
+        })
+    }
+}
+
 impl Drop for ActWatching {
     fn drop(&mut self) {
         self.watch.stop();
-        if let Some(thread) = self.thread.take() {
-            // Its wait ends at once on the stop; an act it is taking is
-            // decided first. A panic it ended in is told.
-            thread.joined_by(Instant::now() + self.bound, "the act watch");
-        }
         RUNNING.locked().retain(|held| {
             held.upgrade()
                 .is_some_and(|w| !Arc::ptr_eq(&w, &self.watch))

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use xcore::JourneyId;
 
 use super::admission::{Owned, Places};
-use super::{Departure, PortFigures, behind, figures, settles, steps};
+use super::{Departure, PortFigures, figures, settles, steps};
 use crate::budget::Lane;
 use crate::queue_watch::Woken;
 use crate::sequence::Queued;
@@ -56,12 +56,7 @@ pub(super) struct State {
     /// moves a Message to a new place, where it is read again. By queue, so
     /// a whole read of one forgets what has left it.
     pub(super) passed: HashMap<u128, HashSet<(JourneyId, u64)>>,
-    /// Found behind a head its Stream holds no place in — its Send Port's,
-    /// its Send Location's or its Group's sequence — its claim given back:
-    /// taken up again once what it waits on moves (`super::behind`). One
-    /// behind its Stream's own is kept by the step's heads instead
-    /// (`super::SendStep`'s `heads`).
-    pub(super) behind: behind::Behind,
+
     /// By queue, where its reads go on from: the place after the last
     /// Message due since it was held that a read passed
     /// (`persist::storage::DueQueue::after`); from the start where none
@@ -71,8 +66,8 @@ pub(super) struct State {
     /// way: where that read's reads go on from at the latest, so what it
     /// passed while held here is read again.
     pub(super) lowered: HashMap<u128, u64>,
-    /// Queues read from their start at their next read: what waits behind a
-    /// head their reads passed moved (`super::behind`).
+    /// Queues read from their start at their next read: a Message let go of
+    /// at a place no read here met.
     pub(super) whole: HashSet<u128>,
     /// Taken up from the step's heads to wait beside the send ahead of it
     /// (`super::beside`), each with its queue: read by its place and
@@ -139,18 +134,6 @@ impl State {
     pub(super) fn revisit(&mut self, queue: u128, at: (u64, u64)) {
         if at.0 == 0 {
             self.lower(queue, at);
-            if !self.asked.contains(&queue) {
-                self.asked.push(queue);
-            }
-        }
-    }
-
-    /// What waits behind the head `watched` moved, here: the first behind
-    /// it in each queue it waits in taken up by the next read of that queue,
-    /// read from its start, since the reads there passed it.
-    pub(super) fn take_up(&mut self, watched: persist::storage::Watched) {
-        for queue in self.behind.take_up(watched) {
-            self.whole.insert(queue);
             if !self.asked.contains(&queue) {
                 self.asked.push(queue);
             }

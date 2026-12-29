@@ -90,7 +90,11 @@ impl Running {
             let anchors = crate::presented::file(&self.configuration, "operate", anchors)?;
             let anchors = String::from_utf8_lossy(&anchors);
             let relaying = Relaying::new(relay.to_vec(), &anchors, Arc::clone(&self.clock))
-                .map_err(|why| format!("[operate] relay: {why}"))?;
+                .map_err(|why| format!("[operate] relay: {why}"))?
+                .revoking(crate::presented::revocation(
+                    &self.configuration,
+                    "operate",
+                )?);
             let relaying = Arc::new(relaying);
             for listener in &listeners {
                 listener.relay(Arc::clone(&relaying));

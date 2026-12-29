@@ -46,7 +46,7 @@ use xcore::lock::Locked;
 use xcore::told::told;
 
 use observe::{Subscription as Published, now_unix_nanos};
-use persist::storage::{AdministrationKind, XmipStorage, named};
+use persist::storage::{XmipStorage, named};
 use route::Subscriber;
 use xaudit::program_audit::ProgramAudit;
 use xcore::wake::Wake;
@@ -59,6 +59,7 @@ use crate::tuning::Tuning;
 mod acting;
 mod delivery;
 mod holding;
+mod read_back;
 mod released;
 mod replay;
 mod state;
@@ -109,7 +110,7 @@ impl fmt::Debug for Pickup {
 static REGISTERED: crate::registry::Registry<Pickup> = crate::registry::Registry::new();
 
 /// The URI naming the Subscription `name` on the node at `node`, whose
-/// name-based identifier its queue and its operator record are found by.
+/// name-based identifier its queue and its standing are found by.
 fn uri(node: &str, name: &str) -> String {
     format!("{node}/subscription/{name}")
 }
@@ -152,9 +153,23 @@ impl Pickup {
         node: &str,
         configured: Option<Vec<ConfiguredSubscription>>,
         storage: Arc<dyn XmipStorage>,
-        (audit, clock): (Option<ProgramAudit>, Arc<dyn Clock>),
+        timed: (Option<ProgramAudit>, Arc<dyn Clock>),
         ceiling: Ceiling,
     ) -> Result<Arc<Self>, String> {
+        let pickup = Self::unread(node, configured, storage, timed, ceiling);
+        pickup.read_back()?;
+        Ok(pickup)
+    }
+
+    /// [`Pickup::timed_by`], nothing read of Xmip Storage yet: what its node
+    /// reads back before it takes any work ([`Pickup::read_back`]).
+    pub(crate) fn unread(
+        node: &str,
+        configured: Option<Vec<ConfiguredSubscription>>,
+        storage: Arc<dyn XmipStorage>,
+        (audit, clock): (Option<ProgramAudit>, Arc<dyn Clock>),
+        ceiling: Ceiling,
+    ) -> Arc<Self> {
         let routes = configured.is_some();
         let configured = configured.unwrap_or_default();
         Self::opening(node, configured, storage, (audit, clock, ceiling), routes)
@@ -188,36 +203,23 @@ impl Pickup {
         storage: Arc<dyn XmipStorage>,
         (audit, clock, ceiling): (Option<ProgramAudit>, Arc<dyn Clock>, Ceiling),
         routes: bool,
-    ) -> Result<Arc<Self>, String> {
+    ) -> Arc<Self> {
         let now = now_unix_nanos();
         let audit = audit.map(|program| program.for_node(node));
         let versions = Versions::of(&configured);
         let mut entries = Vec::new();
         for configured in configured {
-            let name = configured.name();
-            let unread = |error: &dyn fmt::Display| format!("the Subscription '{name}': {error}");
-            let queue = named(&uri(node, name));
-            let standing = match storage
-                .read_administration(AdministrationKind::Operator, queue)
-                .map_err(|error| unread(&error))?
-            {
-                Some(record) => Standing::from_record(&record.body).map_err(|e| unread(&e))?,
-                None => Standing {
-                    since_unix_nanos: now,
-                    ..Standing::default()
-                },
-            };
-            let held = storage
-                .read_held(queue, 0, 0)
-                .map_err(|error| unread(&error))?
-                .count;
+            let queue = named(&uri(node, configured.name()));
             entries.push(Entry {
                 configured,
                 queue,
-                pending: held > 0,
-                standing,
+                pending: false,
+                standing: Standing {
+                    since_unix_nanos: now,
+                    ..Standing::default()
+                },
                 acting: Arc::default(),
-                held,
+                held: 0,
                 picked_up: 0,
                 payload_bytes: Some(0),
                 cursor: 0,
@@ -234,6 +236,7 @@ impl Pickup {
             versions,
             state: Mutex::new(State {
                 entries,
+                unread: true,
                 closed: false,
             }),
             wake: Wake::new(),
@@ -242,13 +245,24 @@ impl Pickup {
         });
         pickup.loaded();
         REGISTERED.register(&pickup);
-        Ok(pickup)
+        pickup
     }
 
     pub(crate) fn deliver_summaries(&self) {
         if let Some(delivery) = &self.delivery {
             delivery.wake();
         }
+    }
+
+    /// What a watch of the node's calls as Xmip Storage answers it: a
+    /// routing's record no Storage node answered for is delivered then.
+    pub(crate) fn answered(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        let delivery = Arc::downgrade(self.delivery.as_ref()?);
+        Some(Arc::new(move || {
+            if let Some(delivery) = delivery.upgrade() {
+                delivery.answers();
+            }
+        }))
     }
 
     /// Every node's pickup this process holds.
@@ -468,7 +482,7 @@ mod tests {
         let failing = Failing::over(Arc::clone(crate::ledger::in_memory()));
         let storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
         let pickup = opened(&storage);
-        failing.fail(Operation::WriteAdministration, 1);
+        failing.fail(Operation::WriteSubscriptionState, 1);
         let refused = pickup
             .act("orders", Act::Pause, "alice")
             .expect_err("not taken");
@@ -491,7 +505,7 @@ mod tests {
             saw.send((held, at.standing().remove(0).state))
                 .expect("told");
         };
-        failing.before(Operation::WriteAdministration, Box::new(meanwhile));
+        failing.before(Operation::WriteSubscriptionState, Box::new(meanwhile));
         pickup.act("orders", Act::Pause, "alice").expect("paused");
         let (held, state) = seen.try_recv().expect("routed in the write");
         assert_eq!(

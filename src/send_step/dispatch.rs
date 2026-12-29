@@ -7,7 +7,6 @@
 
 use std::thread::Scope;
 
-use persist::storage::Watched;
 use route::Subscriber;
 use xcore::clock::{between, nanos};
 use xcore::told::told;
@@ -20,7 +19,7 @@ use super::{Departure, SendStep, Settled};
 use crate::message_path::Runtime;
 use crate::pool::Pool;
 use crate::queue_watch::Woken;
-use crate::sequence::TakenUp;
+use crate::sequence::Queued;
 
 /// The send step of `runtime` dispatching on its Send pool in `scope`,
 /// until it is closed and what was handed to it is sent; `settled` is told
@@ -215,13 +214,19 @@ impl SendStep {
         let next = if matches!(ended, Ended::Behind) {
             None
         } else {
-            self.passed_on(departure)
+            let next = self.passed_on(departure);
+            // Who heads each sequence it holds a place in now handed over, in
+            // every queue that keeps one behind it.
+            let held: Vec<_> = crate::sequence::held_by(&departure.work.journey).collect();
+            if !held.is_empty() {
+                self.moved(&held);
+            }
+            next
         };
         let queue = departure.queue;
-        // How the step's heads end it, where they took it up: gone, but
-        // where it is behind its own Stream's head after all — kept again,
-        // waiting on it (`crate::sequence::Heads`).
-        let mut how = TakenUp::Gone;
+        // As the step's heads keep it where its pass ended behind one, by
+        // every place it holds, waiting on it (`crate::sequence::Heads`).
+        let mut behind = None;
         // Its queue read again from it once it is let go of — `whole`, from
         // the start where no read met it — or, where none did and its own
         // Stream's head is what it waits on, on from where its reads went,
@@ -250,57 +255,33 @@ impl SendStep {
                     self.given_back(departure),
                     "the claim of a Message found behind given back",
                 );
-                // What it waits behind, its head as read now: where it
-                // heads every sequence it holds a place in now — one that
-                // only waits for its places among them — its queue is read
-                // at once, so the scan takes it in order; else each head is
-                // waited on, and its queue read the moment any node moves
-                // one (open problem 46, 2026-11-12: until then a head
-                // another node moved was found at the next scan).
-                let behind =
-                    crate::sequence::behind(self.storage.as_ref(), &departure.work.journey);
-                // Behind the head of a sequence its own Stream holds a place
-                // in: kept by the step's heads, who heads it read and waited
-                // on — again where they took it up, else as the read of its
-                // queue below meets it (`crate::sequence::Heads`).
-                let streamed: Vec<(u128, u128)> =
-                    crate::sequence::streamed(departure.work.journey.received()).collect();
-                let own = behind.as_ref().is_ok_and(|waits| {
-                    waits.iter().any(|wait| match wait.watched {
-                        Watched::Head(sequence) => {
-                            streamed.iter().any(|(held, _)| *held == sequence)
-                        }
-                        _ => false,
-                    })
-                });
                 state = self.lock();
-                let kept = state
-                    .owned
-                    .get(&id)
-                    .is_some_and(|owned| owned.kept.is_some());
-                drop(state);
-                // Else known to wait, so no read of its queue claims it again
-                // before one of them moves (`super::behind`); owned here
-                // until it is let go of below, so no read takes it meanwhile.
-                if !own
-                    && let Ok(waits) = &behind
-                    && !waits.is_empty()
-                {
-                    let heads = waits.iter().map(|wait| wait.watched).collect();
-                    self.lock().behind.waits(id, queue, heads);
-                    self.watch.wait_on(waits, queue);
-                }
-                // Its queue read again from it once it is let go of, below,
-                // under the same lock: a read begun while it was still owned
-                // here — one a head's move or what it heads now asked for —
-                // passed it over, and nothing else would ask (found
-                // 2026-11-15, the ledger suite run four copies at once).
-                state = self.lock();
-                if own && kept {
-                    how = TakenUp::Back;
+                let places: Vec<_> = crate::sequence::held_by(&departure.work.journey).collect();
+                let at = state.owned.get(&id).and_then(|owned| owned.at);
+                if let Some(at) = at.filter(|_| !places.is_empty()) {
+                    // Kept by its places, the head of each read and waited
+                    // on: handed over once it heads them, its queue not
+                    // read for it.
+                    let since = self.clock.unix_timestamp_nanos();
+                    behind = Some(Queued {
+                        journey: id,
+                        at,
+                        since: i64::try_from(since).unwrap_or(i64::MAX),
+                        places,
+                    });
                 } else {
-                    again = behind.is_ok();
-                    whole = !own;
+                    // Where it stands in its queue no read said yet: its queue
+                    // read once it is let go of, below, under the same lock,
+                    // since a read begun while it was still owned here passed
+                    // it over — on from where its reads went where its
+                    // Stream's own head is what it waits on, which is before
+                    // it; from the start otherwise.
+                    let stream = &departure.work.journey;
+                    drop(state);
+                    let heads = crate::sequence::stream_heads(self.storage.as_ref(), stream);
+                    state = self.lock();
+                    again = heads.is_ok();
+                    whole = heads.unwrap_or(true);
                 }
             }
             Ended::Untried => {
@@ -372,7 +353,10 @@ impl SendStep {
         }
         state.freed();
         drop(state);
-        self.let_go_kept(queue, owned.as_ref(), how);
+        match &behind {
+            Some(queued) => self.kept_behind(queue, owned.as_ref(), queued),
+            None => self.let_go_kept(queue, owned.as_ref()),
+        }
         if matches!(ended, Ended::Failed { .. }) {
             self.read_failed((departure.to.name(), departure.queue), false);
         }
@@ -388,7 +372,8 @@ impl SendStep {
         self.answered(|| self.holds(id), || self.storage.release(&departure.claim))
     }
 
-    /// `problem` audited, written before it returns: asked holding no lock.
+    /// `problem` audited, written to the audit before it returns: asked
+    /// with none of the step's locks held.
     pub(super) fn failed(&self, problem: &str) {
         if let Some(audit) = &self.audit {
             told(

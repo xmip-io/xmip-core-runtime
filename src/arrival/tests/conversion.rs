@@ -48,7 +48,7 @@ settings={from="xml",to="json"}
     .expect("design");
     let mut gate = location();
     gate.contracts = crate::receiving::Contracts::open(
-        &doc.receive_locations[0],
+        (&doc.receive_locations[0], configure::step::Steps::default()),
         app.receive_levels("party-x")
             .map(|levels| (levels, configure::step::Steps::of_application(&app))),
         gate.lane,

@@ -12,20 +12,21 @@
 //! and a read of each — and a page of its queue's index of failed Messages.
 //!
 //! **Published from what the node knows** ([`WorkStep::published`]): the
-//! newest [`INSTANCE_WINDOW`] of each Work Process it runs, read from the
-//! Ledger the first time it publishes, then as its own turns write them, so
-//! a publication every quarter second costs no read of the Ledger; the
+//! newest [`INSTANCE_WINDOW`] of each Work Process it runs, as its own turns
+//! write them and, once a scan, as the Ledger lists them, whichever node
+//! turned them — one search, and a read of each that has not ended — so a
+//! publication every quarter second costs no read of the Ledger; the
 //! failed Messages read again once a scan, or at once after a turn here
-//! failed or an operator acted. An Instance another node turned is in that
-//! node's publication, and a cluster's merges them. Each says its path,
-//! where the Messages it handled went (`super::path`): read with it from
-//! the Ledger, and in a publication once a scan while it settles.
+//! failed or an operator acted. Each says its path, where the Messages it
+//! handled went (`super::path`): read with it from the Ledger, and in a
+//! publication once a scan while it settles.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use observe::work_process_instance::InstanceKind;
 use observe::{WorkProcessInstance, WorkProcessInstances};
 use persist::storage::{Ask, Query};
+use xcore::JourneyId;
 use xcore::clock::nanos;
 use xcore::lock::Locked;
 
@@ -52,18 +53,58 @@ pub(super) const DISMISSED: &str = "dismissed";
 #[derive(Default)]
 pub(super) struct Window {
     oldest_failure: Option<i128>,
+    /// How many Messages its queue holds, as Xmip Storage last counted them.
+    queued: Option<u64>,
     pub(super) migration: Option<super::lifecycle_backfill::Migration>,
     lifecycle: Option<observe::process_lifecycle::ProcessLifecycle>,
-    /// Whether its Instances were read from the Ledger yet.
-    read: bool,
     /// Its newest Instances, by identifier.
     seen: BTreeMap<String, WorkProcessInstance>,
+    /// Those this node turned since the Ledger was last asked for them: a
+    /// read under way may be older.
+    turned: BTreeSet<String>,
     /// The Messages that failed in its queue, as last read, and when, on
     /// the step's clock; none where they are to be read again.
     failed: Option<(i128, u64, Vec<observe::FailedMessage>)>,
     /// When the paths of its Instances that settle were last read, on the
     /// step's clock; none where they are to be read again.
     paths: Option<i128>,
+}
+
+impl Window {
+    /// How many Messages its queue holds as last read, how many of them
+    /// failed, and since when the oldest of those waits.
+    pub(super) fn queue(&self) -> (Option<u64>, u64, Option<i128>) {
+        let failed = self.failed.as_ref().map_or(0, |(_, count, _)| *count);
+        (self.queued, failed, self.oldest_failure)
+    }
+    /// The Instances `read` from the Ledger, the newest of its Work Process,
+    /// kept in place of those known; one turned here since the read began
+    /// kept as that turn left it.
+    fn listed(&mut self, read: Vec<WorkProcessInstance>) {
+        let turned = std::mem::take(&mut self.turned);
+        self.seen.retain(|id, _| turned.contains(id));
+        for instance in read {
+            self.seen
+                .entry(instance.instance.clone())
+                .or_insert(instance);
+        }
+        self.bounded();
+    }
+
+    /// No more than [`INSTANCE_WINDOW`] kept, the oldest written let go of.
+    fn bounded(&mut self) {
+        while self.seen.len() > INSTANCE_WINDOW {
+            let oldest = self
+                .seen
+                .values()
+                .min_by_key(|one| one.updated_unix_nanos)
+                .map(|one| one.instance.clone());
+            let Some(oldest) = oldest else {
+                break;
+            };
+            self.seen.remove(&oldest);
+        }
+    }
 }
 
 impl WorkStep {
@@ -81,7 +122,7 @@ impl WorkStep {
             .find(|running| running.name == name)
             .ok_or_else(|| format!("REFUSED: {} runs no Work Process {name}", self.node))?;
         let most = if most == 0 { INSTANCE_PAGE } else { most };
-        let mut instances = self.read_instances(running, most)?;
+        let mut instances = self.read_instances(running, most, &BTreeMap::new())?;
         if self.place_of(running).is_some_and(|at| self.paused_at(at)) {
             for instance in &mut instances {
                 instance.expected_completion_unix_nanos = None;
@@ -116,9 +157,9 @@ impl WorkStep {
         let now = self.clock.monotonic_nanos();
         let mut published = Vec::with_capacity(self.running.len());
         for (at, running) in self.running.iter().enumerate() {
-            let (read, stale, moved) = {
-                let windows = self.windows.locked();
-                let window = &windows[at];
+            let (known, stale, moved) = {
+                let mut windows = self.windows.locked();
+                let window = &mut windows[at];
                 let stale = window
                     .failed
                     .as_ref()
@@ -126,20 +167,26 @@ impl WorkStep {
                 let moved = window
                     .paths
                     .is_none_or(|when| now - when >= nanos(self.scan));
-                let read = window.read;
+                let known = stale.then(|| {
+                    window.turned.clear();
+                    window.seen.clone()
+                });
                 drop(windows);
-                (read, stale, moved)
+                (known, stale, moved)
             };
             let window = INSTANCE_WINDOW.try_into().unwrap_or(u32::MAX);
-            let instances = (!read)
-                .then(|| self.read_instances(running, window).ok())
-                .flatten();
+            let instances = known
+                .as_ref()
+                .and_then(|known| self.read_instances(running, window, known).ok());
             let most = u32::try_from(FAILED_WINDOW).unwrap_or(u32::MAX);
             let failed = stale
                 .then(|| self.read_failed(running, most).ok())
                 .flatten();
             let lifecycle = stale
                 .then(|| super::lifecycle::population(self, running))
+                .flatten();
+            let queued = stale
+                .then(|| self.storage.read_held(running.queue, 0, 0).ok())
                 .flatten();
             if stale && lifecycle.as_ref().is_none_or(|life| !life.complete) {
                 self.backfill_lifecycle(at, running);
@@ -151,12 +198,10 @@ impl WorkStep {
             }
             let lifecycle = kept.lifecycle.clone();
             if let Some(instances) = instances {
-                kept.read = true;
-                for instance in instances {
-                    kept.seen
-                        .entry(instance.instance.clone())
-                        .or_insert(instance);
-                }
+                kept.listed(instances);
+            }
+            if let Some(queue) = queued {
+                kept.queued = Some(queue.count);
             }
             if let Some((count, failed, oldest)) = failed {
                 kept.oldest_failure = oldest;
@@ -221,18 +266,9 @@ impl WorkStep {
             described.path.clone_from(&known.path);
         }
         window.paths = None;
+        window.turned.insert(described.instance.clone());
         window.seen.insert(described.instance.clone(), described);
-        while window.seen.len() > INSTANCE_WINDOW {
-            let oldest = window
-                .seen
-                .values()
-                .min_by_key(|one| one.updated_unix_nanos)
-                .map(|one| one.instance.clone());
-            let Some(oldest) = oldest else {
-                break;
-            };
-            window.seen.remove(&oldest);
-        }
+        window.bounded();
         drop(windows);
     }
 
@@ -272,11 +308,14 @@ impl WorkStep {
         drop(windows);
     }
 
-    /// The newest `most` Instances of `running`, read from the Ledger.
+    /// The newest `most` Instances of `running`, read from the Ledger: one
+    /// among those `known` that has ended is as it was, and the path of one
+    /// not written since is.
     fn read_instances(
         &self,
         running: &Running,
         most: u32,
+        known: &BTreeMap<String, WorkProcessInstance>,
     ) -> Result<Vec<WorkProcessInstance>, String> {
         let unanswered = |why: &dyn std::fmt::Display| {
             format!(
@@ -294,12 +333,23 @@ impl WorkStep {
         let found = self.storage.query(&query).map_err(|why| unanswered(&why))?;
         let mut instances = Vec::with_capacity(found.len());
         for id in found {
+            let was = known.get(&JourneyId::new(id).to_string());
+            if let Some(ended) = was.filter(|was| ["completed", DISMISSED].contains(&&*was.state)) {
+                instances.push(ended.clone());
+                continue;
+            }
             let record = self
                 .storage
                 .read_instance(id)
                 .map_err(|why| unanswered(&why))?;
             if let Some(mut described) = record.and_then(|record| described(running, &record)) {
-                described.path = self.path_of(&described)?;
+                let same = |was: &&WorkProcessInstance| {
+                    was.updated_unix_nanos == described.updated_unix_nanos
+                };
+                described.path = match was.filter(same) {
+                    Some(was) => was.path.clone(),
+                    None => self.path_of(&described)?,
+                };
                 instances.push(described);
             }
         }

@@ -43,7 +43,8 @@ pub enum Operation {
     WriteJourney,
     ReadMessage,
     ReadChunk,
-    WriteAdministration,
+    WriteScopePause,
+    WriteSubscriptionState,
     ReadDead,
     Replay,
     WaitQueues,
@@ -52,6 +53,8 @@ pub enum Operation {
     ReadClaimed,
     /// A node's membership row written (`crate::membership`).
     WriteMember,
+    /// The next routing record to deliver, the last acknowledged.
+    TurnSummary,
 }
 
 /// What a [`Failing`] runs once, the next time an operation is asked,

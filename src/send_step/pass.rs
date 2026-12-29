@@ -2,6 +2,10 @@
 //! threads run. A Message read back from the Ledger to be sent is
 //! `super::found`'s.
 
+mod standing;
+
+use standing::{nanos, standing_at};
+
 use std::cell::Cell;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -353,30 +357,24 @@ fn written(
     // Asked again while its claim is surely this node's: the successor of a
     // primary that stopped takes it under the same claim (`super::asking`).
     let step = runtime.send;
-    let ask = || runtime.storage.hand_on(hand_on.clone());
+    // What waits beside it goes on as soon as this is answered: the heads it
+    // asks are read with it.
+    let queues = step.beside_waits_on(id);
+    let ask = || {
+        let (hand_on, most) = (hand_on.clone(), crate::sequence::HEAD_AND_NEXT);
+        runtime.storage.hand_on_read(hand_on, &queues, most)
+    };
     match step.answered(|| step.holds(id), ask) {
-        Ok((true, handed)) => {
+        Ok((true, handed, heads)) => {
+            crate::sequence::remember(&queues, heads);
             step.handovers
                 .accept(publisher, departure.work.message.length());
             Ok(Some(handed))
         }
-        Ok((false, _)) => Ok(None),
+        Ok((false, ..)) => Ok(None),
         Err(error) => Err(format!(
             "Xmip Storage did not take the send of the Message of the Journey {id}: {error}"
         )),
-    }
-}
-
-/// The Send Location `departure` stands at, by its configured name: the one
-/// it was sent through, or the last tried; none where its Port has none here.
-fn standing_at(runtime: &Runtime<'_>, departure: &Departure) -> Option<String> {
-    match runtime.sends.to(&departure.to) {
-        Destination::Ports(ports) => ports
-            .first()?
-            .locations
-            .get(departure.progress.location)
-            .map(|sending| sending.configured.name.clone()),
-        Destination::Process | Destination::Nowhere => None,
     }
 }
 
@@ -392,9 +390,4 @@ pub(super) fn blocks(runtime: &Runtime<'_>, to: &Subscriber) -> bool {
         }),
         Destination::Process | Destination::Nowhere => false,
     }
-}
-
-/// A duration in nanoseconds, the most a `u64` holds at most.
-fn nanos(duration: Duration) -> u64 {
-    u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
