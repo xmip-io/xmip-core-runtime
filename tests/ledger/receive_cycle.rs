@@ -165,7 +165,7 @@ pub(crate) fn on_working_node<T>(
         work: &work,
         budget: &NodeBudget::of(&tuning),
         transport_identifiers: &[],
-        message_identifiers: &[],
+        stream_identifiers: &[],
         policies: &policies,
         clock: &SystemClock,
         storage,

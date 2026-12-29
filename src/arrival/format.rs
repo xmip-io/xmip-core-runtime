@@ -20,10 +20,10 @@ pub(super) fn check(message: &Message) -> Result<(), Refused> {
     }
     let mut found = false;
     for (key, value) in message.context().iter() {
-        let Some((_, name)) = key.split_once(".header.") else {
+        let Some((_, name)) = context::property::header_of(key) else {
             continue;
         };
-        if !name.eq_ignore_ascii_case("content-type") {
+        if !name.eq_ignore_ascii_case(codec::header::CONTENT_TYPE) {
             continue;
         }
         if found {
@@ -108,7 +108,7 @@ mod tests {
     #[test]
     fn an_empty_parameter_is_well_formed_and_a_nameless_or_valueless_one_is_not() {
         for text in [
-            "text/plain",
+            codec::mime::PLAIN_TEXT,
             "text/plain;",
             "text/plain; ",
             "text/plain;;",

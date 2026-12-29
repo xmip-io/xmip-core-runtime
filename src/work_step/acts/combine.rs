@@ -109,14 +109,14 @@ impl Drop for Members<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use context::MessageContext;
+    use context::Context;
     use message::MessageTreatment;
 
     fn member(id: u128) -> Message {
         Message::received(
             MessageId::new(id),
             Vec::new(),
-            MessageContext::new(),
+            Context::new(),
             MessageTreatment::default(),
         )
     }

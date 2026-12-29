@@ -26,9 +26,8 @@ use xcore::lock::Locked;
 
 use audit_file::FileSink;
 use expression::Expression;
-use identify::{IdentifyError, MessageIdentifier, Presented};
+use identify::{IdentifyError, Presented, StreamIdentifier};
 use journey::JourneyState;
-use message::Message;
 use path::{Namespaces, PathEngine};
 use path_dot::DotLanguage;
 use receive::ReceivedStream;
@@ -167,13 +166,13 @@ fn a_message_over_the_ceiling_of_a_step_holding_it_whole_is_refused_before_it_is
 /// interchange's does: a step that holds it whole.
 struct ReadsWhole;
 
-impl MessageIdentifier for ReadsWhole {
+impl StreamIdentifier for ReadsWhole {
     fn mechanism(&self) -> Mechanism {
         xcore::mechanism::stand_in::edi_x12_interchange()
     }
 
-    fn identify(&self, message: &Message) -> Result<Option<Presented>, IdentifyError> {
-        message.sections()[0].stream.load()?;
+    fn identify(&self, stream: &stream::Stream) -> Result<Option<Presented>, IdentifyError> {
+        stream.load()?;
         Ok(None)
     }
 }
@@ -193,12 +192,12 @@ fn refused_before_told(lane: Lane, words: &str) {
     let subscriptions = by_content();
     let told = Arc::new(Mutex::new(Vec::new()));
     let arrived = Mutex::new(Vec::new());
-    let reads: [&dyn MessageIdentifier; 1] = [&ReadsWhole];
+    let reads: [&dyn StreamIdentifier; 1] = [&ReadsWhole];
     let ended = on_runtime_with(&storage, CHUNK, &subscriptions, |runtime, pickup, gate| {
         let gathering = reading_content(&subscriptions);
         let runtime = Runtime {
             gathering: &gathering,
-            message_identifiers: if lane.large() { &reads } else { &[] },
+            stream_identifiers: if lane.large() { &reads } else { &[] },
             ..*runtime
         };
         let gate = ReceiveGate {

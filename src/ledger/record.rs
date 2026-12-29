@@ -184,7 +184,7 @@ pub(crate) fn audit_entry<P: Properties>(record: AuditRecord<P>) -> AuditEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use context::MessageContext;
+    use context::Context;
     use journey::{ChainCause, ChainLimit, JourneyMessageRef, JourneyState};
     use message::{MessageSection, MessageTreatment};
     use stream::Stream;
@@ -226,7 +226,7 @@ mod tests {
             stream: Stream::new(StreamId::new(9), b"<Order/>".to_vec(), None),
             contract: Some("Order".to_string()),
         };
-        let context = MessageContext::new().with_value(PARTY, ScalarValue::Text("Contoso".into()));
+        let context = Context::new().with_value(PARTY, ScalarValue::Text("Contoso".into()));
         let message = Message::received(
             MessageId::new(5),
             vec![section],
@@ -307,7 +307,7 @@ mod tests {
         let message = Message::received(
             MessageId::new(71),
             sections,
-            MessageContext::new(),
+            Context::new(),
             MessageTreatment::default(),
         );
         let record = AuditRecord {

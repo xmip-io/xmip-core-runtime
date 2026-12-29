@@ -7,7 +7,7 @@
 //! TLS peer certificate, an SSH key, the request line — reaches the identity
 //! gates under the name it was written by (ADR-0019 clause 5, amendment
 //! 2026-09-24); the headers its protocol delivered reach the gates and the
-//! Message Context as `<protocol>.header.<name>` (ADR-0046, amendment
+//! Xmip Stream as `<protocol>.header.<name>` (ADR-0046, amendment
 //! 2026-09-25, later); and how it got here, pushed, detected or scheduled,
 //! is what the technology said (ADR-0019 clause 8).
 
@@ -69,7 +69,7 @@ mod tests {
             b"{}".to_vec(),
             Acknowledgement::at_most_once("a test"),
         )
-        .with_headers(Headers::of("http").text([("Authorization", "Bearer t-1")]))
+        .with_headers(Headers::of("http").text([(codec::header::AUTHORIZATION, "Bearer t-1")]))
         .observing_peer(peer)
         .detected();
 

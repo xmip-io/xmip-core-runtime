@@ -16,12 +16,12 @@
 //!   -> identify           the claim read off the connection
 //!   -> authenticate       against the Receive Location's closed set
 //!   -> authorize          may this proven identity post here
-//!   -> Ledger             the Stream written in chunks
-//!   -> Message            created only once the transport gates have passed
-//!   -> identify           again, over the Message this time
-//!   -> authenticate       the message layer, against the same closed set
+//!   -> Ledger             the Xmip Stream, written in chunks
+//!   -> identify           again, by its content this time
+//!   -> authenticate       what the content claims, against the same closed set
 //!   -> authorize          alignment settled here, never by preferring a layer
-//!   -> IdentityFacts      both layers recorded
+//!   -> IdentityFacts      both layers recorded, and on the Xmip Stream
+//!   -> Message            created only once every gate has passed
 //!   -> Contracts          Receive Location, then its Receive Port
 //!   -> Promoted           the names the filters use, each compiled once
 //!   -> Journey            a Journey exists only now, not before
@@ -80,13 +80,15 @@ mod debatch;
 pub use debatch::Staged;
 mod format;
 mod identity_context;
-mod message_identity;
-use message_identity::settle_message_identity;
+mod stream_identity;
+use stream_identity::settle_stream_identity;
 mod kept;
+mod propagated;
 
 use claim::{seen_from, unchecked_claim};
-use identity_context::promote_identity;
+use identity_context::{of_message, with_sender};
 use kept::{keep, unreadable};
+use propagated::{media_type, proofs, propagated};
 
 /// Drive one arrival from bytes to a dispatch.
 ///
@@ -97,12 +99,12 @@ use kept::{keep, unreadable};
 ///     -> Transport identification
 ///     -> Transport authentication
 ///     -> Transport authorization
-///     -> The Stream into the Ledger, in chunks
+///     -> The Xmip Stream into the Ledger, in chunks
+///     -> Optional identification by its content
+///     -> Optional authentication
+///     -> Optional authorization
 ///     -> Message creation
 ///     -> Default promotion
-///     -> Optional message identification
-///     -> Optional message authentication
-///     -> Optional message authorization
 ///     -> Journey creation
 /// ```
 ///
@@ -110,7 +112,7 @@ use kept::{keep, unreadable};
 /// and finishes before Message creation, so **Xmip never parses content from an
 /// unauthorized sender** — and the type system carries that rather than the
 /// comment, because the transport gate is handed a [`StreamArrival`] and only the
-/// message gate is handed a [`Message`].
+/// content's gate is handed the Xmip Stream, and neither a [`Message`].
 #[must_use]
 pub fn arrive(runtime: &Runtime<'_>, gate: &ReceiveGate, received: ReceivedStream) -> Arrived {
     arriving(runtime, gate, received, None, None, &mut None)
@@ -159,6 +161,7 @@ pub(crate) fn arriving(
     let peer = arrival.property(PEER_ADDRESS).map(str::to_string);
     let place =
         (claims.is_empty() && received.presented.is_none()).then(|| arrival.recorded_source());
+    let withheld = proofs(&received, &claims);
     let mut claims = claims.into_iter();
     let (identified, beside) = match claims.next() {
         Some(identified) => (Some(identified), received.presented.take()),
@@ -235,48 +238,51 @@ pub(crate) fn arriving(
         .contracts
         .prepare(runtime, original, source.as_ref(), gate.ceiling)
     {
-        Ok((prepared, head)) => prepared.written_in(crate::encoding::arrived(
-            gate.text_encoding(),
-            &head,
-            &received,
-        )),
+        Ok((prepared, head)) => {
+            // The Xmip Stream: what arrived, prepared, with the context
+            // properties of the incoming stream. What a Preparation Step made
+            // is not of the type that arrived.
+            let context = propagated(&received, &withheld);
+            let media = media_type(&context);
+            let encoding = crate::encoding::arrived(gate.text_encoding(), &head, media.as_deref());
+            let media = media.filter(|_| prepared.id() == stream_id);
+            prepared
+                .of_type(media)
+                .written_in(encoding)
+                .with_context(context)
+        }
         Err(failed) => return *failed,
     };
 
-    // -- Message creation and default promotion ----------------------------
-    let message_id = reserved.unwrap_or_else(|| MessageId::new(runtime.ids.next_u128()));
-    let section_id = SectionId::new(runtime.ids.next_u128());
-    // A clone shares the content: what a gate could not read is asked of it.
-    let kept = stream.clone();
-    let encoding = stream.encoding();
-    let section = MessageSection {
-        section_id,
-        name: None,
-        stream,
-        contract: None,
-    };
-
-    let message = Message::received(
-        message_id,
-        vec![section],
-        promote_identity(&transport_facts, &received, encoding),
-        runtime.treatment,
-    );
-
-    // -- Message identification, authentication, authorization -------------
+    // -- Identification, authentication, authorization by the content ------
     //
     // *Optional* in the lifecycle means configuration decides whether there is
-    // anything to read, not that the gate is skipped. With no message
+    // anything to read, not that the gate is skipped. With no stream
     // identifiers configured the answer is "nothing was claimed", which is a
     // fact rather than an omission — and the degenerate case in ADR-0019
     // clause 7 then makes the transport identity authoritative for both
     // questions.
-    let (facts, message) =
-        match settle_message_identity(runtime, gate, transport_facts, message, &received, now) {
-            Ok(settled) => settled,
-            Err(reason) => return unreadable(gate, &kept).unwrap_or(Arrived::Refused { reason }),
-        };
+    let facts = match settle_stream_identity(runtime, gate, transport_facts, &stream, now) {
+        Ok(settled) => settled,
+        Err(reason) => return unreadable(gate, &stream).unwrap_or(Arrived::Refused { reason }),
+    };
+    let sender = with_sender(stream.context(), received.arriving, &facts);
+    let stream = stream.with_context(sender);
 
+    // -- Message creation ---------------------------------------------------
+    //
+    // Only now: every gate is the stream's, and a Xmip Message is in Xmip.
+    // A clone shares the content: what a gate could not read is asked of it.
+    let kept = stream.clone();
+    let context = of_message(&stream);
+    let section = MessageSection {
+        section_id: SectionId::new(runtime.ids.next_u128()),
+        name: None,
+        stream,
+        contract: None,
+    };
+    let message_id = reserved.unwrap_or_else(|| MessageId::new(runtime.ids.next_u128()));
+    let message = Message::received(message_id, vec![section], context, runtime.treatment);
     if let Some(record) = source {
         record.scope(runtime.work.cluster(), gate, facts.accountable().party_id);
     }
@@ -407,7 +413,7 @@ mod tests {
     use context::property::{ARRIVING, PARTY, claim};
     use context::{Minimum, Required, Verified};
     use expression::Expression;
-    use identify::{MessageIdentifier, TransportIdentifier};
+    use identify::{StreamIdentifier, TransportIdentifier};
     use message::MessageTreatment;
     use party::{Identity, Party, PartyKind};
     use route::{Gathering, Subscriber, Subscription, publish};
@@ -474,13 +480,13 @@ mod tests {
     /// which is the point of running it as a separate gate.
     struct ReadsInterchange;
 
-    impl MessageIdentifier for ReadsInterchange {
+    impl StreamIdentifier for ReadsInterchange {
         fn mechanism(&self) -> Mechanism {
             stand_in::edi_x12_interchange()
         }
 
-        fn identify(&self, message: &Message) -> Result<Option<Presented>, IdentifyError> {
-            let bytes = message.sections()[0].stream.load()?;
+        fn identify(&self, stream: &stream::Stream) -> Result<Option<Presented>, IdentifyError> {
+            let bytes = stream.load()?;
             let text = str::from_utf8(bytes).map_err(|why| IdentifyError {
                 message: format!("the interchange envelope is not text: {why}"),
             })?;
@@ -664,7 +670,7 @@ mod tests {
             work: crate::fixture::work_step(crate::ledger::in_memory()),
             budget: crate::fixture::node_budget(),
             transport_identifiers: &[],
-            message_identifiers: &[],
+            stream_identifiers: &[],
             policies,
             clock,
             storage: crate::ledger::in_memory(),
@@ -735,10 +741,9 @@ mod tests {
     }
 
     #[test]
-    fn a_dropped_files_name_is_kept_in_the_message_context_and_nothing_else_observed() {
-        // ADR-0024, amendment 2026-10-20: what a file Send Location names
-        // the Message's file by.
-        use context::property::FILE_NAME;
+    fn a_xmip_stream_carries_what_was_observed_and_the_party_and_its_message_keeps_it() {
+        // ADR-0003, amendment 2026-12-29.
+        use context::property::{ARRIVING, FILE_NAME, PARTY, SOURCE_URI, claim};
         let ids = Counter::default();
         let proves = Always(mechanism::mutual_tls(), Verified::Proven);
         let authenticators: [&dyn Authenticator; 1] = [&proves];
@@ -773,7 +778,30 @@ mod tests {
             context.get(FILE_NAME),
             Some(&xcore::ScalarValue::Text("order-1001.edi".into()))
         );
-        assert_eq!(context.get(PEER_ADDRESS), None);
+        let stream = work.message.sections()[0].stream.context();
+        for name in [
+            FILE_NAME,
+            PEER_ADDRESS,
+            SOURCE_URI,
+            ARRIVING,
+            PARTY,
+            claim(Layer::Transport).identity,
+            claim(Layer::Transport).verified,
+        ] {
+            assert!(stream.contains_key(name), "{name} is the Xmip Stream's");
+        }
+        let party = facts.accountable().party_id.expect("a Party");
+        assert_eq!(
+            stream.get(PARTY),
+            Some(&xcore::ScalarValue::Text(party.to_string().into()))
+        );
+        for (name, value) in stream.iter() {
+            assert_eq!(
+                context.get(name),
+                Some(value),
+                "{name} is the Xmip Message's"
+            );
+        }
         // What proved the identity said nothing of an address: the peer the
         // transport observed is its evidence, which a network rule reads.
         let peer = (PEER_ADDRESS.to_string(), "192.0.2.10:4711".to_string());
@@ -1013,8 +1041,8 @@ settings={delimiter="<>",max_records=100,max_record_bytes=4}
         for input in [arriving(), arriving().detected(), arriving().scheduled()] {
             let outer = input.with_header(
                 "http",
-                "Content-Type",
-                xcore::ScalarValue::Text("application/octet-stream".into()),
+                codec::header::CONTENT_TYPE,
+                xcore::ScalarValue::Text(codec::mime::OCTET_STREAM.into()),
             );
             let inner = outer.with_property(context::property::PAYLOAD_TYPE, "???");
             assert_matches!(
@@ -1027,10 +1055,10 @@ settings={delimiter="<>",max_records=100,max_record_bytes=4}
         let xml = arriving()
             .with_header(
                 "http",
-                "Content-Type",
-                xcore::ScalarValue::Text("multipart/related".into()),
+                codec::header::CONTENT_TYPE,
+                xcore::ScalarValue::Text(codec::mime::RELATED.into()),
             )
-            .with_property(context::property::PAYLOAD_TYPE, "application/json");
+            .with_property(context::property::PAYLOAD_TYPE, codec::mime::JSON);
         assert_matches!(arrive(&engine, &gate, xml), Arrived::Routed { .. });
     }
 
@@ -1814,7 +1842,7 @@ filter = "xmip.party = '{party}'"
         )];
 
         let envelope = ReadsInterchange;
-        let identifiers: [&dyn MessageIdentifier; 1] = [&envelope];
+        let identifiers: [&dyn StreamIdentifier; 1] = [&envelope];
 
         let mut engine = runtime(
             &ids,
@@ -1825,7 +1853,7 @@ filter = "xmip.party = '{party}'"
             &open,
             &clock,
         );
-        engine.message_identifiers = &identifiers;
+        engine.stream_identifiers = &identifiers;
 
         let van = ReceiveGate::new(
             "van",
@@ -1882,7 +1910,7 @@ filter = "xmip.party = '{party}'"
         let subscriptions = subscribed_to_party_x();
 
         let envelope = ReadsInterchange;
-        let identifiers: [&dyn MessageIdentifier; 1] = [&envelope];
+        let identifiers: [&dyn StreamIdentifier; 1] = [&envelope];
 
         let mut engine = runtime(
             &ids,
@@ -1893,7 +1921,7 @@ filter = "xmip.party = '{party}'"
             &open,
             &clock,
         );
-        engine.message_identifiers = &identifiers;
+        engine.stream_identifiers = &identifiers;
 
         let arrived = arrive(
             &engine,
@@ -2019,7 +2047,7 @@ filter = "xmip.party = '{party}'"
         )];
 
         let envelope = ReadsInterchange;
-        let identifiers: [&dyn MessageIdentifier; 1] = [&envelope];
+        let identifiers: [&dyn StreamIdentifier; 1] = [&envelope];
 
         let mut engine = runtime(
             &ids,
@@ -2030,7 +2058,7 @@ filter = "xmip.party = '{party}'"
             &open,
             &clock,
         );
-        engine.message_identifiers = &identifiers;
+        engine.stream_identifiers = &identifiers;
 
         let van = ReceiveGate::new(
             "van",
@@ -2127,7 +2155,7 @@ filter = "xmip.party = '{party}'"
         let ids = Counter::default();
         let parties = registry();
         let clock = Fixed(NOW);
-        let context = context::MessageContext::new()
+        let context = context::Context::new()
             .with_value("Blob", xcore::ScalarValue::Binary(vec![0, 1, 2]))
             .with_value("Note", xcore::ScalarValue::Null);
         let message = Message::received(

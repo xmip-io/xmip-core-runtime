@@ -1,83 +1,65 @@
-//! What the gates concluded, and what the transport handed over, written
-//! into the Message Context where a Subscription can read it.
+//! Who a stream came from, written on the Xmip Stream where a Subscription can
+//! read it, and what the Xmip Message made of it has from the start.
 
-use codec::encoding::Encoding;
-use context::property::{
-    ARRIVING, KEPT, MISALIGNED, PARTY, PAYLOAD_ENCODING, PAYLOAD_TYPE, claim, word,
-};
-use context::{AuthenticatedIdentity, IdentityFacts, MessageContext};
-use receive::ReceivedStream;
-use xcore::{Layer, ScalarValue};
+use context::property::{ARRIVING, MISALIGNED, PARTY, PAYLOAD_ENCODING, claim, word};
+use context::{AuthenticatedIdentity, Context, IdentityFacts};
+use stream::Stream;
+use xcore::{Arriving, Layer, ScalarValue};
 
-/// Put what the gates concluded where a Subscription can read it.
+/// The most values [`with_sender`] writes: each layer's six, how it arrived,
+/// the alignment and the Party. So nothing is moved to make room.
+const OF_SENDER: usize = 15;
+
+/// `context`, an incoming stream's, with who the stream came from: each
+/// identity it was identified and authenticated by, its connection's and its
+/// content's, how each was done, whether they agree, and the Party it was
+/// authorized as (the owner, 2026-12-29: *do not forget to propagate the party
+/// that the incoming stream was identified, authenticated and authorized with,
+/// to the Xmip Stream*). Written once the last gate has passed it, so a Xmip
+/// Stream never names a Party that was refused, and the Xmip Message made of
+/// it keeps them all.
 ///
 /// `xmip.<layer>.proven` and `xmip.<layer>.verified` are the gate's verdict
 /// on that layer's claim, never the assurance its mechanism's catalog
 /// states: a drop folder's circumstance is claimed, and says so
 /// (ADR-0019, amendment 2026-10-30).
 ///
-/// Routing reads the promoted set and nothing else, so an identity that stays
-/// inside `IdentityFacts` cannot be routed on. These names are the contract
-/// between the two, and they are prefixed so a Contract promoting `Party`
-/// cannot collide with Xmip promoting one.
-///
-/// The headers the transport handed over go in first, each under the name
-/// it travels by, `<protocol>.header.<name>`: the runtime writes them into
-/// the Message Context once, at arrival, and no transport writes into a
-/// context (ADR-0046, amendment 2026-09-25, later). Beside them, what the
-/// transport said of the arrival that the Message Context keeps
-/// (`context::property::KEPT`): a dropped file's name, which a file Send
-/// Location names the Message's file by (ADR-0024, amendment 2026-10-20).
-///
-/// And the `encoding` the content's text arrived in, where anything said
-/// one, which a send without one of its own writes (`crate::encoding`).
-pub(super) fn promote_identity(
-    facts: &IdentityFacts,
-    received: &ReceivedStream,
-    encoding: Option<Encoding>,
-) -> MessageContext {
-    // Every value a full arrival has, so nothing is moved to make room.
-    let mut context = MessageContext::with_room(received.headers.len() + 18);
-    for (name, value) in &received.headers {
-        context = context.with_value(name.clone(), value.clone());
-    }
-    for (name, value) in &received.transport_properties {
-        if name == PAYLOAD_TYPE || KEPT.contains(&name.as_str()) {
-            context = context.with_value(word(name), ScalarValue::Text(word(value)));
-        }
-    }
-    if let Some(encoding) = encoding {
-        context = context.with_value(PAYLOAD_ENCODING, ScalarValue::Text(encoding.name().into()));
-    }
-    context = context.with_value(ARRIVING, ScalarValue::Text(received.arriving.word().into()));
+/// Routing reads the context properties and nothing else, so an identity that
+/// stays inside `IdentityFacts` cannot be routed on. The names are prefixed so
+/// a Contract promoting `Party` cannot collide with Xmip's. The two layers are
+/// separate facts and a Subscription may route on either: collapsing them
+/// would make "who sent it" unanswerable for exactly the relayed integrations
+/// where the question matters.
+pub(super) fn with_sender(context: &Context, arriving: Arriving, facts: &IdentityFacts) -> Context {
+    let mut context = context
+        .with_more_room(OF_SENDER)
+        .with_value(ARRIVING, ScalarValue::Text(arriving.word().into()));
     context = concluded(context, Layer::Transport, &facts.transport);
-
-    // Promoted under its own names rather than overwriting the transport's. The
-    // two layers are separate facts and a Subscription may route on either;
-    // collapsing them would make "who sent it" unanswerable for exactly the
-    // relayed integrations where the question matters.
-    if let Some(message) = &facts.message {
-        context = concluded(context, Layer::Message, message);
+    if let Some(content) = &facts.message {
+        context = concluded(context, Layer::Message, content);
     }
-
     context = context.with_value(
         MISALIGNED,
         ScalarValue::Bool(facts.alignment.is_misaligned()),
     );
-
-    if let Some(party) = facts.accountable().party_id {
-        context = context.with_value(PARTY, ScalarValue::Text(party.to_string().into()));
+    match facts.accountable().party_id {
+        Some(party) => context.with_value(PARTY, ScalarValue::Text(party.to_string().into())),
+        None => context,
     }
-
-    context
 }
 
+/// What a Xmip Message made of the Xmip `stream` has from the start: every
+/// context property of the Stream, and the encoding its text arrived in, where
+/// anything said one, which a send without one of its own writes
+/// (`crate::encoding`).
+pub(super) fn of_message(stream: &Stream) -> Context {
+    let encoding = stream
+        .encoding()
+        .map(|encoding| (PAYLOAD_ENCODING, ScalarValue::Text(encoding.name().into())));
+    stream.context().following(encoding)
+}
 /// `context` with what the gate concluded about the identity on `layer`.
-fn concluded(
-    context: MessageContext,
-    layer: Layer,
-    identity: &AuthenticatedIdentity,
-) -> MessageContext {
+fn concluded(context: Context, layer: Layer, identity: &AuthenticatedIdentity) -> Context {
     let names = claim(layer);
     context
         .with_value(

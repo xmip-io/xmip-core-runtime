@@ -70,7 +70,7 @@ fn posted_as(connection: &mut std::net::TcpStream, who: &str, body: &[u8]) {
             break;
         }
         if let Some((name, value)) = line.split_once(':')
-            && name.eq_ignore_ascii_case("content-length")
+            && name.eq_ignore_ascii_case(codec::header::CONTENT_LENGTH)
         {
             length = value.trim().parse().expect("a length");
         }

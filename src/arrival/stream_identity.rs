@@ -1,39 +1,31 @@
-//! Authentication and authorization after the Message has been assembled.
-use super::{promote_identity, unchecked_claim};
+//! Identification, authentication and authorization by what the content says of
+//! its sender, before a Xmip Message is made of it.
+use super::unchecked_claim;
 use crate::message_path::Runtime;
 use crate::outcome::Refused;
 use crate::receiving::ReceiveGate;
 use authenticate::authenticate;
 use authorize::{Action, Attempt, authorize};
 use context::IdentityFacts;
-use identify::{Presented, identify_message};
-use message::{Message, MessageSection};
-use receive::ReceivedStream;
+use identify::{Presented, identify_stream};
+use stream::Stream;
 use xcore::Layer;
 
-/// The second pass of the three gates, over the Message this time.
+/// The three gates again, over the content of the Xmip Stream this time, once
+/// its connection may send: a signature in it, a sender its envelope names.
 ///
-/// Returns the facts both layers produced and the Message carrying them. The
-/// Message is rebuilt rather than mutated when a claim was found, under the
-/// same identifiers: nothing has observed it yet, and ADR-0013 puts these gates
-/// *inside* Message creation, so this is not a second generation. `generation()`
-/// would be wrong if it said otherwise — a Party reading it would see an
-/// edit that never happened.
-pub(super) fn settle_message_identity(
+/// Returns the facts both layers produced. No Xmip Message exists yet (the
+/// owner, 2026-12-29: *The Xmip Message is already in Xmip. The stream that
+/// arrives on a receive location does identity, authentication and
+/// authorization*).
+pub(super) fn settle_stream_identity(
     runtime: &Runtime<'_>,
     gate: &ReceiveGate,
     transport_facts: IdentityFacts,
-    message: Message,
-    received: &ReceivedStream,
+    stream: &Stream,
     now: i128,
-) -> Result<(IdentityFacts, Message), Refused> {
-    // Rebuilt under the same identifiers, and those identifiers are on the
-    // Message it was handed. Passing them separately was two chances for the
-    // caller to hand over the wrong ones, and clippy counted eight arguments.
-    let message_id = message.message_id();
-    let section_id = message.sections()[0].section_id;
-
-    let claims = identify_message(runtime.message_identifiers, &message)
+) -> Result<IdentityFacts, Refused> {
+    let claims = identify_stream(runtime.stream_identifiers, stream)
         .map_err(|failure| Refused::Identification(failure.message))?;
 
     // The first message-layer claim is authenticated; any other is recorded
@@ -46,11 +38,10 @@ pub(super) fn settle_message_identity(
     let mut unchecked = transport_facts.unchecked;
     unchecked.extend(claimed.chain(others).map(unchecked_claim));
     let Some(claimed) = first else {
-        let facts = IdentityFacts {
+        return Ok(IdentityFacts {
             unchecked,
             ..transport_facts
-        };
-        return Ok((facts, message));
+        });
     };
 
     // Authenticated against the same closed set. A location that never declared
@@ -89,18 +80,5 @@ pub(super) fn settle_message_identity(
         return Err(Refused::Authorization(permitted));
     }
 
-    let section = MessageSection {
-        section_id,
-        name: message.sections()[0].name.clone(),
-        stream: message.sections()[0].stream.clone(),
-        contract: None,
-    };
-
-    let encoding = section.stream.encoding();
-    let context = promote_identity(&facts, received, encoding);
-
-    Ok((
-        facts,
-        Message::received(message_id, vec![section], context, runtime.treatment),
-    ))
+    Ok(facts)
 }

@@ -234,7 +234,7 @@ impl Contracts {
                 Action::Validate(contract) => {
                     let media = contract.descriptor().representation.as_str();
                     match media {
-                        "application/json" | "application/xml" | "text/csv" => {
+                        codec::mime::JSON | codec::mime::XML | codec::mime::CSV => {
                             (Some(media), Some(media))
                         }
                         _ => continue,

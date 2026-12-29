@@ -1,4 +1,4 @@
-use context::MessageContext;
+use context::Context;
 use message::MessageTreatment;
 use stream::Stream;
 use xcore::{MessageId, SectionId, StreamId};
@@ -17,17 +17,6 @@ fn head(bytes: &[u8]) -> Head {
     head
 }
 
-fn received(media: Option<&'static str>) -> ReceivedStream {
-    let mut received = ReceivedStream::new(&b""[..], "https://xmip.example/in");
-    if let Some(media) = media {
-        received.headers.push((
-            context::property::header("http", "Content-Type").into(),
-            ScalarValue::Text(media.into()),
-        ));
-    }
-    received
-}
-
 const LATIN: &[u8] = b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><a>caf\xe9</a>";
 
 #[test]
@@ -40,29 +29,16 @@ fn the_location_is_believed_then_the_mark_the_declaration_and_the_charset() {
         (None, marked, told, Some("utf-16be")),
         (None, LATIN, told, Some("iso-8859-1")),
         (None, b"caf\xe9", told, Some("windows-1252")),
-        (None, b"caf\xe9", Some("text/plain"), None),
+        (None, b"caf\xe9", Some(codec::mime::PLAIN_TEXT), None),
         (None, b"caf\xe9", Some("text/plain; charset=klingon"), None),
         (None, b"", None, None),
     ] {
         assert_eq!(
-            arrived(said.map(named), &head(bytes), &received(media)),
+            arrived(said.map(named), &head(bytes), media),
             found.map(named),
             "{said:?} {bytes:?} {media:?}"
         );
     }
-}
-
-#[test]
-fn a_payload_in_an_envelope_is_in_the_charset_of_its_own_type() {
-    let mut enveloped = received(Some("multipart/mixed; charset=windows-1252"));
-    let own = "text/plain; charset=iso-8859-1".to_string();
-    enveloped
-        .transport_properties
-        .push((PAYLOAD_TYPE.to_string(), own));
-    assert_eq!(
-        arrived(None, &head(b"a"), &enveloped),
-        Some(named("iso-8859-1"))
-    );
 }
 
 #[test]
@@ -86,7 +62,7 @@ fn message(sections: &[(&[u8], Option<&str>)], property: Option<&'static str>) -
             contract: None,
         })
         .collect();
-    let mut context = MessageContext::new();
+    let mut context = Context::new();
     if let Some(property) = property {
         context = context.with_value(PAYLOAD_ENCODING, ScalarValue::Text(property.into()));
     }

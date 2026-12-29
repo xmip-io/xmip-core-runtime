@@ -1,6 +1,6 @@
 use std::assert_matches;
 
-use context::MessageContext;
+use context::Context;
 use message::{Message, MessageCreationSource, MessageSection, MessageTreatment};
 use stream::Stream;
 use xcore::{IdGenerator, MessageId, ScalarValue, SectionId, StreamId, UuidV7Generator};
@@ -18,7 +18,7 @@ fn received(ids: UuidV7Generator, bytes: &[u8]) -> Message {
     Message::received(
         MessageId::new(ids.next_u128()),
         vec![section],
-        MessageContext::new().with_value("Client", ScalarValue::Text("C-1".into())),
+        Context::new().with_value("Client", ScalarValue::Text("C-1".into())),
         MessageTreatment::default(),
     )
 }

@@ -12,7 +12,7 @@
 use journey::{Journey, JourneyMessageRef};
 use message::{Message, MessageCreationSource, MessageSection};
 use stream::Stream;
-use xcore::{IdGenerator, MessageId, SectionId, StreamId};
+use xcore::{IdGenerator, MessageId, SectionId, StreamId, Word};
 
 /// One Message and the Journey opened over it.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,7 +32,7 @@ impl ReceivedWork {
 pub fn apply_assignment(
     ids: &dyn IdGenerator,
     work: ReceivedWork,
-    context: context::MessageContext,
+    context: context::Context,
 ) -> ReceivedWork {
     let assigned = work
         .message
@@ -53,7 +53,7 @@ pub fn apply_transformation(
     ids: &dyn IdGenerator,
     work: ReceivedWork,
     bytes: impl Into<std::sync::Arc<[u8]>>,
-    media_type: Option<String>,
+    media_type: Option<Word>,
 ) -> ReceivedWork {
     let stream_id = StreamId::new(ids.next_u128());
     let message_id = MessageId::new(ids.next_u128());
@@ -84,7 +84,7 @@ pub fn apply_transformation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use context::MessageContext;
+    use context::Context;
     use message::MessageTreatment;
     use std::sync::atomic::{AtomicU64, Ordering};
     use xcore::JourneyId;
@@ -112,7 +112,7 @@ mod tests {
             stream: Stream::new(
                 stream_id,
                 b"<order/>".to_vec(),
-                Some("application/xml".to_string()),
+                Some(codec::mime::XML.into()),
             ),
             contract: None,
         };
@@ -122,7 +122,7 @@ mod tests {
                 message_id,
                 stream_id,
             }),
-            message: Message::received(message_id, vec![section], MessageContext::new(), treatment),
+            message: Message::received(message_id, vec![section], Context::new(), treatment),
         }
     }
 
@@ -132,7 +132,7 @@ mod tests {
         let received = arrived(&ids, MessageTreatment::BUSINESS);
         let original = received.message.sections()[0].stream.id();
 
-        let assigned = apply_assignment(&ids, received, MessageContext::new());
+        let assigned = apply_assignment(&ids, received, Context::new());
         assert_eq!(assigned.message.sections()[0].stream.id(), original);
 
         let transformed = apply_transformation(&ids, assigned, b"<Order/>".to_vec(), None);
@@ -148,7 +148,7 @@ mod tests {
         let assigned = apply_assignment(
             &ids,
             arrived(&ids, MessageTreatment::BUSINESS),
-            MessageContext::new(),
+            Context::new(),
         );
 
         assert_eq!(

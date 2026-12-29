@@ -8,7 +8,7 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use context::MessageContext;
+use context::Context;
 use message::Message;
 use receive::ReceivedStream;
 use xcore::ScalarValue;
@@ -22,11 +22,11 @@ use super::{directory, test_node};
 
 /// What an HTTP client sends beside an order.
 const HEADERS: [(&str, &str); 6] = [
-    ("Host", "node.example"),
+    (codec::header::HOST, "node.example"),
     ("User-Agent", "party-x/1.0"),
-    ("Accept", "*/*"),
-    ("Content-Type", "application/xml"),
-    ("Content-Length", "8"),
+    (codec::header::ACCEPT, "*/*"),
+    (codec::header::CONTENT_TYPE, codec::mime::XML),
+    (codec::header::CONTENT_LENGTH, "8"),
     ("X-Order", "INV-0012345"),
 ];
 
@@ -88,9 +88,8 @@ fn allocated() {
     });
     let context = message.context();
     let values = context.iter().count();
-    let next = cost(|| -> MessageContext {
-        context.following([("OrderNumber", ScalarValue::Integer(7))])
-    });
+    let next =
+        cost(|| -> Context { context.following([("OrderNumber", ScalarValue::Integer(7))]) });
     let record = message.record();
     let length = message.sections()[0].stream.length();
     let read = cost(|| {
@@ -100,9 +99,11 @@ fn allocated() {
         .expect("read")
     });
     // Six headers, each its name and its value, the circumstance and its
-    // address: what arrived. Then the values, the Sections and the Context.
+    // address: what arrived. Then the values, the Sections and the Context,
+    // and three for the context the Section's Xmip Stream has, whose names and
+    // values are the Message's.
     assert_eq!(next.0, 1, "the next Message's Context is one allocation");
-    assert!(read.0 <= 2 * HEADERS.len() + 9, "{} to read back", read.0);
+    assert!(read.0 <= 2 * HEADERS.len() + 12, "{} to read back", read.0);
     eprintln!("ALLOCATED arrival {arrival}, {values} values, next {next:?}, read {read:?}");
 }
 

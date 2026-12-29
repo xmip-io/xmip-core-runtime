@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use authenticate::Authenticator;
 use authorize::Authorizer;
-use identify::{MessageIdentifier, TransportIdentifier};
+use identify::{StreamIdentifier, TransportIdentifier};
 use message::MessageTreatment;
 use route::Gathering;
 use xaudit::origin::Origin;
@@ -86,8 +86,8 @@ pub(super) fn serve(served: Served, stopping: Arc<Stopping>, tally: Arc<Tally>) 
             .iter()
             .map(AsRef::as_ref)
             .collect();
-        let message_identifiers: Vec<&dyn MessageIdentifier> = linked
-            .message_identifiers
+        let stream_identifiers: Vec<&dyn StreamIdentifier> = linked
+            .stream_identifiers
             .iter()
             .map(AsRef::as_ref)
             .collect();
@@ -103,7 +103,7 @@ pub(super) fn serve(served: Served, stopping: Arc<Stopping>, tally: Arc<Tally>) 
             work: &work,
             budget: &budget,
             transport_identifiers: &transport_identifiers,
-            message_identifiers: &message_identifiers,
+            stream_identifiers: &stream_identifiers,
             policies: &policies,
             clock: &*clock,
             storage: &storage,

@@ -141,8 +141,8 @@ pub fn request(
 ) -> Result<Request, String> {
     let body = grpc::frame(message.to_string().as_bytes()).map_err(|failed| failed.message)?;
     let request = Request::new("POST", path(method))
-        .header("host", authority)
-        .header("content-type", grpc::CONTENT_TYPE_JSON)
+        .header(codec::header::HOST, authority)
+        .header(codec::header::CONTENT_TYPE, grpc::CONTENT_TYPE_JSON)
         .header("te", "trailers");
     let request = match caller {
         Some(caller) => request.header(CALLER_HEADER, &caller.to_string()),
@@ -175,7 +175,7 @@ pub fn message(request: &Request) -> Result<Value, String> {
 pub fn answer(message: &Value) -> Response {
     match grpc::frame(message.to_string().as_bytes()) {
         Ok(body) => Response::new(200)
-            .header("content-type", grpc::CONTENT_TYPE_JSON)
+            .header(codec::header::CONTENT_TYPE, grpc::CONTENT_TYPE_JSON)
             .body(&body)
             .trailer(grpc::STATUS, "0"),
         Err(failed) => refusal("INTERNAL", &failed.message),
@@ -186,7 +186,7 @@ pub fn answer(message: &Value) -> Response {
 #[must_use]
 pub fn refusal(name: &str, why: &str) -> Response {
     Response::new(200)
-        .header("content-type", grpc::CONTENT_TYPE_JSON)
+        .header(codec::header::CONTENT_TYPE, grpc::CONTENT_TYPE_JSON)
         .trailer(grpc::STATUS, &grpc::code(name).to_string())
         .trailer(grpc::MESSAGE, &codec::percent::encode(why, false))
 }

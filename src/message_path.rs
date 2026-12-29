@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use authenticate::{Authenticator, PartyRegistry};
 use authorize::Authorizer;
-use identify::{MessageIdentifier, TransportIdentifier};
+use identify::{StreamIdentifier, TransportIdentifier};
 use journey::Journey;
 use message::MessageTreatment;
 use persist::storage::XmipStorage;
@@ -76,7 +76,7 @@ pub struct Runtime<'a> {
     /// The first gate again, after one does. ADR-0013 runs it twice because the
     /// two layers become readable at different moments, not because they are two
     /// different questions.
-    pub message_identifiers: &'a [&'a dyn MessageIdentifier],
+    pub stream_identifiers: &'a [&'a dyn StreamIdentifier],
 
     /// The policies consulted before any work is done, at every point.
     pub policies: &'a [&'a dyn Authorizer],

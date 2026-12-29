@@ -26,7 +26,7 @@ use authenticate::Authenticator;
 use authenticate::present::Presenters;
 use authorize::Authorizer;
 use configure::ConfiguredLocation;
-use identify::{MessageIdentifier, TransportIdentifier};
+use identify::{StreamIdentifier, TransportIdentifier};
 use persist::storage::XmipStorage;
 use persist::{Engine, PersistError};
 use route::Source;
@@ -157,7 +157,7 @@ pub struct Linked {
     /// node whose program linked none refuses such a Port.
     pub retry: Option<RetryGuard>,
     pub transport_identifiers: Vec<Box<dyn TransportIdentifier>>,
-    pub message_identifiers: Vec<Box<dyn MessageIdentifier>>,
+    pub stream_identifiers: Vec<Box<dyn StreamIdentifier>>,
     /// The runtime database's engine, where the program was built with
     /// it: with [`Linked::administration`], what a node that is its own
     /// Storage node opens Xmip Storage over (`crate::storage`, ADR-0018,
@@ -195,7 +195,7 @@ impl std::fmt::Debug for Linked {
             .field("location_policies", &self.location_policies.len())
             .field("retry", &self.retry.is_some())
             .field("transport_identifiers", &self.transport_identifiers.len())
-            .field("message_identifiers", &self.message_identifiers.len())
+            .field("stream_identifiers", &self.stream_identifiers.len())
             .field("engine", &self.engine)
             .field("administration", &self.administration)
             .field("key_stores", &self.key_stores)
@@ -246,7 +246,7 @@ impl Linked {
     #[must_use]
     pub fn declared(&self) -> Vec<Mechanism> {
         let transport = self.transport_identifiers.iter().map(|one| one.mechanism());
-        let message = self.message_identifiers.iter().map(|one| one.mechanism());
+        let message = self.stream_identifiers.iter().map(|one| one.mechanism());
         let mut declared: Vec<Mechanism> = Vec::new();
         for mechanism in self
             .mechanisms

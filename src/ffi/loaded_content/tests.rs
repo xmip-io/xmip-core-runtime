@@ -92,7 +92,7 @@ fn transforming() -> Arc<StepModule> {
 
 fn message() -> Message {
     let stream = stream::Stream::new(StreamId::new(1), Vec::new(), None);
-    let context = MessageContext::new().with_value("Customer", xcore::ScalarValue::Integer(7));
+    let context = Context::new().with_value("Customer", xcore::ScalarValue::Integer(7));
     let section = MessageSection {
         section_id: SectionId::new(3),
         name: None,

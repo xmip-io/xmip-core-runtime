@@ -22,9 +22,8 @@ use std::io::{self, Read};
 
 use codec::CodecError;
 use codec::encoding::{Encoding, Translated, Translator, declared, marked};
-use context::property::{PAYLOAD_ENCODING, PAYLOAD_TYPE};
+use context::property::PAYLOAD_ENCODING;
 use message::{Message, MessageSection};
-use receive::ReceivedStream;
 use xcore::ScalarValue;
 
 use crate::stream_share::StreamShare;
@@ -75,19 +74,19 @@ impl Read for Heading<'_> {
 
 /// The encoding of a Stream that opens with `head`: what its Receive
 /// Location says, `said`, else what the text says of itself, else what
-/// `received`'s transport was told. A mark says which byte comes first
+/// its media type, `media`, names. A mark says which byte comes first
 /// where `said` or the transport names UTF-16 or UTF-32 and no order.
 pub(crate) fn arrived(
     said: Option<Encoding>,
     head: &Head,
-    received: &ReceivedStream,
+    media: Option<&str>,
 ) -> Option<Encoding> {
     let mark = marked(head.bytes()).map(|(encoding, _)| encoding);
     if let Some(said) = said {
         return Some(said.ordered_by(mark));
     }
     mark.or_else(|| named(head.bytes()))
-        .or_else(|| charset(received))
+        .or_else(|| charset(media?))
 }
 
 /// The encoding an XML declaration at the head of `bytes` names. One Xmip
@@ -97,25 +96,8 @@ fn named(bytes: &[u8]) -> Option<Encoding> {
     declared(bytes).ok().flatten()
 }
 
-/// The `charset` of the content's media type: the payload's own where the
-/// headers describe an envelope around it, else a header's.
-fn charset(received: &ReceivedStream) -> Option<Encoding> {
-    let payload = received
-        .transport_properties
-        .iter()
-        .find(|(name, _)| name == PAYLOAD_TYPE)
-        .map(|(_, media)| media.as_str());
-    let media = payload.or_else(|| {
-        received.headers.iter().find_map(|(name, value)| {
-            let (_, header) = name.split_once(".header.")?;
-            match value {
-                ScalarValue::Text(media) if header.eq_ignore_ascii_case("content-type") => {
-                    Some(media.as_str())
-                }
-                _ => None,
-            }
-        })
-    })?;
+/// The `charset` of the media type `media`, where it names one Xmip reads.
+fn charset(media: &str) -> Option<Encoding> {
     Encoding::named(codec::mime::parameter(media, "charset")?).ok()
 }
 

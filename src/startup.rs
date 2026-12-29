@@ -213,7 +213,7 @@ pub(crate) fn load(
         let name = mechanism.name();
         register(format!("identify:transport:{name}"), name, Load::Linked);
     }
-    for identifier in &linked.message_identifiers {
+    for identifier in &linked.stream_identifiers {
         let mechanism = identifier.mechanism();
         let name = mechanism.name();
         register(format!("identify:message:{name}"), name, Load::Linked);

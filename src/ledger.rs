@@ -40,7 +40,7 @@ use persist::storage::{
     ChunkReader, Chunked, StreamChunk, StreamDigest, StreamRecord, XmipStorage,
 };
 use stream::{Content, Stream};
-use xcore::StreamId;
+use xcore::{StreamId, Word};
 
 mod audit_chain;
 mod delivery;
@@ -79,7 +79,7 @@ impl Kept {
     /// The Stream it is: kept in the Ledger behind `storage`, read back a
     /// chunk at a time, never whole until a gate asks for it whole.
     #[must_use]
-    pub fn stream(&self, storage: &Arc<dyn XmipStorage>, media_type: Option<String>) -> Stream {
+    pub fn stream(&self, storage: &Arc<dyn XmipStorage>, media_type: Option<Word>) -> Stream {
         Stream::kept(
             self.stream,
             self.length,
@@ -466,11 +466,11 @@ mod tests {
         let received = Message::received(
             MessageId::new(31),
             vec![section],
-            context::MessageContext::new(),
+            context::Context::new(),
             MessageTreatment::default(),
         );
         // A Message assigned from it refers to the same Stream.
-        let assigned = received.assigned(MessageId::new(32), context::MessageContext::new());
+        let assigned = received.assigned(MessageId::new(32), context::Context::new());
         for message in [&received, &assigned] {
             storage
                 .write_message(&message_record(message))

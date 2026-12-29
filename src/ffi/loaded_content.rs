@@ -20,7 +20,7 @@ use std::io::{self, Read, Write};
 use std::sync::Arc;
 
 use abi::ffi::{ContentContext, ContentSink, Reader, Slice, Str, status};
-use context::MessageContext;
+use context::Context;
 use message::Message;
 use node::Stage;
 use prepare::{Prepare, PrepareError};
@@ -83,7 +83,7 @@ impl ContentStep {
     /// `made`.
     fn apply(
         &self,
-        context: Option<&MessageContext>,
+        context: Option<&Context>,
         input: &mut dyn Read,
         made: &mut dyn Made,
     ) -> Result<(), String> {
@@ -125,7 +125,7 @@ impl ContentStep {
 /// What a unit asked of the context, each answer kept until its call
 /// returns, since the unit borrows it until then.
 struct Asked<'a> {
-    context: Option<&'a MessageContext>,
+    context: Option<&'a Context>,
     answered: Vec<Box<str>>,
 }
 

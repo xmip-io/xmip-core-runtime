@@ -401,7 +401,7 @@ impl<'a, T: Display, F: Fn(&'a Opened) -> Option<T>> Display for Listed<'a, F> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use context::MessageContext;
+    use context::Context;
     use message::{MessageSection, MessageTreatment};
     use stream::Stream;
     use xcore::{MessageId, SectionId, StreamId};
@@ -457,7 +457,7 @@ mod tests {
         let message = Message::received(
             MessageId::new(5),
             vec![section],
-            MessageContext::new(),
+            Context::new(),
             MessageTreatment::default(),
         );
         let said = (

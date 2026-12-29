@@ -199,15 +199,15 @@ impl Units<'_> {
                     .ok_or_else(missing)?
                     .open(stage, &given)?;
                 let format = |key| match text(key) {
-                    Some("json") => Ok(Some("application/json")),
-                    Some("xml") => Ok(Some("application/xml")),
-                    Some("csv") => Ok(Some("text/csv")),
+                    Some("json") => Ok(Some(codec::mime::JSON)),
+                    Some("xml") => Ok(Some(codec::mime::XML)),
+                    Some("csv") => Ok(Some(codec::mime::CSV)),
                     _ => Err(format!("needs a supported '{key}' format")),
                 };
                 let (from, to) = match entry.unit.as_str() {
                     transform::declaration::CONVERT => (format("from")?, format("to")?),
                     // What a stylesheet or a script writes is its own to say.
-                    transform::declaration::STYLESHEET => (Some("application/xml"), None),
+                    transform::declaration::STYLESHEET => (Some(codec::mime::XML), None),
                     _ => (None, None),
                 };
                 Ok(Action::Transform(unit, from, to))

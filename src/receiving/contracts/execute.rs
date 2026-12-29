@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use codec::encoding::Encoding;
 use message::{Message, MessageCreationSource, MessageSection};
 use stream::Stream;
-use xcore::{MessageId, SectionId, StreamId};
+use xcore::{MessageId, SectionId, StreamId, Word};
 
 use super::{Action, Check, Contracts};
 use crate::budget::Ceiling;
@@ -115,12 +115,12 @@ impl Check {
                 return Ok(message.assigned(MessageId::new(runtime.ids.next_u128()), context));
             }
             Action::Transform(unit, _, media) => {
-                let media = media.map(str::to_string);
+                let media = media.map(Word::known);
                 self.transformed(unit.as_ref(), runtime, (&message, media), ceiling)?
             }
             #[cfg(feature = "dynamic-loading")]
             Action::Rewrite(unit) => {
-                let media = source.media_type().map(str::to_string);
+                let media = source.shared_media_type();
                 self.transformed(unit.as_ref(), runtime, (&message, media), ceiling)?
             }
             Action::Demote(unit) => {
@@ -147,7 +147,7 @@ impl Check {
         &self,
         unit: &dyn transform::Transform,
         runtime: &Runtime<'_>,
-        (message, media): (&Message, Option<String>),
+        (message, media): (&Message, Option<Word>),
         ceiling: Ceiling,
     ) -> Result<Stream, Refused> {
         let mut output = Output::new(ceiling);
@@ -301,7 +301,9 @@ impl Contracts {
             detail: why.to_string(),
         })?;
         let sections = message.sections();
-        let media = sections.first().and_then(|one| one.stream.media_type());
+        let media = sections
+            .first()
+            .and_then(|one| one.stream.shared_media_type());
         let encoding = match mixed {
             Some(_) => Some(Encoding::UTF_8),
             None => sections.first().and_then(|one| one.stream.encoding()),
@@ -311,9 +313,9 @@ impl Contracts {
         } else {
             said
         };
-        let content = |bytes, media: Option<&str>| {
+        let content = |bytes, media: Option<Word>| {
             let stream = StreamId::new(runtime.ids.next_u128());
-            Stream::new(stream, bytes, media.map(str::to_string))
+            Stream::new(stream, bytes, media)
         };
         let whole = content(whole.bytes, media).written_in(encoding);
         let mut message = rewritten(runtime, message, whole);
@@ -364,7 +366,7 @@ fn encoded(
         let (retryable, detail) = leaving.failed(&why);
         Unsent { retryable, detail }
     })?;
-    let media = made.media_type().map(str::to_string);
+    let media = made.shared_media_type();
     let stream = StreamId::new(runtime.ids.next_u128());
     let content = Stream::new(stream, output.bytes, media).written_in(Some(leaving.to));
     Ok(rewritten(runtime, &message, content))
