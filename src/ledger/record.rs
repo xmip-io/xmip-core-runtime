@@ -226,8 +226,7 @@ mod tests {
             stream: Stream::new(StreamId::new(9), b"<Order/>".to_vec(), None),
             contract: Some("Order".to_string()),
         };
-        let context =
-            MessageContext::new().with_value(PARTY, ScalarValue::Text("Contoso".to_string()));
+        let context = MessageContext::new().with_value(PARTY, ScalarValue::Text("Contoso".into()));
         let message = Message::received(
             MessageId::new(5),
             vec![section],

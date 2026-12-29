@@ -197,7 +197,7 @@ fn scalar(kind: i32, bytes: &[u8]) -> Result<ScalarValue, Unpromoted> {
                 .or_else(|_| written.parse::<f64>().map(ScalarValue::Decimal))
                 .map_err(|error| Unpromoted::Number(written.to_string(), error))
         }
-        value_kind::STRING => Ok(ScalarValue::Text(text()?.to_string())),
+        value_kind::STRING => Ok(ScalarValue::Text(context::property::word(text()?))),
         value_kind::BINARY => Ok(ScalarValue::Binary(bytes.to_vec())),
         other => Err(Unpromoted::Kind(other)),
     }

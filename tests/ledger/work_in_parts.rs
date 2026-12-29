@@ -117,7 +117,7 @@ impl WorkUnits for Checking {
                 reason: format!("the unit '{}' cannot reach its stock", call.unit),
             });
         }
-        let checked = message.assigned(MessageId::new(ids.next_u128()), message.context().clone());
+        let checked = message.assigned(MessageId::new(ids.next_u128()), message.shared_context());
         Ok(vec![checked])
     }
 
@@ -170,8 +170,16 @@ pub(super) fn carried(
     let (runtime, pickup, gate) = on;
     let text = format!("{order}: {lines} line(s)");
     let stream = ReceivedStream::new(Cursor::new(text.into_bytes()), "tcp://127.0.0.1:1")
-        .with_header("http", "x-client", ScalarValue::Text(order.to_string()))
-        .with_header("http", "x-lines", ScalarValue::Text(lines.to_string()));
+        .with_header(
+            "http",
+            "x-client",
+            ScalarValue::Text(order.to_string().into()),
+        )
+        .with_header(
+            "http",
+            "x-lines",
+            ScalarValue::Text(lines.to_string().into()),
+        );
     let carried = carry(runtime, pickup, gate, stream);
     assert_eq!(
         carried.cycle(),

@@ -58,7 +58,7 @@ impl WorkUnits for Recording {
         reader.read_to_string(&mut text).expect("text");
         self.0.locked().push(text);
         let id = MessageId::new(ids.next_u128());
-        Ok(vec![message.assigned(id, message.context().clone())])
+        Ok(vec![message.assigned(id, message.shared_context())])
     }
 
     fn splitter(&self, call: &Call) -> Result<Box<dyn Split>, Thrown> {

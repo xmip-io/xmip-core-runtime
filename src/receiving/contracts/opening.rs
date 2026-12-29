@@ -214,7 +214,7 @@ impl Units<'_> {
                     .filter(|unit| unit.declaration.name == entry.unit)
                     .ok_or_else(missing)?
                     .open(stage, &given)?;
-                if promotion.property().starts_with(OWN) {
+                if promotion.property().starts_with(context::property::OWN) {
                     return Err(OVERWRITES.to_string());
                 }
                 let metadata = text("language") == Some(promote::declaration::CONTEXT);
@@ -267,9 +267,6 @@ impl Units<'_> {
         Err(format!("requires unlinked module '{}'", entry.module))
     }
 }
-
-/// The properties Xmip alone writes.
-pub(super) const OWN: &str = "xmip.";
 
 /// Why a Promotion into one of them is refused.
 const OVERWRITES: &str = "cannot overwrite Xmip identity properties";

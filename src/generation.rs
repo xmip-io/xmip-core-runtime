@@ -68,7 +68,7 @@ pub fn apply_transformation(
     let transformed = work.message.transformed(
         message_id,
         vec![section],
-        work.message.context().clone(),
+        work.message.shared_context(),
         MessageCreationSource::Transformation,
     );
 

@@ -102,10 +102,9 @@ fn a_message_nothing_matched_is_kept_with_why_and_listed_oldest_first() {
     assert_eq!(first.declines[0][0], "elsewhere");
     assert!(first.declines[0][1].contains("circumstance"), "{first:?}");
     assert!(
-        first
-            .promoted
-            .iter()
-            .any(|[name, value]| name == "xmip.transport.mechanism" && value == "circumstance"),
+        first.promoted.iter().any(|[name, value]| name
+            == context::property::claim(xcore::Layer::Transport).mechanism
+            && value == "circumstance"),
         "{first:?}"
     );
     assert_eq!(first.validation[0][0], "transport identity");

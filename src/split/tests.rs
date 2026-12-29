@@ -5,7 +5,7 @@ use message::{Message, MessageCreationSource, MessageSection, MessageTreatment};
 use stream::Stream;
 use xcore::{IdGenerator, MessageId, ScalarValue, SectionId, StreamId, UuidV7Generator};
 
-use super::{BATCH, COUNT, POSITION, Splitting, whole};
+use super::{DEBATCH_COUNT, DEBATCH_MESSAGE, DEBATCH_POSITION, Splitting, whole};
 use crate::fixture::Lines;
 
 fn received(ids: UuidV7Generator, bytes: &[u8]) -> Message {
@@ -50,11 +50,14 @@ fn a_message_split_whole_makes_a_part_per_record_in_order_each_kept_together() {
             "a part carries its context"
         );
         assert_eq!(
-            context.get(BATCH),
-            Some(&ScalarValue::Text(from.message_id().to_string()))
+            context.get(DEBATCH_MESSAGE),
+            Some(&ScalarValue::Text(from.message_id().to_string().into()))
         );
-        assert_eq!(context.get(POSITION), Some(&ScalarValue::Integer(position)));
-        assert_eq!(context.get(COUNT), Some(&ScalarValue::Integer(3)));
+        assert_eq!(
+            context.get(DEBATCH_POSITION),
+            Some(&ScalarValue::Integer(position))
+        );
+        assert_eq!(context.get(DEBATCH_COUNT), Some(&ScalarValue::Integer(3)));
         let stream = part.sections()[0].stream.id();
         assert_matches!(
             storage.read_stream(stream).expect("read"),

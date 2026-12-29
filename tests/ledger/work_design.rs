@@ -129,7 +129,7 @@ pub(super) fn stream(text: &str, route: &str) -> ReceivedStream {
     ReceivedStream::new(Cursor::new(text.as_bytes().to_vec()), "tcp://127.0.0.1:1").with_header(
         "http",
         "x-route",
-        ScalarValue::Text(route.to_string()),
+        ScalarValue::Text(route.to_string().into()),
     )
 }
 
@@ -170,8 +170,11 @@ pub(super) fn carried_through(
     name: &str,
     (who, text): (&str, &str),
 ) -> JourneyId {
-    let received =
-        from_client(who, text).with_header("http", "x-route", ScalarValue::Text(name.to_string()));
+    let received = from_client(who, text).with_header(
+        "http",
+        "x-route",
+        ScalarValue::Text(name.to_string().into()),
+    );
     let carried = carry(runtime, pickup, gate, received);
     assert_eq!(
         carried.cycle(),
@@ -218,7 +221,7 @@ pub(super) fn from_client(who: &str, text: &str) -> ReceivedStream {
     ReceivedStream::new(Cursor::new(text.as_bytes().to_vec()), "tcp://127.0.0.1:1").with_header(
         "http",
         "x-client",
-        ScalarValue::Text(who.to_string()),
+        ScalarValue::Text(who.to_string().into()),
     )
 }
 

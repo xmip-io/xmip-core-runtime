@@ -8,12 +8,12 @@ use message::{Message, MessageCreationSource, MessageSection};
 use stream::Stream;
 use xcore::{MessageId, SectionId, StreamId};
 
-#[cfg(feature = "dynamic-loading")]
-use super::opening::OWN;
 use super::{Action, Check, Contracts};
 use crate::budget::Ceiling;
 use crate::message_path::Runtime;
 use crate::outcome::{Arrived, Refused};
+#[cfg(feature = "dynamic-loading")]
+use context::property::OWN;
 
 struct Output {
     bytes: Vec<u8>,
@@ -75,7 +75,9 @@ impl Check {
                 let Some(value) = value else {
                     return Ok(message);
                 };
-                let context = message.context().clone().with_value(unit.property(), value);
+                let context = message
+                    .context()
+                    .following([(unit.property().clone(), value)]);
                 return Ok(message.assigned(MessageId::new(runtime.ids.next_u128()), context));
             }
             #[cfg(feature = "dynamic-loading")]
@@ -88,14 +90,11 @@ impl Check {
                 if values.is_empty() {
                     return Ok(message);
                 }
-                let mut context = message.context().clone();
-                for (property, value) in values {
-                    // What a unit promotes is known only as it runs.
-                    if property.starts_with(OWN) {
-                        return Err(self.refused());
-                    }
-                    context = context.with_value(property, value);
+                // What a unit promotes is known only as it runs.
+                if values.iter().any(|(name, _)| name.starts_with(OWN)) {
+                    return Err(self.refused());
                 }
+                let context = message.context().following(values);
                 return Ok(message.assigned(MessageId::new(runtime.ids.next_u128()), context));
             }
             Action::Transform(unit, _, media) => {
@@ -157,7 +156,7 @@ fn rewritten(runtime: &Runtime<'_>, message: &Message, content: Stream) -> Messa
     message.transformed(
         MessageId::new(runtime.ids.next_u128()),
         vec![section],
-        message.context().clone(),
+        message.shared_context(),
         MessageCreationSource::Transformation,
     )
 }

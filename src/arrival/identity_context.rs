@@ -1,9 +1,10 @@
 //! What the gates concluded, and what the transport handed over, written
 //! into the Message Context where a Subscription can read it.
 
-use context::property::{KEPT, PARTY};
-use context::{IdentityFacts, MessageContext};
+use context::property::{ARRIVING, KEPT, MISALIGNED, PARTY, PAYLOAD_TYPE, claim, word};
+use context::{AuthenticatedIdentity, IdentityFacts, MessageContext};
 use receive::ReceivedStream;
+use xcore::{Layer, ScalarValue};
 
 /// Put what the gates concluded where a Subscription can read it.
 ///
@@ -25,87 +26,66 @@ use receive::ReceivedStream;
 /// (`context::property::KEPT`): a dropped file's name, which a file Send
 /// Location names the Message's file by (ADR-0024, amendment 2026-10-20).
 pub(super) fn promote_identity(facts: &IdentityFacts, received: &ReceivedStream) -> MessageContext {
-    use xcore::ScalarValue;
-
-    let mut context = MessageContext::new();
+    // Every value a full arrival has, so nothing is moved to make room.
+    let mut context = MessageContext::with_room(received.headers.len() + 17);
     for (name, value) in &received.headers {
-        context = context.with_value(name.as_str(), value.clone());
+        context = context.with_value(name.clone(), value.clone());
     }
-    for (name, value) in received.observed().iter() {
-        if name == transport::headers::PAYLOAD_TYPE || KEPT.contains(&name.as_str()) {
-            context = context.with_value(name.as_str(), ScalarValue::Text(value.clone()));
+    for (name, value) in &received.transport_properties {
+        if name == PAYLOAD_TYPE || KEPT.contains(&name.as_str()) {
+            context = context.with_value(word(name), ScalarValue::Text(word(value)));
         }
     }
-    let mut context = context
-        .with_value(
-            "xmip.arriving",
-            ScalarValue::Text(received.arriving.to_string()),
-        )
-        .with_value(
-            "xmip.transport.mechanism",
-            ScalarValue::Text(facts.transport.mechanism.name().to_string()),
-        )
-        .with_value(
-            "xmip.transport.identity",
-            ScalarValue::Text(facts.transport.value.clone()),
-        )
-        .with_value(
-            "xmip.transport.class",
-            ScalarValue::Text(facts.transport.class().to_string()),
-        )
-        .with_value(
-            "xmip.transport.proven",
-            ScalarValue::Bool(facts.transport.verified.is_proven()),
-        )
-        .with_value(
-            "xmip.transport.verified",
-            ScalarValue::Text(facts.transport.verified.word().to_string()),
-        )
-        .with_value(
-            "xmip.transport.established",
-            ScalarValue::Text(facts.transport.established.to_string()),
-        );
+    context = context.with_value(ARRIVING, ScalarValue::Text(received.arriving.word().into()));
+    context = concluded(context, Layer::Transport, &facts.transport);
 
     // Promoted under its own names rather than overwriting the transport's. The
     // two layers are separate facts and a Subscription may route on either;
     // collapsing them would make "who sent it" unanswerable for exactly the
     // relayed integrations where the question matters.
     if let Some(message) = &facts.message {
-        context = context
-            .with_value(
-                "xmip.message.mechanism",
-                ScalarValue::Text(message.mechanism.name().to_string()),
-            )
-            .with_value(
-                "xmip.message.identity",
-                ScalarValue::Text(message.value.clone()),
-            )
-            .with_value(
-                "xmip.message.class",
-                ScalarValue::Text(message.class().to_string()),
-            )
-            .with_value(
-                "xmip.message.proven",
-                ScalarValue::Bool(message.verified.is_proven()),
-            )
-            .with_value(
-                "xmip.message.verified",
-                ScalarValue::Text(message.verified.word().to_string()),
-            )
-            .with_value(
-                "xmip.message.established",
-                ScalarValue::Text(message.established.to_string()),
-            );
+        context = concluded(context, Layer::Message, message);
     }
 
     context = context.with_value(
-        "xmip.identity.misaligned",
+        MISALIGNED,
         ScalarValue::Bool(facts.alignment.is_misaligned()),
     );
 
     if let Some(party) = facts.accountable().party_id {
-        context = context.with_value(PARTY, ScalarValue::Text(party.to_string()));
+        context = context.with_value(PARTY, ScalarValue::Text(party.to_string().into()));
     }
 
     context
+}
+
+/// `context` with what the gate concluded about the identity on `layer`.
+fn concluded(
+    context: MessageContext,
+    layer: Layer,
+    identity: &AuthenticatedIdentity,
+) -> MessageContext {
+    let names = claim(layer);
+    context
+        .with_value(
+            names.mechanism,
+            ScalarValue::Text(identity.mechanism.word()),
+        )
+        .with_value(names.identity, ScalarValue::Text(word(&identity.value)))
+        .with_value(
+            names.class,
+            ScalarValue::Text(identity.class().word().into()),
+        )
+        .with_value(
+            names.proven,
+            ScalarValue::Bool(identity.verified.is_proven()),
+        )
+        .with_value(
+            names.verified,
+            ScalarValue::Text(identity.verified.word().into()),
+        )
+        .with_value(
+            names.established,
+            ScalarValue::Text(identity.established.word().into()),
+        )
 }

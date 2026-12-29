@@ -15,7 +15,7 @@ fn token(value: &str) -> bool {
 }
 
 pub(super) fn check(message: &Message) -> Result<(), Refused> {
-    if let Some(value) = message.context().get(transport::headers::PAYLOAD_TYPE) {
+    if let Some(value) = message.context().get(context::property::PAYLOAD_TYPE) {
         return parse(value);
     }
     let mut found = false;

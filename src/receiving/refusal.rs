@@ -15,11 +15,12 @@
 
 use std::collections::BTreeMap;
 
+use context::property::claim;
 use identify::Presented;
 use transport::turned::{Turned, TurnedAway, Unclaimed};
 use transport::{Refusal, Verdict, arrival_identity};
 use xcore::told::told;
-use xcore::{ExecutionPhase, Layer, Severity};
+use xcore::{ExecutionPhase, Severity};
 
 use super::Receiving;
 use crate::message_path::{Carried, ReceiveCycle};
@@ -51,27 +52,18 @@ const fn refusal(arrived: &Arrived) -> Refusal {
     }
 }
 
-/// The audit's names for a claim on `layer`, the same words the Message
-/// Context promotes an identity under (`crate::arrival`): `xmip.transport`
-/// or `xmip.message`.
-pub(crate) const fn layer_prefix(layer: Layer) -> &'static str {
-    match layer {
-        Layer::Transport => "xmip.transport",
-        Layer::Message => "xmip.message",
-    }
-}
-
-/// The properties a refused claim is audited with.
+/// The properties a refused claim is audited with, under the names the
+/// Message Context has an identity under (`context::property::claim`).
 fn claimed(presented: &Presented) -> BTreeMap<String, String> {
-    let prefix = layer_prefix(presented.layer());
+    let names = claim(presented.layer());
     BTreeMap::from([
         (
-            format!("{prefix}.mechanism"),
+            names.mechanism.to_string(),
             presented.mechanism.name().to_string(),
         ),
-        (format!("{prefix}.identity"), presented.value.clone()),
+        (names.identity.to_string(), presented.value.clone()),
         (
-            format!("{prefix}.established"),
+            names.established.to_string(),
             presented.established.to_string(),
         ),
     ])
@@ -169,6 +161,7 @@ impl Receiving {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use xcore::Layer;
     use xcore::mechanism::stand_in;
 
     #[test]
@@ -176,13 +169,13 @@ mod tests {
         let transport = claimed(&Presented::passed(stand_in::ip(), "127.0.0.1"));
         assert_eq!(
             transport
-                .get("xmip.transport.mechanism")
+                .get(claim(Layer::Transport).mechanism)
                 .map(String::as_str),
             Some("ip")
         );
         assert_eq!(
             transport
-                .get("xmip.transport.established")
+                .get(claim(Layer::Transport).established)
                 .map(String::as_str),
             Some("passed")
         );
@@ -191,7 +184,9 @@ mod tests {
                 .with_proof("never", "kept"),
         );
         assert_eq!(
-            message.get("xmip.message.identity").map(String::as_str),
+            message
+                .get(claim(Layer::Message).identity)
+                .map(String::as_str),
             Some("ISA06=PARTYX")
         );
         assert!(message.values().all(|value| value != "kept"));

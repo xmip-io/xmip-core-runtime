@@ -86,7 +86,7 @@ mod tests {
         assert_eq!(
             received.headers,
             [(
-                HTTP_AUTHORIZATION.to_string(),
+                HTTP_AUTHORIZATION.into(),
                 ScalarValue::Text("Bearer t-1".into())
             )]
         );

@@ -82,7 +82,7 @@ impl WorkUnits for Gated {
         self.entered.fetch_add(1, Ordering::AcqRel);
         self.gate.wait();
         let id = MessageId::new(ids.next_u128());
-        Ok(vec![message.assigned(id, message.context().clone())])
+        Ok(vec![message.assigned(id, message.shared_context())])
     }
 
     fn splitter(&self, call: &Call) -> Result<Box<dyn Split>, Thrown> {
@@ -128,7 +128,7 @@ impl WorkUnits for ThrowingOnce {
             });
         }
         let id = MessageId::new(ids.next_u128());
-        Ok(vec![message.assigned(id, message.context().clone())])
+        Ok(vec![message.assigned(id, message.shared_context())])
     }
 
     fn splitter(&self, call: &Call) -> Result<Box<dyn Split>, Thrown> {

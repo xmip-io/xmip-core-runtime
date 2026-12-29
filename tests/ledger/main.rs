@@ -124,6 +124,7 @@
     reason = "a test's helper says what its test left or measured, as the test itself may"
 )]
 
+mod allocated;
 mod audited;
 mod blackout;
 mod bounded;

@@ -419,6 +419,7 @@ mod tests {
     use authenticate::{Acceptance, Authenticator, Refusal};
     use authorize::Authorizer;
     use configure::presenting::{Holder, Presents};
+    use context::property::{ARRIVING, PARTY, claim};
     use context::{Minimum, Required, Verified};
     use expression::Expression;
     use identify::{MessageIdentifier, TransportIdentifier};
@@ -639,7 +640,7 @@ mod tests {
         vec![Subscription::new(
             "billing",
             Subscriber::SendPort("Billing".to_string()),
-            equals("xmip.party", &PartyId::new(7).to_string()),
+            equals(PARTY, &PartyId::new(7).to_string()),
         )]
     }
 
@@ -1028,7 +1029,7 @@ settings={delimiter="<>",max_records=100,max_record_bytes=4}
                 "Content-Type",
                 xcore::ScalarValue::Text("application/octet-stream".into()),
             );
-            let inner = outer.with_property(transport::headers::PAYLOAD_TYPE, "???");
+            let inner = outer.with_property(context::property::PAYLOAD_TYPE, "???");
             assert_matches!(
                 arrive(&engine, &gate, inner),
                 Arrived::Refused {
@@ -1042,7 +1043,7 @@ settings={delimiter="<>",max_records=100,max_record_bytes=4}
                 "Content-Type",
                 xcore::ScalarValue::Text("multipart/related".into()),
             )
-            .with_property(transport::headers::PAYLOAD_TYPE, "application/json");
+            .with_property(context::property::PAYLOAD_TYPE, "application/json");
         assert_matches!(arrive(&engine, &gate, xml), Arrived::Routed { .. });
     }
 
@@ -1395,7 +1396,7 @@ filter = "xmip.party = '{party}'"
         let subscriptions = vec![Subscription::new(
             "invoices",
             Subscriber::SendPort("Invoices".to_string()),
-            equals("xmip.party", &PartyId::new(99).to_string()),
+            equals(PARTY, &PartyId::new(99).to_string()),
         )];
 
         let arrived = arrive(
@@ -1486,12 +1487,12 @@ filter = "xmip.party = '{party}'"
         // what the mechanism's catalog would have it be.
         let context = work.message.context();
         assert_eq!(
-            context.get("xmip.transport.proven"),
+            context.get(claim(Layer::Transport).proven),
             Some(&xcore::ScalarValue::Bool(false))
         );
         assert_eq!(
-            context.get("xmip.transport.verified"),
-            Some(&xcore::ScalarValue::Text("claimed".to_string()))
+            context.get(claim(Layer::Transport).verified),
+            Some(&xcore::ScalarValue::Text("claimed".into()))
         );
     }
 
@@ -1565,7 +1566,7 @@ filter = "xmip.party = '{party}'"
         let subscriptions = vec![Subscription::new(
             "high-assurance-only",
             Subscriber::WorkProcess("Approval".to_string()),
-            equals("xmip.transport.class", "highAssurance"),
+            equals(claim(Layer::Transport).class, "highAssurance"),
         )];
 
         let arrived = arrive(
@@ -1822,7 +1823,7 @@ filter = "xmip.party = '{party}'"
         let subscriptions = vec![Subscription::new(
             "edi",
             Subscriber::SendPort("Billing".to_string()),
-            equals("xmip.message.mechanism", "edi-x12-interchange"),
+            equals(claim(Layer::Message).mechanism, "edi-x12-interchange"),
         )];
 
         let envelope = ReadsInterchange;
@@ -1960,7 +1961,7 @@ filter = "xmip.party = '{party}'"
         let subscriptions = vec![Subscription::new(
             "nightly",
             Subscriber::SendPort("Archive".to_string()),
-            equals("xmip.arriving", "scheduled"),
+            equals(ARRIVING, "scheduled"),
         )];
 
         let nightly = ReceiveGate::new(
@@ -2027,7 +2028,7 @@ filter = "xmip.party = '{party}'"
         let subscriptions = vec![Subscription::new(
             "pushed-edi",
             Subscriber::SendPort("Billing".to_string()),
-            equals("xmip.message.established", "detected"),
+            equals(claim(Layer::Message).established, "detected"),
         )];
 
         let envelope = ReadsInterchange;

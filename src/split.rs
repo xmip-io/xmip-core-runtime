@@ -11,7 +11,7 @@
 //! — memory stays bounded by a record — and made a Message only once every
 //! record is split ([`parts`]): the next generation of the Message split
 //! (`message::Message::debatched`), carrying its context and the values that
-//! keep the records together ([`BATCH`], [`POSITION`], [`COUNT`]; the owner,
+//! keep the records together ([`DEBATCH_MESSAGE`], [`DEBATCH_POSITION`], [`DEBATCH_COUNT`]; the owner,
 //! 2026-10-27, on Spring Integration's `correlationId`, `sequenceNumber` and
 //! `sequenceSize`, with no flag for the last), so a Work Process can take
 //! them up together. A record the unit refuses does not end the splitting:
@@ -27,6 +27,7 @@ pub(crate) use delimited::Records;
 use std::io::Read;
 use std::sync::Arc;
 
+use context::property::{DEBATCH_COUNT, DEBATCH_MESSAGE, DEBATCH_POSITION};
 use message::{Message, MessageSection};
 use persist::storage::XmipStorage;
 use xcore::{IdGenerator, MessageId, Outcomes, ScalarValue, SectionId, StreamId};
@@ -42,16 +43,6 @@ pub const ITEM: &str = "record";
 pub const REFUSED: &str = "record-refused";
 
 use crate::ledger::write_stream;
-
-/// The context value naming the Message a record was split from.
-pub const BATCH: &str = "debatch.message";
-
-/// The context value giving a record's position in the Message it was split
-/// from, from one.
-pub const POSITION: &str = "debatch.position";
-
-/// The context value giving how many records the Message was split into.
-pub const COUNT: &str = "debatch.count";
 
 /// One record a [`Split`] found complete.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -245,12 +236,14 @@ pub(crate) fn part(
     position: i64,
     count: i64,
 ) -> Message {
-    let context = from
-        .context()
-        .clone()
-        .with_value(BATCH, ScalarValue::Text(from.message_id().to_string()))
-        .with_value(POSITION, ScalarValue::Integer(position))
-        .with_value(COUNT, ScalarValue::Integer(count));
+    let context = from.context().following([
+        (
+            DEBATCH_MESSAGE,
+            ScalarValue::Text(from.message_id().to_string().into()),
+        ),
+        (DEBATCH_POSITION, ScalarValue::Integer(position)),
+        (DEBATCH_COUNT, ScalarValue::Integer(count)),
+    ]);
     from.debatched(MessageId::new(ids.next_u128()), vec![section], context)
 }
 
