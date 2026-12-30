@@ -198,19 +198,12 @@ impl Budget {
     /// `charge` is above the ceiling: refused at once, nothing held.
     pub fn hold(&self, charge: u64) -> Result<Held<'_>, Over> {
         self.ceiling.admits(charge)?;
-        let mut state = self.room(|held| held > 0 && held + charge > self.most);
-        state.held += charge;
-        self.gauge.holds(state.held);
-        drop(state);
-        Ok(Held {
-            budget: self,
-            charge,
-        })
+        Ok(self.charged(charge))
     }
 
     /// As much as there is room for now, up to `wanted`, waiting for room
-    /// for one where there is none: what a receive asks before it takes at
-    /// most that many arrivals.
+    /// for one where there is none: what a receive that looks and returns
+    /// asks before it takes at most that many arrivals.
     #[must_use]
     pub fn hold_up_to(&self, wanted: u64) -> Held<'_> {
         let wanted = wanted.clamp(1, self.most);

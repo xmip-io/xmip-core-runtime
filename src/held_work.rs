@@ -128,8 +128,7 @@ pub fn pick_up(runtime: &Runtime<'_>, pickup: &Pickup, released: &Released) -> R
     };
     let mut moved = moved_on(claim.clone(), &work.journey, onward);
     moved.leaves = vec![released.held.hold.queue];
-    moved.kept_for_nanos =
-        sent_here.then(|| u64::try_from(step.lease().as_nanos()).unwrap_or(u64::MAX));
+    moved.kept_for_nanos = sent_here.then(|| xcore::clock::nanos_u64(step.lease()));
     let not_moved = |why: String| {
         step.withdraw(lane, usize::from(sent_here));
         Err(why)

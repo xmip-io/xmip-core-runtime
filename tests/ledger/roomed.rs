@@ -5,14 +5,15 @@
 //!   node's carry budget have room for, and what it does not take stays at
 //!   its far end until there is room — across two Locations, the node's
 //!   carries at once never pass its budget, whatever each pool allows;
+//! - a Location that waits for its far end holds no place of the node's,
+//!   so however many wait, what arrives at another is carried at once;
 //! - what the carries hold is held within the node's byte budget: large
-//!   Streams on two Locations, what this process allocated counted;
-//! - a Location takes no more Messages and no more bytes a second than its
-//!   limits say (open problem 698).
+//!   Streams on two Locations, what this process allocated counted.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 use xcore::lock::Locked;
 
@@ -37,8 +38,8 @@ use super::{directory, test_node};
 /// What every Location's far end shares: how many arrivals were taken and
 /// not yet told, the most at once, and the room each receive asked for.
 #[derive(Default)]
-struct Counts {
-    untold: AtomicUsize,
+pub(super) struct Counts {
+    pub(super) untold: AtomicUsize,
     most_untold: AtomicUsize,
     asked: Mutex<Vec<usize>>,
 }
@@ -46,14 +47,14 @@ struct Counts {
 /// A far end holding a backlog of Streams of `length` bytes each, which
 /// hands over at most what each receive asks for and keeps the rest; one
 /// not accepted goes back to the backlog.
-struct Backlog {
+pub(super) struct Backlog {
     left: Arc<Mutex<VecDeque<u64>>>,
     length: u64,
     counts: Arc<Counts>,
 }
 
 impl Backlog {
-    fn of(items: usize, length: u64, counts: &Arc<Counts>) -> Self {
+    pub(super) fn of(items: usize, length: u64, counts: &Arc<Counts>) -> Self {
         Self {
             left: Arc::new(Mutex::new((0..items as u64).collect())),
             length,
@@ -61,7 +62,7 @@ impl Backlog {
         }
     }
 
-    fn left(&self) -> Arc<Mutex<VecDeque<u64>>> {
+    pub(super) fn left(&self) -> Arc<Mutex<VecDeque<u64>>> {
         Arc::clone(&self.left)
     }
 }
@@ -122,8 +123,53 @@ impl Transport for Backlog {
     }
 }
 
+/// A far end nothing comes from, whose receive waits until its sender
+/// is let go of.
+struct Quiet(Mutex<mpsc::Receiver<()>>);
+
+impl Transport for Quiet {
+    fn name(&self) -> &'static str {
+        "quiet"
+    }
+
+    fn directions(&self) -> Directions {
+        Directions::RECEIVE
+    }
+
+    fn arrivals(&self) -> Arrivals {
+        Arrivals::Unordered("nothing comes")
+    }
+
+    fn waiting(&self) -> Waiting {
+        Waiting::Waits("the receive waits for its far end")
+    }
+
+    fn receive_up_to(&self, _: usize) -> transport::Result<Vec<Arrived>> {
+        // Longer than the test waits, so only the test ends the wait.
+        let _ended = self.0.locked().recv_timeout(Duration::from_mins(2));
+        Ok(Vec::new())
+    }
+
+    fn sending(&self) -> transport::Sending {
+        transport::Sending::Streamed("it sends nothing")
+    }
+
+    fn taking(&self) -> transport::Taking {
+        transport::Taking::Streamed("nothing comes")
+    }
+
+    fn send_from(&self, _: &str, _: transport::Outgoing<'_>) -> transport::Result<()> {
+        Ok(())
+    }
+}
+
 /// The Receive Location `name` over `backlog`, its pool `most` threads.
-fn location(name: &str, backlog: Backlog, gate: &ReceiveGate, most: usize) -> Receiving {
+pub(super) fn location(
+    name: &str,
+    backlog: impl Transport + Send + Sync + 'static,
+    gate: &ReceiveGate,
+    most: usize,
+) -> Receiving {
     Receiving {
         configured: configure::ConfiguredLocation {
             connection: None,
@@ -207,7 +253,7 @@ fn serve_two(test: &str, tuning: Tuning, (items, length): (usize, u64), most: us
 
 /// Every one of `locations` served on `runtime` until `done`, then stopped;
 /// what was `left` said where `done` never came.
-fn served(
+pub(super) fn served(
     runtime: &Runtime<'_>,
     pickup: &Pickup,
     locations: &[Receiving],
@@ -259,6 +305,51 @@ fn receives_take_no_more_than_their_pool_and_the_node_have_room_for() {
     );
 }
 
+/// The Common Recommended Environment's nodes on machines of two processors,
+/// 2026-12-30: eight places, and Locations that only waited held them all.
+#[test]
+fn a_location_that_waits_holds_no_place_of_the_nodes() {
+    let node_most = hardware_threads();
+    let at = directory("roomed-quiet");
+    let storage = test_node(&at.join("node"));
+    let counts = Arc::new(Counts::default());
+    let sender = Sender {
+        sends: Sends::default(),
+        tuning: Tuning {
+            node_receive_threads_per_hardware_thread: 1,
+            ..Tuning::default()
+        },
+        node: node(),
+        audit: None,
+    };
+    on_node(
+        &storage,
+        (CHUNK, &onward()),
+        sender,
+        |runtime, pickup, gate| {
+            let (first, second) = (mpsc::channel(), mpsc::channel());
+            let backlog = Backlog::of(4 * node_most, 16, &counts);
+            let backlogged = backlog.left();
+            let quiet = |open| Quiet(Mutex::new(open));
+            let locations = [
+                location("Quiet", quiet(first.1), gate, node_most),
+                location("Still", quiet(second.1), gate, node_most),
+                location("East", backlog, gate, node_most),
+            ];
+            let open = Cell::new(Some((first.0, second.0)));
+            let left = || format!("{} left at the far end", backlogged.locked().len());
+            served(runtime, pickup, &locations, &left, || {
+                let carried =
+                    backlogged.locked().is_empty() && counts.untold.load(Ordering::Acquire) == 0;
+                if carried {
+                    drop(open.take());
+                }
+                carried
+            });
+        },
+    );
+}
+
 #[test]
 fn what_the_carries_hold_is_held_within_the_node_byte_budget() {
     alone(
@@ -305,65 +396,4 @@ fn held_within_the_node_byte_budget() {
     // the Streams, all of them whole, it is a few hundredths.
     let room = budget + 2 * 1024 * 1024;
     assert!(most < room, "{most} bytes held at once, {room} allowed");
-}
-
-/// How long one Location within `limits` took to carry `items` Streams of `length` bytes each.
-fn limited(
-    test: &str,
-    limits: &configure::ReceiveLimits,
-    (items, length): (usize, u64),
-) -> Duration {
-    let at = directory(test);
-    let storage = test_node(&at.join("node"));
-    let counts = Arc::new(Counts::default());
-    let sender = Sender {
-        sends: Sends::default(),
-        tuning: Tuning::default(),
-        node: node(),
-        audit: None,
-    };
-    let mut took = Duration::ZERO;
-    on_node(
-        &storage,
-        (CHUNK, &onward()),
-        sender,
-        |runtime, pickup, gate| {
-            let backlog = Backlog::of(items, length, &counts);
-            let backlogged = backlog.left();
-            let mut one = location("Limited", backlog, gate, 10);
-            one.configured.limits = limits.clone();
-            let left = || format!("{} left at the far end", backlogged.locked().len());
-            let began = std::time::Instant::now();
-            served(runtime, pickup, &[one], &left, || {
-                backlogged.locked().is_empty() && counts.untold.load(Ordering::Acquire) == 0
-            });
-            took = began.elapsed();
-        },
-    );
-    took
-}
-
-/// Open problem 698: a limit slows a Location and refuses nothing. One
-/// second's worth goes at once, and what is past it takes its time.
-#[test]
-fn a_location_takes_no_more_messages_a_second_than_its_limit() {
-    let limits = configure::ReceiveLimits {
-        messages_per_second: Some(100),
-        ..Default::default()
-    };
-    let took = limited("limited-messages", &limits, (250, 16));
-    eprintln!("LIMITED 250 Messages at 100 a second: {took:?}");
-    assert!(took >= Duration::from_secs(1), "{took:?}");
-}
-
-#[test]
-fn one_large_stream_is_read_no_faster_than_its_locations_limit() {
-    const MB: u64 = 1_000_000;
-    let limits = configure::ReceiveLimits {
-        bytes_per_second: Some(4 * MB),
-        ..Default::default()
-    };
-    let took = limited("limited-bytes", &limits, (1, 10 * MB));
-    eprintln!("LIMITED 10 MB at 4 MB a second: {took:?}");
-    assert!(took >= Duration::from_secs(1), "{took:?}");
 }

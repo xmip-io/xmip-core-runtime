@@ -265,9 +265,12 @@ impl Receiving {
             };
             let lane = runtime.budget.lane(self.gate.lane);
             let room = flows.messages.room(room, stopping);
-            let places = lane.carries.hold_up_to(room as u64);
+            // A place is an arrival's, never a wait's: a receive that looks
+            // and returns holds its places first, and one that waits for its
+            // far end learns only what there is room for, and its arrivals
+            // hold theirs once they have come.
+            let (places, most) = lane.carries.places(polled, room);
             let began = runtime.clock.monotonic_nanos();
-            let most = usize::try_from(places.charge()).unwrap_or(1);
             watched.tell(self.transport.as_ref());
             let mut rejected = transport::Turned::new();
             let received =
@@ -277,8 +280,14 @@ impl Receiving {
             }
             self.audit_turned_away(self.transport.turned_away());
             let outcome = match received {
-                Ok(arrivals) if arrivals.is_empty() => Ended::Nothing,
+                Ok(arrivals) if arrivals.is_empty() => {
+                    // Before the rest: a Location at rest carries nothing.
+                    drop(places);
+                    Ended::Nothing
+                }
                 Ok(arrivals) => {
+                    let came = arrivals.len() as u64;
+                    let places = places.unwrap_or_else(|| lane.carries.charged(came));
                     drain.handed(arrivals.iter().any(|arrived| !arrived.defers()));
                     carrying.count += arrivals.len();
                     flows.messages.take(arrivals.len() as u64);
@@ -289,6 +298,7 @@ impl Receiving {
                 // One that may mend, as a secret not set yet, is said once
                 // and asked again at its next turn.
                 Err(failure) if failure.retryable => {
+                    drop(places);
                     let what = "could not receive, and asks again";
                     self.heard_once(&mut carrying, &failure.message, what);
                     Ended::Mendable

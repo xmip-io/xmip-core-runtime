@@ -15,6 +15,7 @@ use net::reads::{Cuts, Reads};
 use net::watched::Watched;
 use serde_json::Value;
 use xcore::Clock;
+use xcore::clock::nanos_u64;
 use xcore::lock::Locked;
 
 use crate::plane::call;
@@ -201,7 +202,7 @@ impl Line {
             Watched::new(link, reads, Box::new(xcore::clock::reading(clock)));
         watched.silence = Some(silence);
         let called = Arc::new(AtomicBool::new(false));
-        let silence = Arc::new(AtomicU64::new(nanos(silence)));
+        let silence = Arc::new(AtomicU64::new(nanos_u64(silence)));
         let wrote = Arc::new(AtomicBool::new(false));
         let asking = Asking {
             watched,
@@ -227,7 +228,7 @@ impl Line {
     /// waits, once its first answer came within the wait every call on its
     /// surface has.
     pub(crate) fn hold(&self, silence: Duration) {
-        self.silence.store(nanos(silence), Ordering::SeqCst);
+        self.silence.store(nanos_u64(silence), Ordering::SeqCst);
     }
 
     /// Call `method` with `message` — for the caller the node's handle
@@ -272,11 +273,6 @@ impl Line {
     }
 }
 
-/// `silence` in nanoseconds, the longest a line keeps.
-fn nanos(silence: Duration) -> u64 {
-    u64::try_from(silence.as_nanos()).unwrap_or(u64::MAX)
-}
-
 /// TCP to `address` and Xmip's mutual TLS agreeing `h2`, the node's
 /// certificate checked for `name`; its reads `cuts`' to end from the
 /// handshake on.
@@ -314,13 +310,10 @@ fn secured_as(
 ///
 /// An address with no port.
 pub fn host_of(address: &str) -> Result<&str, String> {
-    let (host, port) = address
-        .rsplit_once(':')
-        .ok_or_else(|| format!("{address} is no operate address; it is host:port"))?;
-    if host.is_empty() || host.contains('/') || port.parse::<u16>().is_err() {
-        return Err(format!("{address} is no operate address; it is host:port"));
+    match net::authority::parse(address) {
+        Ok((host, Some(_))) if !host.contains('/') => Ok(host),
+        _ => Err(format!("{address} is no operate address; it is host:port")),
     }
-    Ok(host.trim_start_matches('[').trim_end_matches(']'))
 }
 
 #[cfg(test)]

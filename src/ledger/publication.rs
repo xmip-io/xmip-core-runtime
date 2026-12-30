@@ -256,7 +256,7 @@ pub(crate) fn plan(
         audit,
         dead,
         claims: lined.claims(),
-        lease_nanos: u64::try_from(publisher.send.lease().as_nanos()).unwrap_or(u64::MAX),
+        lease_nanos: xcore::clock::nanos_u64(publisher.send.lease()),
         // Received here: the first step its Message took, kept as its hop
         // with the Receive Port the Location is at (open problem 445).
         hop: Some(Hop {

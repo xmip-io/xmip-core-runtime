@@ -62,8 +62,10 @@
 //! each chunk read once, a stalled far end freeing the others of its
 //! Stream, and sends that gather waiting for room in the
 //! node's byte budget; `roomed.rs` receives taking no more than their pool
-//! and the node have room for, and the bytes carries hold within the node's
-//! budget; `sending.rs` the test node that sends they run, and its far end;
+//! and the node have room for, a Location that waits holding no place, and
+//! the bytes carries hold within the node's
+//! budget; `limited.rs` a Location within its limits; `sending.rs` the test
+//! node that sends they run, and its far end;
 //! `file_claims.rs` a dropped file whose Publication's reply was lost, its
 //! claim settled by the Ledger's word and never given back on a guess;
 //! `untold.rs` a far end that could not be told, audited once per reason;
@@ -144,6 +146,7 @@ mod held_whole;
 mod holding;
 mod killed;
 mod large;
+mod limited;
 mod loopback;
 mod message_act;
 mod paced;

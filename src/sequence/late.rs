@@ -105,7 +105,7 @@ pub fn take_late(
         failed: None,
         cleared: Vec::new(),
         waits: None,
-        kept_for_nanos: Some(u64::try_from(lease.as_nanos()).unwrap_or(u64::MAX)),
+        kept_for_nanos: Some(xcore::clock::nanos_u64(lease)),
         audit: None,
         hop: None,
     };

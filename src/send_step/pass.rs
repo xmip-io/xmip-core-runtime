@@ -4,7 +4,7 @@
 
 mod standing;
 
-use standing::{nanos, standing_at};
+use standing::standing_at;
 
 use std::cell::Cell;
 use std::fmt::Write as _;
@@ -339,7 +339,7 @@ fn written(
         cleared: Vec::new(),
         waits: kept.map(|after| Wait {
             queue: departure.queue,
-            after_nanos: nanos(after),
+            after_nanos: xcore::clock::nanos_u64(after),
         }),
         kept_for_nanos: None,
         audit: audit.map(Box::new),
