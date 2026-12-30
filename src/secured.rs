@@ -86,7 +86,7 @@ pub(crate) fn proven(
             let Ok(identity) = crate::plane::caller::certificate(leaf) else {
                 return 0;
             };
-            let until = authenticate::x509::not_after_of(leaf).ok();
+            let until = identity::authenticate::x509::not_after_of(leaf).ok();
             let handle = held::hold(identity, until, Some(prover), Some(leaf.to_vec()));
             // Recovered only where a node is to be handed it.
             if let Some(proof) = held::proof(handle).filter(|_| !bound.surfaces.is_empty())

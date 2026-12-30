@@ -57,7 +57,7 @@ fn check_incoming(source: Option<&str>) {
         let mut program = linked(&path);
         program
             .mechanisms
-            .push(authenticate::mechanism::circumstance());
+            .push(identity::authenticate::mechanism::circumstance());
         program
     })
     .expect("the node starts");

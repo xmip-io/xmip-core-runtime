@@ -24,7 +24,7 @@ use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use authenticate::x509::{Chain, Usage};
+use identity::authenticate::x509::{Chain, Usage};
 use serde_json::json;
 use xcore::fastest::FIVE;
 use xcore::latency::{PlainWake, spread, worked_beside_a_plain_wake};

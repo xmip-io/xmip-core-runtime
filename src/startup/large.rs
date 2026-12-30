@@ -136,7 +136,7 @@ mod tests {
     use route_content::ContentSource;
 
     use super::*;
-    use authenticate::Acceptance;
+    use identity::authenticate::Acceptance;
 
     use crate::budget::Lane;
     use crate::fixture::FarEnd;

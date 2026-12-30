@@ -58,12 +58,12 @@
 //! takes large Messages ([`Runtime::route`]). Matched by nothing, it is a
 //! Dead Message saying why.
 
-use authenticate::authenticate;
-use authenticate::mechanism;
-use authorize::{Action, Attempt, authorize};
 use context::property::PEER_ADDRESS;
 use context::{IdentityFacts, UncheckedClaim};
-use identify::{IdentifyError, Presented, StreamArrival, identify_transport};
+use identity::authenticate::authenticate;
+use identity::authenticate::mechanism;
+use identity::authorize::{Action, Attempt, authorize};
+use identity::identify::{IdentifyError, Presented, StreamArrival, identify_transport};
 use journey::{Journey, JourneyMessageRef};
 use message::{Message, MessageSection};
 use receive::ReceivedStream;
@@ -407,13 +407,13 @@ mod tests {
     use crate::presenting::{Presentation, Shown};
     use crate::receiving::ReceiveGate;
     use crate::sending::{Sending, Sends};
-    use authenticate::{Acceptance, Authenticator, Refusal};
-    use authorize::Authorizer;
     use configure::presenting::{Holder, Presents};
     use context::property::{ARRIVING, PARTY, claim};
     use context::{Minimum, Required, Verified};
     use expression::Expression;
-    use identify::{StreamIdentifier, TransportIdentifier};
+    use identity::authenticate::{Acceptance, Authenticator, Refusal};
+    use identity::authorize::Authorizer;
+    use identity::identify::{StreamIdentifier, TransportIdentifier};
     use message::MessageTreatment;
     use party::{Identity, Party, PartyKind};
     use route::{Gathering, Subscriber, Subscription, publish};
@@ -1446,7 +1446,7 @@ filter = "xmip.party = '{party}'"
         // ADR-0019 clause 7. No transport secret is presented, and the
         // circumstance is the identity rather than the absence of one.
         let ids = Counter::default();
-        // Claimed, as `authenticate::Circumstance` answers: nothing
+        // Claimed, as `identity::authenticate::Circumstance` answers: nothing
         // cryptographic stands behind a folder.
         let circumstance = Always(mechanism::circumstance(), Verified::Claimed);
         let authenticators: [&dyn Authenticator; 1] = [&circumstance];
@@ -1965,7 +1965,7 @@ filter = "xmip.party = '{party}'"
         // The gates still run. ADR-0019 clause 7: this is not an absence of
         // identity, it is an inferred one, and the record says which.
         let ids = Counter::default();
-        // Claimed, as `authenticate::Circumstance` answers.
+        // Claimed, as `identity::authenticate::Circumstance` answers.
         let circumstance = Always(mechanism::circumstance(), Verified::Claimed);
         let authenticators: [&dyn Authenticator; 1] = [&circumstance];
         let parties = Parties::default();

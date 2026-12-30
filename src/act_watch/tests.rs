@@ -15,7 +15,7 @@ use persist::storage::{ActOutcome, ActRecord, Position, Waiter, Watched, XmipSto
 use route::Subscriber;
 use xaudit::program_audit::ProgramAudit;
 
-use authenticate::x509::Chain;
+use identity::authenticate::x509::Chain;
 
 use super::{ActWatch, Asker, Door};
 use crate::configured_subscription::ConfiguredSubscription;

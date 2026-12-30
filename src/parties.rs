@@ -25,8 +25,8 @@
 use std::sync::{Arc, Mutex, Weak};
 use xcore::lock::Locked;
 
-use authenticate::PartyRegistry;
 use configure::{PartyConfiguration, PartyIdentity};
+use identity::authenticate::PartyRegistry;
 use party::{Identity, Party};
 use xcore::{Mechanisms, PartyId, Purpose, SecretName};
 
@@ -168,7 +168,7 @@ mod tests {
     /// The mechanisms the identify capability declares, `mutual-tls` and
     /// `ssh-key` among them: what a program linking it looks a word up in.
     fn declared() -> Vec<Mechanism> {
-        identify::mechanism::declared()
+        identity::identify::mechanism::declared()
     }
 
     fn party(name: &str, identities: Vec<PartyIdentity>) -> PartyConfiguration {
@@ -217,7 +217,10 @@ mod tests {
         let found = parties.0.iter().find(|party| party.party_id == id);
         let found = found.expect("it holds it");
         let presented = found.configured_for(Purpose::Send).next().expect("one");
-        assert_eq!(presented.mechanism, authenticate::mechanism::ssh_key());
+        assert_eq!(
+            presented.mechanism,
+            identity::authenticate::mechanism::ssh_key()
+        );
         assert_eq!(
             presented
                 .secret

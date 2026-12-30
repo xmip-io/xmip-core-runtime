@@ -8,11 +8,11 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use xcore::lock::Locked;
 
-use authenticate::mechanism;
-use authenticate::{AuthenticateError, Authenticator};
-use authorize::{Attempt, Authorizer, Decision};
 use context::{IdentityFacts, Verified};
-use identify::Presented;
+use identity::authenticate::mechanism;
+use identity::authenticate::{AuthenticateError, Authenticator};
+use identity::authorize::{Attempt, Authorizer, Decision};
+use identity::identify::Presented;
 use persist::storage::XmipStorage;
 use xcore::{Layer, Mechanism};
 

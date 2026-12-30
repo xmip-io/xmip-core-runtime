@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use authenticate::Authenticator;
-use authorize::Authorizer;
-use identify::{StreamIdentifier, TransportIdentifier};
+use identity::authenticate::Authenticator;
+use identity::authorize::Authorizer;
+use identity::identify::{StreamIdentifier, TransportIdentifier};
 use message::MessageTreatment;
 use route::Gathering;
 use xaudit::origin::Origin;

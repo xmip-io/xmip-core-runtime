@@ -12,7 +12,7 @@
 
 use context::Context;
 use context::property::{HTTP_QUERY_PREFIX, HTTP_URI, SOURCE_URI, header_of, withheld, word};
-use identify::{Presented, StreamArrival};
+use identity::identify::{Presented, StreamArrival};
 use receive::ReceivedStream;
 use xcore::{ScalarValue, Word};
 
@@ -94,7 +94,7 @@ pub(super) fn media_type(context: &Context) -> Option<Word> {
 mod tests {
     use super::*;
     use context::property::{FILE_FOLDER, FILE_NAME, HTTP_METHOD, PAYLOAD_TYPE, PEER_ADDRESS};
-    use identify::mechanism;
+    use identity::identify::mechanism;
 
     fn text(value: &str) -> ScalarValue {
         ScalarValue::Text(value.to_string().into())

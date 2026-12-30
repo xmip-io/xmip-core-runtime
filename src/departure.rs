@@ -57,8 +57,8 @@
 use std::cell::Cell;
 use std::io::Read;
 
-use authorize::{Action, Attempt, Decision, authorize};
 use context::IdentityFacts;
+use identity::authorize::{Action, Attempt, Decision, authorize};
 use route::Subscriber;
 use transport::error::TransportError;
 use transport::{Outgoing, outgoing::Delivery};

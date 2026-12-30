@@ -1,8 +1,8 @@
 //! Reasons a Receive Location or Port refuses a Stream.
 use crate::budget::Over;
-use authenticate::Refusal;
-use authorize::Decision;
-use identify::Presented;
+use identity::authenticate::Refusal;
+use identity::authorize::Decision;
+use identity::identify::Presented;
 use route::SourceError;
 use std::fmt;
 

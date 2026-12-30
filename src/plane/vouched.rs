@@ -31,8 +31,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use authenticate::x509::{Anchors, Chain, Revocation, Usage, verify};
 use context::AuthenticatedIdentity;
+use identity::authenticate::x509::{Anchors, Chain, Revocation, Usage, verify};
 use serde_json::{Value, json};
 use xcore::Clock;
 use xcore::lock::Locked;
@@ -191,8 +191,8 @@ struct Vouched {
 
 /// The caller `chain` (DER, leaf first) proves — verified against the
 /// anchors `relaying` holds for `usage` and the revocation lists as they
-/// stand, and run through the node's own gate — and until when its path is valid: the earliest end of its leaf, its
-/// intermediates and its anchor ([`authenticate::x509::Path::not_after`]).
+/// stand, and run through the node's own gate — and until when its
+/// path is valid: the earliest end of its leaf, its intermediates and its anchor ([`identity::authenticate::x509::Path::not_after`]).
 ///
 /// # Errors
 ///
@@ -486,7 +486,7 @@ mod tests {
 
     #[test]
     fn a_caller_is_held_no_longer_than_any_certificate_of_its_path() {
-        use authenticate::x509::mint;
+        use identity::authenticate::x509::mint;
         const DAY: i64 = 86_400;
         let at = now();
         let root = mint::Authority::root("Vouch Root");

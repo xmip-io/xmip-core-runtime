@@ -114,7 +114,7 @@ groups = ["id1"]
         let path = std::env::var_os("XMIP_DIRECTORY_SNAPSHOT").expect("path");
         let first = std::fs::read_to_string(&path).expect("policy");
         let (pem, key, roots) = authority.pem("remote");
-        let chain = authenticate::x509::Chain::from_pem(&pem).expect("certificate");
+        let chain = identity::authenticate::x509::Chain::from_pem(&pem).expect("certificate");
         let digest = codec::hex::encode(&codec::digest::sha256(chain.leaf()));
         let identity = tls::Identity::from_pem(pem.as_bytes(), key.as_bytes(), roots.as_bytes())
             .expect("client");

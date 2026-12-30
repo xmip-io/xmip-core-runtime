@@ -32,8 +32,8 @@ use std::time::{Duration, Instant};
 
 use action::{Order, SUBSCRIPTION};
 use audit_file::FileSink;
-use authenticate::x509::Chain;
 use expression::Expression;
+use identity::authenticate::x509::Chain;
 use node::{Capability, NodeRole};
 use persist::storage::{
     ActOutcome, ActRecord, AdministrationStorage, Position, Waiter, Watched, XmipStorage,

@@ -26,7 +26,7 @@ use xcore::lock::Locked;
 
 use audit_file::FileSink;
 use expression::Expression;
-use identify::{IdentifyError, Presented, StreamIdentifier};
+use identity::identify::{IdentifyError, Presented, StreamIdentifier};
 use journey::JourneyState;
 use path::{Namespaces, PathEngine};
 use path_dot::DotLanguage;

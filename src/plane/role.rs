@@ -18,8 +18,8 @@
 //! the connection proved and the role it holds ([`RULES`], [`admitted`]),
 //! never by what the call says.
 
-use authorize::plane::{self, Rule};
 use context::AuthenticatedIdentity;
+use identity::authorize::plane::{self, Rule};
 
 use crate::plane::call;
 
@@ -218,8 +218,8 @@ pub fn act_admitted(held: u64, role: Role, asked: (&str, &str)) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use authenticate::mechanism;
     use context::Verified;
+    use identity::authenticate::mechanism;
     use std::assert_matches;
     use xcore::Established;
 

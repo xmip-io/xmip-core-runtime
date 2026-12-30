@@ -3,9 +3,9 @@
 
 use std::time::Duration;
 
-use authenticate::{Acceptance, Authenticator};
 use codec::encoding::Encoding;
 use configure::{ConfiguredLocation, PartyConfiguration, ReceiveLimits};
+use identity::authenticate::{Acceptance, Authenticator};
 use receive::IdentityPolicy;
 
 use crate::budget::{Ceiling, Lane};

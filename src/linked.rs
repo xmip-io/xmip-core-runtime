@@ -22,11 +22,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use authenticate::Authenticator;
-use authenticate::present::Presenters;
-use authorize::Authorizer;
 use configure::ConfiguredLocation;
-use identify::{StreamIdentifier, TransportIdentifier};
+use identity::authenticate::Authenticator;
+use identity::authenticate::present::Presenters;
+use identity::authorize::Authorizer;
+use identity::identify::{StreamIdentifier, TransportIdentifier};
 use persist::storage::XmipStorage;
 use persist::{Engine, PersistError};
 use route::Source;
@@ -140,7 +140,7 @@ pub struct Linked {
     /// Storage.
     pub secrets: crate::party_secret::Reached,
     /// The outward side of each mechanism the program links, its module's:
-    /// what a Location presents an identity by (`authenticate::present`;
+    /// what a Location presents an identity by (`identity::authenticate::present`;
     /// ADR-0019 clause 3 and ADR-0068, amendments 2026-12-04).
     pub presenters: Presenters,
     /// The mechanisms the program's modules declare, each by the module

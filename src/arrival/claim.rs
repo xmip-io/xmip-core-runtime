@@ -2,7 +2,7 @@
 
 use context::UncheckedClaim;
 use context::property::PEER_ADDRESS;
-use identify::Presented;
+use identity::identify::Presented;
 
 /// `presented` with the address its connection's far end is at as evidence,
 /// where the transport observed one: what authorization holds a network to,

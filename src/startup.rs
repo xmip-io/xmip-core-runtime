@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use authenticate::Authenticator;
 use configure::ConfiguredLocation;
+use identity::authenticate::Authenticator;
 use node::Stage;
 use route::{CONTEXT, Gathering, Source, split};
 use transport::{Guard, NodeLocation, NodeStart, Pinned};

@@ -143,7 +143,7 @@ impl Fresh {
         count: usize,
     ) -> Value {
         let through = connection.value.as_str();
-        if connection.mechanism.name() == authenticate::mechanism::mutual_tls().name()
+        if connection.mechanism.name() == identity::authenticate::mechanism::mutual_tls().name()
             && !crate::plane::caller::certificate(listener)
                 .is_ok_and(|named| named.value == connection.value)
         {
@@ -194,7 +194,7 @@ mod tests {
         let spent = fresh.spend(&[theirs[0].to_vec()], "HOST\\gui");
         assert_eq!(spent, None, "another node's");
         let relay = AuthenticatedIdentity::new(
-            authenticate::mechanism::peer_credentials(),
+            identity::authenticate::mechanism::peer_credentials(),
             "x",
             xcore::Established::Detected,
             context::Verified::Proven,

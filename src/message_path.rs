@@ -11,9 +11,9 @@
 
 use std::sync::Arc;
 
-use authenticate::{Authenticator, PartyRegistry};
-use authorize::Authorizer;
-use identify::{StreamIdentifier, TransportIdentifier};
+use identity::authenticate::{Authenticator, PartyRegistry};
+use identity::authorize::Authorizer;
+use identity::identify::{StreamIdentifier, TransportIdentifier};
 use journey::Journey;
 use message::MessageTreatment;
 use persist::storage::XmipStorage;

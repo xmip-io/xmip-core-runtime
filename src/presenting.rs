@@ -32,10 +32,10 @@
 use std::fmt;
 use std::sync::Arc;
 
-use authenticate::present::Presenters;
 use configure::presenting::{Holder, OWN, Presents};
 use configure::retention::ArchiveIdentity;
 use configure::{ConfiguredLocation, PartyConfiguration, PartyIdentity};
+use identity::authenticate::present::Presenters;
 use send::SendLevel;
 use transport::{Form, Frame, Presented, Presenting, Secured};
 use xcore::{Mechanism, Purpose, SecretName, Secrets};

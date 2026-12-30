@@ -9,8 +9,8 @@ use crate::parties::Parties;
 use crate::party_secret::PartySecret;
 use crate::service::StartupPhase;
 use crate::startup::{Checked, check, start_host_services};
-use authenticate::Authenticator;
 use configure::{XmipApplication, XmipConfigurationDocument};
+use identity::authenticate::Authenticator;
 use std::sync::Arc;
 
 /// Phases 2 to 5: what the node starts, bound; every gate, filter and

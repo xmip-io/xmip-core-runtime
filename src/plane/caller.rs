@@ -9,7 +9,7 @@
 //! the handshake verified against the anchors, or on the node's local
 //! endpoint the account the operating system names — and nothing else.
 //! That claim is read here, once for every plane, and run through
-//! `authenticate::authenticate` like any arrival's: the certificate's
+//! `identity::authenticate::authenticate` like any arrival's: the certificate's
 //! subject as `mutual-tls`, verified by the capability's [`Handshake`], and
 //! the account as `peer-credentials`, by [`PeerCredentials`]. Only what the
 //! gate answers is a caller; `plane::role::admitted` takes it.
@@ -23,13 +23,13 @@
 //! names; an account no Party holds, or more than one, is refused and
 //! audited (ADR-0019, amendment 2026-11-11).
 
-use authenticate::mechanism;
-use authenticate::x509::Name;
-use authenticate::{Acceptance, Authenticator, Handshake, PeerCredentials, Refusal};
 use context::AuthenticatedIdentity;
 use context::property::{TLS_HANDSHAKE_VERIFIED as VERIFIED, TLS_PEER_ISSUER};
-use identify::Presented;
-use identify::evidence::{MUTUAL_TLS_HANDSHAKE, PEER_CREDENTIALS_SYSTEM};
+use identity::authenticate::mechanism;
+use identity::authenticate::x509::Name;
+use identity::authenticate::{Acceptance, Authenticator, Handshake, PeerCredentials, Refusal};
+use identity::identify::Presented;
+use identity::identify::evidence::{MUTUAL_TLS_HANDSHAKE, PEER_CREDENTIALS_SYSTEM};
 use xaudit::program_audit::ProgramAudit;
 use xcluster::delivery::subscriber::Subscriber;
 use xcore::{Mechanism, Purpose};
@@ -178,7 +178,7 @@ fn gate(
     parties: &Parties,
 ) -> Result<AuthenticatedIdentity, Refusal> {
     let acceptance = Acceptance::closed().accepting(taken);
-    authenticate::authenticate(&acceptance, &[by], parties, claim)
+    identity::authenticate::authenticate(&acceptance, &[by], parties, claim)
 }
 
 #[cfg(test)]

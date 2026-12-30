@@ -4,8 +4,8 @@
 
 use std::time::Instant;
 
-use authenticate::mechanism;
 use context::IdentityFacts;
+use identity::authenticate::mechanism;
 use journey::{Journey, JourneyState};
 use message::Message;
 use persist::storage::Claimed;

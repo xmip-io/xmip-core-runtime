@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 
 use context::property::claim;
-use identify::Presented;
+use identity::identify::Presented;
 use transport::turned::{Turned, TurnedAway, Unclaimed};
 use transport::{Refusal, Verdict, arrival_identity};
 use xcore::told::told;

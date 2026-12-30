@@ -17,10 +17,10 @@
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-use authenticate::{AuthenticateError, Authenticator};
 use configure::PartyConfiguration;
 use context::Verified;
-use identify::Presented;
+use identity::authenticate::{AuthenticateError, Authenticator};
+use identity::identify::Presented;
 use xcore::{Mechanism, Purpose, SecretKind, SecretName, Secrets};
 
 /// Whether what was presented is proven by the secret given.
@@ -122,8 +122,8 @@ impl Authenticator for PartySecret {
 mod tests {
     use std::sync::{Mutex, PoisonError};
 
-    use authenticate::mechanism;
     use configure::PartyIdentity;
+    use identity::authenticate::mechanism;
     use xcore::{Failure, Secret};
 
     use super::*;

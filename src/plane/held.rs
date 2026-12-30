@@ -315,8 +315,8 @@ pub fn revoke(by: Prover) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use authenticate::mechanism;
     use context::Verified;
+    use identity::authenticate::mechanism;
     use std::assert_matches;
     use xcore::Established;
 

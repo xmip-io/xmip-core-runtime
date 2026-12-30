@@ -234,7 +234,7 @@ mod tests {
     /// on at its source for as long as it may be named again.
     #[test]
     fn the_receipt_of_what_is_left_in_place_is_kept_without_end() {
-        let accept = authenticate::Acceptance::closed();
+        let accept = identity::authenticate::Acceptance::closed();
         let gate = ReceiveGate::new("mail", accept);
         for (left, kept) in [(false, gate.receipts_kept), (true, Duration::MAX)] {
             let record = Record { key: [7; 32], left };

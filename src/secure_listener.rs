@@ -129,7 +129,7 @@ impl SecureListener {
                 .map_err(|failure| failure.message)?;
         let proving = tls::possession::proving(&identity).map_err(|failure| failure.message)?;
         let config = Arc::new(tls::alpn::selecting(proving, &[HTTP_1_1]));
-        let listener = authenticate::x509::Chain::from_pem(certificate)
+        let listener = identity::authenticate::x509::Chain::from_pem(certificate)
             .map_err(|failure| failure.to_string())?
             .leaf()
             .to_vec();

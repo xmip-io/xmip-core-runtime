@@ -4,10 +4,10 @@ use super::unchecked_claim;
 use crate::message_path::Runtime;
 use crate::outcome::Refused;
 use crate::receiving::ReceiveGate;
-use authenticate::authenticate;
-use authorize::{Action, Attempt, authorize};
 use context::IdentityFacts;
-use identify::{Presented, identify_stream};
+use identity::authenticate::authenticate;
+use identity::authorize::{Action, Attempt, authorize};
+use identity::identify::{Presented, identify_stream};
 use stream::Stream;
 use xcore::Layer;
 

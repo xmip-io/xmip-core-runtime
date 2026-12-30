@@ -6,11 +6,11 @@
 use std::io::Cursor;
 use std::sync::Arc;
 
-use authenticate::mechanism;
-use authenticate::{Acceptance, Authenticator};
-use authorize::Authorizer;
 use context::{Minimum, Required};
 use expression::Expression;
+use identity::authenticate::mechanism;
+use identity::authenticate::{Acceptance, Authenticator};
+use identity::authorize::Authorizer;
 use message::MessageTreatment;
 use persist::storage::XmipStorage;
 use receive::ReceivedStream;

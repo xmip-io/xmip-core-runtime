@@ -4,9 +4,11 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
-use authenticate::AuthenticateError;
-use authenticate::present::{Channel, Exchange, Identity, Once, Presenter, Presenters, Said};
 use configure::DesignedSendPort;
+use identity::authenticate::AuthenticateError;
+use identity::authenticate::present::{
+    Channel, Exchange, Identity, Once, Presenter, Presenters, Said,
+};
 use transport::{Form, Frame, Presenting};
 use xcore::lock::Locked;
 use xcore::{

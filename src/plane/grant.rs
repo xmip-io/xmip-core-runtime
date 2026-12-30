@@ -2,9 +2,9 @@
 //! certificates are confined to publications. Isolated test listeners can
 //! additionally match explicit names. Wildcards are never runtime grants.
 
-use authenticate::x509::Chain;
-use authenticate::x509::name::names;
-use authorize::plane::granted;
+use identity::authenticate::x509::Chain;
+use identity::authenticate::x509::name::names;
+use identity::authorize::plane::granted;
 
 use crate::plane::role::Role;
 

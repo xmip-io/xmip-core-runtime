@@ -25,7 +25,7 @@ fn a_connections_frames_in_a_span_are_counted_on_the_listeners_clock() {
     let at = file::temporary::Folder::new("runtime-served");
     let audit = ProgramAudit::new("xmip-core-runtime tests", Some(FileSink::new(&*at)));
     let caller = AuthenticatedIdentity::new(
-        authenticate::mechanism::peer_credentials(),
+        identity::authenticate::mechanism::peer_credentials(),
         r"HOST\surface",
         xcore::Established::Detected,
         Verified::Proven,

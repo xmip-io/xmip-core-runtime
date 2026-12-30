@@ -131,7 +131,7 @@ impl Composed {
             kept,
             certificates,
             cluster,
-            mechanisms: authenticate::mechanism::declared(),
+            mechanisms: identity::authenticate::mechanism::declared(),
             crossed_path: None,
             crossings: OnceLock::new(),
             published: None,

@@ -53,12 +53,10 @@ message = { workspace = true, optional = true }
 stream = { workspace = true, optional = true }
 party = { workspace = true, optional = true }
 receive = { workspace = true, optional = true }
-identify = { workspace = true, optional = true }
+identity = { workspace = true, features = ["x509"], optional = true }
 # x509: who a surface is, the subject of the certificate it presented to
 # the operate listener, read by the one reader of a name (plane::served).
-authenticate = { workspace = true, features = ["x509"], optional = true }
 send = { workspace = true, optional = true }
-authorize = { workspace = true, optional = true }
 route = { workspace = true, optional = true }
 # What a node audits, through the capability that owns it (ADR-0062).
 # xaudit, as xcore, because xmip-core-operate's export of it is
@@ -213,7 +211,7 @@ persist = { workspace = true, features = ["test-support"] }
 secret = { workspace = true, features = ["test-support"] }
 # Chains with an intermediate of their own validity, so a test proves a
 # relayed caller ends where any certificate of its path ends.
-authenticate = { workspace = true, features = ["x509", "mint"] }
+identity = { workspace = true, features = ["x509", "mint"] }
 # One real route technology, so a test proves arrival reads a prefixed
 # property through what a node loads rather than through a stand-in.
 # A Work Process the tests run is drawn in BPMN 2.0 and compiled here.
@@ -313,10 +311,8 @@ node = [
     "dep:stream",
     "dep:party",
     "dep:receive",
-    "dep:identify",
-    "dep:authenticate",
+    "dep:identity",
     "dep:send",
-    "dep:authorize",
     "dep:route",
     "dep:xevent",
     "xcluster/delivery",
@@ -344,7 +340,7 @@ node = [
 # (`codec::percent`), with the authenticated identity the gate's role check
 # takes (`context::AuthenticatedIdentity`). Built alone with
 # `--no-default-features --features remote`.
-remote = ["dep:codec", "dep:authorize", "dep:context"]
+remote = ["dep:codec", "dep:identity", "dep:context"]
 # The host opening a module's library, `ffi/loaded_module.rs`, and the one
 # probe of what a library declares, `ffi/probed.rs`, which
 # xmip-core-operate exports as `xmip_module_probe_v1` (ADR-0012, amendment
