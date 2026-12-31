@@ -1,11 +1,11 @@
 //! An acknowledged Stream goes straight to Send. Kill the process with
 //! its Journey queued or mid-send and reopen its encrypted Ledger elsewhere.
 use configure::{OnFailure, SendPortGroup};
-use journey::{Journey, JourneyState};
+use journey::{XmipJourney, XmipJourneyState};
 use persist::storage::XmipStorage;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xcore::lock::Locked;
 use xmip_core_runtime::fixture::{Answer, FarEnd};
 use xmip_core_runtime::ledger::CHUNK;
@@ -120,7 +120,7 @@ pub(super) fn publish(storage: &Arc<dyn XmipStorage>, route: Route, mid_send: bo
     );
 }
 
-fn references(item: &Journey) -> String {
+fn references(item: &XmipJourney) -> String {
     let [held] = item.messages() else {
         panic!("one generation")
     };
@@ -144,7 +144,7 @@ fn verify(scenario: &str, route: Route, mid_send: bool) {
 }
 
 pub(super) struct Expected {
-    members: Vec<(&'static str, JourneyId)>,
+    members: Vec<(&'static str, XmipJourneyId)>,
     links: String,
 }
 
@@ -155,7 +155,7 @@ pub(super) fn interrupted_at(child: ChildProcess, route: Route, mid_send: bool) 
 }
 
 pub(super) fn pending(child: &ChildProcess, route: Route, mid_send: bool) -> Expected {
-    let read = |port| JourneyId::new(child.heard(port, STARTED).parse().expect("Journey ID"));
+    let read = |port| XmipJourneyId::new(child.heard(port, STARTED).parse().expect("Journey ID"));
     let first = read("Out ");
     let mut members = vec![("Out", first)];
     if route != Route::Single {
@@ -197,9 +197,9 @@ pub(super) fn finish(
             if completed {
                 assert_eq!(
                     journey(storage.as_ref(), first).state,
-                    JourneyState::Completed
+                    XmipJourneyState::Completed
                 );
-                assert_eq!(waiting_in(runtime, "Out"), [] as [JourneyId; 0]);
+                assert_eq!(waiting_in(runtime, "Out"), [] as [XmipJourneyId; 0]);
             }
             for &(port, id) in pending {
                 assert_eq!(waiting_in(runtime, port), [id]);
@@ -210,7 +210,7 @@ pub(super) fn finish(
                 }
             });
             for &(port, _) in &members {
-                assert_eq!(waiting_in(runtime, port), [] as [JourneyId; 0]);
+                assert_eq!(waiting_in(runtime, port), [] as [XmipJourneyId; 0]);
             }
         },
     );
@@ -226,7 +226,7 @@ pub(super) fn finish(
             assert_eq!(*bytes.locked(), [b"order 7".to_vec()]);
         }
         let item = journey(reopened.as_ref(), id);
-        assert_eq!(item.state, JourneyState::Completed);
+        assert_eq!(item.state, XmipJourneyState::Completed);
         assert_eq!(item.send_port.as_deref(), Some(port));
         assert_eq!(references(&item), links);
         assert!(item.previous_journey_id().is_none());

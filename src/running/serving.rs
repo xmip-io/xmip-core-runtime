@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use identity::authenticate::Authenticator;
 use identity::authorize::Authorizer;
-use identity::identify::{StreamIdentifier, TransportIdentifier};
-use message::MessageTreatment;
+use identity::identify::{TransportIdentifier, XmipStreamIdentifier};
+use message::XmipMessageTreatment;
 use route::Gathering;
 use xaudit::origin::Origin;
 use xcore::{Clock, UuidV7Generator};
@@ -86,7 +86,7 @@ pub(super) fn serve(served: Served, stopping: Arc<Stopping>, tally: Arc<Tally>) 
             .iter()
             .map(AsRef::as_ref)
             .collect();
-        let stream_identifiers: Vec<&dyn StreamIdentifier> = linked
+        let stream_identifiers: Vec<&dyn XmipStreamIdentifier> = linked
             .stream_identifiers
             .iter()
             .map(AsRef::as_ref)
@@ -97,7 +97,7 @@ pub(super) fn serve(served: Served, stopping: Arc<Stopping>, tally: Arc<Tally>) 
             parties: &*parties,
             subscriptions: &subscriptions,
             gathering: gathering.as_ref(),
-            treatment: MessageTreatment::default(),
+            treatment: XmipMessageTreatment::default(),
             sends: &sends,
             send: &send,
             work: &work,

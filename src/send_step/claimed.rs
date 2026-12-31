@@ -7,7 +7,7 @@
 use context::IdentityFacts;
 use persist::storage::{Claim, Durable};
 use route::Subscriber;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xcore::clock::{between, nanos};
 use xcore::told::told;
 
@@ -46,7 +46,7 @@ impl Unclaimed {
 /// ([`super::SendStep::untake`]), or once its send settles.
 #[derive(Clone, Debug)]
 pub(super) struct Spot {
-    pub(super) id: JourneyId,
+    pub(super) id: XmipJourneyId,
     pub(super) queue: u128,
     pub(super) at: (u64, u64),
     pub(super) kept: Option<Queued>,
@@ -153,7 +153,7 @@ type Took = (ReceivedWork, IdentityFacts, (Claim, Durable), i128);
 
 impl super::SendStep {
     /// The Message at `place` in `queue` passed over by every scan after.
-    fn passed(&self, queue: u128, place: (JourneyId, u64)) {
+    fn passed(&self, queue: u128, place: (XmipJourneyId, u64)) {
         self.lock().passed.entry(queue).or_default().insert(place);
     }
 }
@@ -174,7 +174,7 @@ enum Taken {
 fn claimed_first(
     runtime: &Runtime<'_>,
     (to, queue): (&Subscriber, u128),
-    place: (JourneyId, u64),
+    place: (XmipJourneyId, u64),
     steps: &mut Steps,
 ) -> Taken {
     let step = runtime.send;

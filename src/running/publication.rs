@@ -47,7 +47,7 @@
 //! (`node::artifact`; ADR-0027, amendment 2026-12-09).
 //!
 //! **The Messages that failed** at every Send Port the node sends are
-//! published beside the records (`observe::FailedMessages`): how many wait
+//! published beside the records (`observe::XmipFailedMessages`): how many wait
 //! in its queue now — zero where none — whether they block its sequence,
 //! and the oldest with why — `[tuning] failed_window` of them, a hundred
 //! by default — so a surface offers Resume and Dismiss
@@ -399,7 +399,7 @@ mod tests {
     use crate::send_step::PortFigures;
     use node::Stage;
     use observe::topology::link_id;
-    use observe::{Count, Counted, FailedMessage, Relation, Topology};
+    use observe::{Count, Counted, Relation, Topology, XmipFailedMessage};
 
     #[test]
     fn one_message_sent_through_a_send_port_measures_one_at_the_node() {
@@ -665,7 +665,7 @@ mod tests {
         assert_eq!(published.len(), 1, "none now is published too");
         let out = &published[0];
         assert_eq!((out.count, out.blocked), (0, false), "none now");
-        assert_eq!(out.messages, [] as [FailedMessage; 0]);
+        assert_eq!(out.messages, [] as [XmipFailedMessage; 0]);
         let last = out.last_failure.as_ref().expect("history kept apart");
         assert_eq!(
             (last.journey.as_str(), last.reason.as_str()),

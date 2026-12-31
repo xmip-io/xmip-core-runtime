@@ -13,7 +13,7 @@ use archive::{ArchiveError, ArchiveItem, ArchiveReceipt, ArchiveStore};
 use configure::PartyConfiguration;
 use configure::retention::Retention;
 use persist::PersistError;
-use persist::storage::{AuditArchive, AuditPage, StoredSecrets, StreamRecord, XmipStorage};
+use persist::storage::{AuditArchive, AuditPage, StoredSecrets, XmipStorage, XmipStreamRecord};
 use transport::Presenting;
 use xaudit::program_audit::ProgramAudit;
 use xcore::told::told;
@@ -156,7 +156,7 @@ impl AuditArchive for Archive {
     fn stream(
         &self,
         audit: AuditId,
-        stream: &StreamRecord,
+        stream: &XmipStreamRecord,
         part: u32,
         bytes: Vec<u8>,
     ) -> Result<(), PersistError> {

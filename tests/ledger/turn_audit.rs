@@ -16,12 +16,12 @@ use super::{STARTED, directory, say, test_node};
 
 use super::sending::{dispatching, journey, out, sender, taking, took, waiting};
 use audit_file::FileSink;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xmip_core_runtime::fixture::{Failing, FarEnd, Operation};
 
 struct Interrupted(Option<FileSink>, Arc<dyn XmipStorage>);
 
-fn links(storage: &Arc<dyn XmipStorage>, id: JourneyId) -> String {
+fn links(storage: &Arc<dyn XmipStorage>, id: XmipJourneyId) -> String {
     let route = journey(storage.as_ref(), id);
     let previous = route.previous_journey_id().expect("publishing Journey");
     let source = journey(storage.as_ref(), previous);
@@ -228,7 +228,7 @@ fn a_storage_that_did_not_answer_is_asked_again_once_it_answers_the_watch() {
 fn recovered(scenario: &str) {
     let place = directory(scenario);
     let child = ChildProcess::start(scenario, &place);
-    let original = JourneyId::new(
+    let original = XmipJourneyId::new(
         child
             .heard("journey ", STARTED)
             .parse()
@@ -319,14 +319,14 @@ fn recovered(scenario: &str) {
     routing(&storage, (false, sending), |runtime, _, _| {
         assert_eq!(waiting(runtime), [original]);
         dispatching(runtime, |told| told.wait_for(original, "completed"));
-        assert_eq!(waiting(runtime), [] as [JourneyId; 0]);
+        assert_eq!(waiting(runtime), [] as [XmipJourneyId; 0]);
     });
     assert_eq!(took(&taken), ["A 1A 2A 3"]);
     drop(storage);
     let reopened = test_node(&place);
     assert_eq!(
         journey(reopened.as_ref(), original).state,
-        journey::JourneyState::Completed
+        journey::XmipJourneyState::Completed
     );
     assert_eq!(published(&reopened), Vec::<Vec<String>>::new());
     assert_eq!(links(&reopened, original), original_links);

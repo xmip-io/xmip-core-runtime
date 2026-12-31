@@ -9,16 +9,16 @@
 //! generation. Assignment changes metadata and keeps the Stream; Transformation
 //! produces a new Stream. Neither edits anything — ADR-0013.
 
-use journey::{Journey, JourneyMessageRef};
-use message::{Message, MessageCreationSource, MessageSection};
-use stream::Stream;
-use xcore::{IdGenerator, MessageId, SectionId, StreamId, Word};
+use journey::{XmipJourney, XmipJourneyMessageRef};
+use message::{XmipMessage, XmipMessageCreationSource, XmipMessageSection};
+use stream::XmipStream;
+use xcore::{IdGenerator, SectionId, Word, XmipMessageId, XmipStreamId};
 
 /// One Message and the Journey opened over it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReceivedWork {
-    pub journey: Journey,
-    pub message: Message,
+    pub journey: XmipJourney,
+    pub message: XmipMessage,
 }
 
 impl ReceivedWork {
@@ -36,11 +36,11 @@ pub fn apply_assignment(
 ) -> ReceivedWork {
     let assigned = work
         .message
-        .assigned(MessageId::new(ids.next_u128()), context);
+        .assigned(XmipMessageId::new(ids.next_u128()), context);
     let stream_id = assigned.sections()[0].stream.id();
 
     ReceivedWork {
-        journey: work.journey.holding(JourneyMessageRef {
+        journey: work.journey.holding(XmipJourneyMessageRef {
             message_id: assigned.message_id(),
             stream_id,
         }),
@@ -55,13 +55,13 @@ pub fn apply_transformation(
     bytes: impl Into<std::sync::Arc<[u8]>>,
     media_type: Option<Word>,
 ) -> ReceivedWork {
-    let stream_id = StreamId::new(ids.next_u128());
-    let message_id = MessageId::new(ids.next_u128());
+    let stream_id = XmipStreamId::new(ids.next_u128());
+    let message_id = XmipMessageId::new(ids.next_u128());
 
-    let section = MessageSection {
+    let section = XmipMessageSection {
         section_id: SectionId::new(ids.next_u128()),
         name: work.message.sections()[0].name.clone(),
-        stream: Stream::new(stream_id, bytes, media_type),
+        stream: XmipStream::new(stream_id, bytes, media_type),
         contract: None,
     };
 
@@ -69,11 +69,11 @@ pub fn apply_transformation(
         message_id,
         vec![section],
         work.message.shared_context(),
-        MessageCreationSource::Transformation,
+        XmipMessageCreationSource::Transformation,
     );
 
     ReceivedWork {
-        journey: work.journey.holding(JourneyMessageRef {
+        journey: work.journey.holding(XmipJourneyMessageRef {
             message_id,
             stream_id,
         }),
@@ -85,9 +85,9 @@ pub fn apply_transformation(
 mod tests {
     use super::*;
     use context::Context;
-    use message::MessageTreatment;
+    use message::XmipMessageTreatment;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use xcore::JourneyId;
+    use xcore::XmipJourneyId;
 
     /// Counts from one. Not `UUIDv7`, and deliberately so: a test that asserts on
     /// identifiers needs them to be the same on every run.
@@ -102,14 +102,14 @@ mod tests {
         }
     }
 
-    fn arrived(ids: &dyn IdGenerator, treatment: MessageTreatment) -> ReceivedWork {
-        let stream_id = StreamId::new(ids.next_u128());
-        let message_id = MessageId::new(ids.next_u128());
+    fn arrived(ids: &dyn IdGenerator, treatment: XmipMessageTreatment) -> ReceivedWork {
+        let stream_id = XmipStreamId::new(ids.next_u128());
+        let message_id = XmipMessageId::new(ids.next_u128());
 
-        let section = MessageSection {
+        let section = XmipMessageSection {
             section_id: SectionId::new(ids.next_u128()),
             name: None,
-            stream: Stream::new(
+            stream: XmipStream::new(
                 stream_id,
                 b"<order/>".to_vec(),
                 Some(codec::mime::XML.into()),
@@ -118,18 +118,20 @@ mod tests {
         };
 
         ReceivedWork {
-            journey: Journey::new(JourneyId::new(ids.next_u128())).holding(JourneyMessageRef {
-                message_id,
-                stream_id,
-            }),
-            message: Message::received(message_id, vec![section], Context::new(), treatment),
+            journey: XmipJourney::new(XmipJourneyId::new(ids.next_u128())).holding(
+                XmipJourneyMessageRef {
+                    message_id,
+                    stream_id,
+                },
+            ),
+            message: XmipMessage::received(message_id, vec![section], Context::new(), treatment),
         }
     }
 
     #[test]
     fn assignment_keeps_the_stream_and_transformation_replaces_it() {
         let ids = Counter::default();
-        let received = arrived(&ids, MessageTreatment::BUSINESS);
+        let received = arrived(&ids, XmipMessageTreatment::BUSINESS);
         let original = received.message.sections()[0].stream.id();
 
         let assigned = apply_assignment(&ids, received, Context::new());
@@ -147,13 +149,13 @@ mod tests {
         let ids = Counter::default();
         let assigned = apply_assignment(
             &ids,
-            arrived(&ids, MessageTreatment::BUSINESS),
+            arrived(&ids, XmipMessageTreatment::BUSINESS),
             Context::new(),
         );
 
         assert_eq!(
             assigned.message.created_by(),
-            MessageCreationSource::Assignment
+            XmipMessageCreationSource::Assignment
         );
     }
 }

@@ -17,7 +17,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xmip_core_runtime::fixture::{FarEnd, Operation};
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::{Runtime, carry};
@@ -68,7 +68,7 @@ fn carry_held(
     (streams, behind): (u32, u32),
 ) {
     let carried = |number| carry(runtime, pickup, gate, order(number)).journeys[0].journey_id();
-    let mut ids: Vec<JourneyId> = vec![carried(0)];
+    let mut ids: Vec<XmipJourneyId> = vec![carried(0)];
     holding.reached(1);
     for number in 1..=behind {
         ids.push(carried(number));

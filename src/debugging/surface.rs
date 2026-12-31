@@ -7,14 +7,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use debugger::{Activation, Breakpoint, PausedJourney, Read, Standing, Which};
-use message::Message;
+use debugger::{Activation, Breakpoint, Read, Standing, Which, XmipPausedJourney};
+use message::XmipMessage;
 use persist::storage::{Position, Waiter, Watched};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use xcore::lock::Locked;
-use xcore::{JourneyId, MessageId};
+use xcore::{XmipJourneyId, XmipMessageId};
 
 use super::Debugging;
 use crate::ledger::Chunks;
@@ -76,7 +76,7 @@ fn asked<T: DeserializeOwned>(value: &Value) -> Result<T, String> {
 /// What `text` identifies: as every surface writes it, or in hexadecimal.
 pub(crate) fn identifier(text: &str, what: &str) -> Result<u128, String> {
     u128::from_str_radix(text, 16)
-        .or_else(|_| text.parse::<JourneyId>().map(JourneyId::value))
+        .or_else(|_| text.parse::<XmipJourneyId>().map(XmipJourneyId::value))
         .map_err(|why| format!("REFUSED: '{text}' is no {what}'s identifier: {why}"))
 }
 
@@ -152,19 +152,19 @@ fn breakpoint(one: &Breakpoint) -> Value {
         "expression": one.expression,
         "from_hit": one.from_hit.max(1),
         "all": one.all,
-        "journey": one.journey.map(|id| JourneyId::new(id).to_string()),
+        "journey": one.journey.map(|id| XmipJourneyId::new(id).to_string()),
         "by": one.by,
         "set_unix_nanos": one.set_unix_nanos,
         "hits": one.hits,
     })
 }
 
-fn paused_as(one: &PausedJourney) -> Value {
+fn paused_as(one: &XmipPausedJourney) -> Value {
     json!({
-        "journey": JourneyId::new(one.journey).to_string(),
+        "journey": XmipJourneyId::new(one.journey).to_string(),
         "state": super::PAUSED,
         "breakpoint": format!("{:032x}", one.breakpoint),
-        "message": MessageId::new(one.message).to_string(),
+        "message": XmipMessageId::new(one.message).to_string(),
         "node": one.node,
         "subscription": one.subscription,
         "place": one.place,
@@ -230,7 +230,7 @@ impl Debugging {
         let paused = standing.paused.first();
         let paused = paused.filter(|paused| !paused.goes_on(&standing.activation));
         let Some(paused) = paused else {
-            let id = JourneyId::new(id);
+            let id = XmipJourneyId::new(id);
             return Err(format!("REFUSED: the Journey {id} is not paused"));
         };
         let answer = self.opened(paused, (one.section, one.page))?;
@@ -266,19 +266,19 @@ impl Debugging {
     /// the Ledger keeps a Stream in.
     fn opened(
         &self,
-        paused: &PausedJourney,
+        paused: &XmipPausedJourney,
         (section, page): (usize, u32),
     ) -> Result<Value, String> {
         let failed = |why: persist::PersistError| {
             format!("FAILED: the paused Journey could not be read: {why}")
         };
         let refused = |why: String| format!("REFUSED: {why}");
-        let id = MessageId::new(paused.message);
+        let id = XmipMessageId::new(paused.message);
         let record = self.storage.read_message(id).map_err(failed)?;
         let record =
             record.ok_or_else(|| refused(format!("the Message {id} is not in the Ledger")))?;
         let referred = |stream| Chunks::referred(&self.storage, stream);
-        let message = Message::from_record(&record.body, referred)
+        let message = XmipMessage::from_record(&record.body, referred)
             .map_err(|why| refused(format!("the Message {id} cannot be read: {why}")))?;
         let context: Vec<Value> = message
             .context()

@@ -5,7 +5,7 @@
 //! first*). A queue that could not be read is read again [`AGAIN`] later on
 //! the node's Clock (ADR-0068, amendment 2026-11-15).
 
-use journey::Journey;
+use journey::XmipJourney;
 use persist::storage::{HandOn, Held};
 use route::Subscriber;
 use xcore::IdGenerator;
@@ -133,7 +133,7 @@ impl Pickup {
     /// In words, where Xmip Storage did not take it or another holds its
     /// claim: it is still held, and the holder reads it again
     /// ([`Pickup::again`]).
-    pub fn delivered(&self, released: &Released, journey: &Journey) -> Result<(), String> {
+    pub fn delivered(&self, released: &Released, journey: &XmipJourney) -> Result<(), String> {
         let id = released.held.hold.journey;
         let token = xcore::UuidV7Generator.next_u128();
         let lease = crate::send_step::SEND_LEASE;
@@ -176,7 +176,7 @@ impl Pickup {
     /// # Errors
     /// In words, where Xmip Storage did not take it: the holder reads it
     /// again ([`Pickup::again`]).
-    pub fn kept(&self, released: &Released, journey: &Journey) -> Result<(), String> {
+    pub fn kept(&self, released: &Released, journey: &XmipJourney) -> Result<(), String> {
         let record = crate::ledger::journey_record(journey);
         self.storage
             .write_journey(&record)

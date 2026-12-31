@@ -254,7 +254,7 @@ pub(super) fn exercise(mode: &str) {
         std::thread::sleep(STARTED / 250);
     }
     let only = client(&pair.listed[1..], &pair.authority.identity("node"));
-    let id = xcore::JourneyId::new(702);
+    let id = xcore::XmipJourneyId::new(702);
     assert!(only.claim(id, "isolated", 3, STARTED).is_err());
     if physical {
         eprintln!("RESTORE {run}: standby promoted and lone write refused. Restore writer power.");

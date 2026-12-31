@@ -27,7 +27,7 @@ use xcore::lock::Locked;
 use persist::fixture::{Hooked, Hooks, Memory};
 use persist::storage::{Embedded, XmipStorage};
 use secret::{Held, KekName};
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xmip_core_runtime::fixture::{Failing, FarEnd, Operation};
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::{ReceiveCycle, carry};
@@ -52,7 +52,7 @@ pub(crate) fn hooked() -> (Arc<dyn XmipStorage>, Arc<Hooks>) {
 
 /// `order 1` published, durable, by a node that sends nothing: what the
 /// sending node takes from its queue.
-fn published(storage: &Arc<dyn XmipStorage>) -> JourneyId {
+fn published(storage: &Arc<dyn XmipStorage>) -> XmipJourneyId {
     on_runtime(storage, CHUNK, |runtime, pickup, gate| {
         let carried = carry(runtime, pickup, gate, order(1));
         assert_eq!(carried.cycle(), ReceiveCycle::Completed);

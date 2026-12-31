@@ -5,10 +5,10 @@
 //! between the two leaves the record, and the next to look finds the
 //! Journey moved and ends the record.
 
-use debugger::{Change, PausedJourney, Read, Which, of_subscription};
+use debugger::{Change, Read, Which, XmipPausedJourney, of_subscription};
 use persist::storage::{Hold, named};
 use route::Subscriber;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xcore::told::told;
 
 use super::Debugging;
@@ -38,9 +38,9 @@ impl Debugging {
         &self,
         runtime: &Runtime<'_>,
         pickup: &Pickup,
-        paused: &PausedJourney,
+        paused: &XmipPausedJourney,
     ) -> Result<bool, String> {
-        let id = JourneyId::new(paused.journey);
+        let id = XmipJourneyId::new(paused.journey);
         if !self.written(paused.journey)? {
             return Ok(true);
         }
@@ -133,7 +133,7 @@ impl Debugging {
     fn each(
         &self,
         which: Which,
-        mut asked: impl FnMut(&PausedJourney) -> Result<(), String>,
+        mut asked: impl FnMut(&XmipPausedJourney) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut after = 0;
         loop {
@@ -154,7 +154,7 @@ impl Debugging {
 /// Port, the Work Process it is caused for, or where the Subscription
 /// leads.
 fn destination(
-    journey: &journey::Journey,
+    journey: &journey::XmipJourney,
     pickup: &Pickup,
     subscription: &str,
 ) -> Option<Subscriber> {

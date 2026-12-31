@@ -16,9 +16,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use journey::JourneyState;
+use journey::XmipJourneyState;
 use persist::storage::{Position, Waiter, Watched};
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xcore::latency::spread;
 use xmip_core_runtime::ledger::CHUNK;
 
@@ -45,7 +45,7 @@ fn drained(clients: u32) -> Duration {
     let runs = (counted_node(), vec![running("Absorb", ABSORB)]);
     on_working_node(&storage, (CHUNK, &routes), runs, |works, pickup, gate| {
         let gate = opened(gate);
-        let ids: Vec<JourneyId> = (0..COUNT)
+        let ids: Vec<XmipJourneyId> = (0..COUNT)
             .map(|number| {
                 let who = format!("C{}", number % clients);
                 let text = format!("{who} {number}");
@@ -59,7 +59,7 @@ fn drained(clients: u32) -> Duration {
             // Independent sequences retain the original completion-read control.
             if clients == COUNT {
                 for id in &ids {
-                    while journey(beneath.as_ref(), *id).state != JourneyState::Completed {
+                    while journey(beneath.as_ref(), *id).state != XmipJourneyState::Completed {
                         assert!(Instant::now() < deadline, "the backlog never drained");
                         std::thread::yield_now();
                     }
@@ -89,7 +89,10 @@ fn drained(clients: u32) -> Duration {
         });
         let took = began.elapsed();
         for id in ids {
-            assert_eq!(journey(beneath.as_ref(), id).state, JourneyState::Completed);
+            assert_eq!(
+                journey(beneath.as_ref(), id).state,
+                XmipJourneyState::Completed
+            );
         }
         took
     })

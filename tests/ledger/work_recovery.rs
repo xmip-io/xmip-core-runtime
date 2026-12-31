@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use message::Message;
+use message::XmipMessage;
 use persist::storage::XmipStorage;
 use process::program::Call;
 use xcore::{Clock, IdGenerator, SystemClock};
@@ -23,7 +23,12 @@ use super::{STARTED, directory, say, test_node, test_node_at};
 struct Interrupted;
 
 impl WorkUnits for Interrupted {
-    fn call(&self, _: &Call, _: &Message, _: &dyn IdGenerator) -> Result<Vec<Message>, Thrown> {
+    fn call(
+        &self,
+        _: &Call,
+        _: &XmipMessage,
+        _: &dyn IdGenerator,
+    ) -> Result<Vec<XmipMessage>, Thrown> {
         say("inside-check");
         held_until_killed()
     }

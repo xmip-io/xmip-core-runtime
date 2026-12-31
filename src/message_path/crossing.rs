@@ -16,7 +16,7 @@ pub(super) fn crossing(
     gate: &ReceiveGate,
     received: ReceivedStream,
     pickup: Option<&Pickup>,
-    reserved: Option<xcore::MessageId>,
+    reserved: Option<xcore::XmipMessageId>,
     source: &mut Option<Source>,
 ) -> Arrived {
     // What reached the node crossed the firewall: one attempt let through.

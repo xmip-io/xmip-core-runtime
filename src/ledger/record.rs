@@ -1,6 +1,6 @@
 //! The Ledger's records of a Journey, a Message and an audit record, each
 //! with every single value of it laid out beside its sealed body, in the
-//! clear (`persist::storage::JourneyFacts` and its siblings; proposed
+//! clear (`persist::storage::XmipJourneyFacts` and its siblings; proposed
 //! 2026-10-09): made here, once, from the object the body is the
 //! serialization of, so every write of one carries the same values. A list
 //! — a Journey's entries and Message references, a Message's Sections and
@@ -9,14 +9,15 @@
 use std::borrow::Cow;
 
 use context::property::PARTY;
-use journey::Journey;
-use message::Message;
+use journey::XmipJourney;
+use message::XmipMessage;
 use node::Scope;
 use persist::storage::{
-    AuditEntry, AuditFacts, Audited, JourneyFacts, JourneyRecord, MessageFacts, MessageRecord,
+    AuditEntry, AuditFacts, Audited, XmipJourneyFacts, XmipJourneyRecord, XmipMessageFacts,
+    XmipMessageRecord,
 };
 use xaudit::audit_record::{AuditRecord, Properties};
-use xcore::{JourneyId, MessageId, ScalarValue, StreamId};
+use xcore::{ScalarValue, XmipJourneyId, XmipMessageId, XmipStreamId};
 
 use crate::sequence::lets_go;
 
@@ -24,14 +25,14 @@ use crate::sequence::lets_go;
 /// it came from and what caused it, its depth, the Work Process it is in,
 /// its Send Port, the Send Location it is at and its tries there, and the
 /// Message it holds last. Its times are Xmip Storage's.
-pub(crate) fn journey_record(journey: &Journey) -> JourneyRecord {
+pub(crate) fn journey_record(journey: &XmipJourney) -> XmipJourneyRecord {
     let cause = journey.cause();
-    JourneyRecord {
+    XmipJourneyRecord {
         journey: journey.journey_id(),
         body: journey.record(),
-        facts: JourneyFacts {
+        facts: XmipJourneyFacts {
             state: journey.state.word().to_string(),
-            previous_journey: journey.previous_journey_id().map(JourneyId::value),
+            previous_journey: journey.previous_journey_id().map(XmipJourneyId::value),
             subscription: cause.map(|cause| cause.subscription_id.clone()),
             cause_work_process: cause.and_then(|cause| cause.work_process.clone()),
             depth: journey.depth(),
@@ -53,13 +54,13 @@ pub(crate) fn journey_record(journey: &Journey) -> JourneyRecord {
                 .group
                 .as_ref()
                 .is_some_and(|group| !lets_go(journey.state, group.skips)),
-            ..JourneyFacts::default()
+            ..XmipJourneyFacts::default()
         },
     }
 }
 
 /// Where `journey`'s Stream came in, where it holds a place in a sequence.
-fn held(journey: &Journey) -> Option<&journey::Received> {
+fn held(journey: &XmipJourney) -> Option<&journey::Received> {
     journey
         .received()
         .filter(|received| !received.sequences.is_empty())
@@ -69,15 +70,15 @@ fn held(journey: &Journey) -> Option<&journey::Received> {
 /// its generation, how it was made and its treatment, and — read from its
 /// Sections and its context — its length, the Party its context says it
 /// came from, and its first Section's contract and Stream.
-pub(crate) fn message_record(message: &Message) -> MessageRecord {
+pub(crate) fn message_record(message: &XmipMessage) -> XmipMessageRecord {
     let first = message.sections().first();
     let party = message.context().get(PARTY).and_then(ScalarValue::text);
     let treatment = message.treatment();
-    MessageRecord {
+    XmipMessageRecord {
         message: message.message_id(),
         body: message.record(),
-        facts: MessageFacts {
-            previous_message: message.previous_message_id().map(MessageId::value),
+        facts: XmipMessageFacts {
+            previous_message: message.previous_message_id().map(XmipMessageId::value),
             generation: message.generation(),
             created_by: message.created_by().word().to_string(),
             priority: treatment.priority.word().to_string(),
@@ -91,7 +92,7 @@ pub(crate) fn message_record(message: &Message) -> MessageRecord {
             party: party.map(Cow::into_owned),
             contract: first.and_then(|section| section.contract.clone()),
             stream: first.map(|section| section.stream.id().value()),
-            ..MessageFacts::default()
+            ..XmipMessageFacts::default()
         },
     }
 }
@@ -100,9 +101,9 @@ pub(crate) fn message_record(message: &Message) -> MessageRecord {
 /// the Message in full, `body` — its one binary form, as the Ledger keeps
 /// it — and every Stream its Sections are over, in their order, each once,
 /// whose bytes the audit keeper keeps beside the audit record.
-pub(crate) fn audited(message: &Message, body: &[u8]) -> Audited {
+pub(crate) fn audited(message: &XmipMessage, body: &[u8]) -> Audited {
     let sections = message.sections();
-    let mut streams: Vec<StreamId> = Vec::with_capacity(sections.len());
+    let mut streams: Vec<XmipStreamId> = Vec::with_capacity(sections.len());
     // Avoid a hash table on the common short path, preserve first-use order on both.
     let mut seen = std::collections::HashSet::new();
     for section in sections {
@@ -185,29 +186,30 @@ pub(crate) fn audit_entry<P: Properties>(record: AuditRecord<P>) -> AuditEntry {
 mod tests {
     use super::*;
     use context::Context;
-    use journey::{ChainCause, ChainLimit, JourneyMessageRef, JourneyState};
-    use message::{MessageSection, MessageTreatment};
-    use stream::Stream;
+    use journey::{ChainCause, ChainLimit, XmipJourneyMessageRef, XmipJourneyState};
+    use message::{XmipMessageSection, XmipMessageTreatment};
+    use stream::XmipStream;
     use xaudit::origin::Origin;
     use xcore::{
-        AuditId, ExecutionPhase, JourneyId, MessageId, ScalarValue, SectionId, Severity, StreamId,
+        AuditId, ExecutionPhase, ScalarValue, SectionId, Severity, XmipJourneyId, XmipMessageId,
+        XmipStreamId,
     };
 
     #[test]
     fn a_journey_s_facts_are_its_own() {
-        let first = Journey::new(JourneyId::new(1));
-        let mut journey = Journey::following(
-            JourneyId::new(2),
+        let first = XmipJourney::new(XmipJourneyId::new(1));
+        let mut journey = XmipJourney::following(
+            XmipJourneyId::new(2),
             &first,
             ChainCause::subscription("billing"),
             ChainLimit::DEFAULT,
         )
         .expect("within the limit")
-        .holding(JourneyMessageRef {
-            message_id: MessageId::new(7),
-            stream_id: StreamId::new(9),
+        .holding(XmipJourneyMessageRef {
+            message_id: XmipMessageId::new(7),
+            stream_id: XmipStreamId::new(9),
         });
-        journey.state = JourneyState::Failed;
+        journey.state = XmipJourneyState::Failed;
         journey.send_port = Some("Billing".to_string());
         journey.attempts.tries = 3;
         let facts = journey_record(&journey).facts;
@@ -220,18 +222,18 @@ mod tests {
 
     #[test]
     fn a_message_s_facts_are_its_own_and_its_party_its_context_s() {
-        let section = MessageSection {
+        let section = XmipMessageSection {
             section_id: SectionId::new(1),
             name: None,
-            stream: Stream::new(StreamId::new(9), b"<Order/>".to_vec(), None),
+            stream: XmipStream::new(XmipStreamId::new(9), b"<Order/>".to_vec(), None),
             contract: Some("Order".to_string()),
         };
         let context = Context::new().with_value(PARTY, ScalarValue::Text("Contoso".into()));
-        let message = Message::received(
-            MessageId::new(5),
+        let message = XmipMessage::received(
+            XmipMessageId::new(5),
             vec![section],
             context,
-            MessageTreatment::default(),
+            XmipMessageTreatment::default(),
         );
         let facts = message_record(&message).facts;
         assert_eq!(facts.party.as_deref(), Some("Contoso"));
@@ -284,11 +286,11 @@ mod tests {
         let contents = [b"<Order/>".repeat(900), b"<Invoice/>".repeat(700)];
         let mut sections = Vec::new();
         for (at, content) in (0..).zip(&contents) {
-            let id = StreamId::new(70 + at);
+            let id = XmipStreamId::new(70 + at);
             let mut bytes = content.as_slice();
             let kept = crate::ledger::write_stream(storage.as_ref(), id, &mut bytes, 1024)
                 .expect("written");
-            sections.push(MessageSection {
+            sections.push(XmipMessageSection {
                 section_id: SectionId::new(at + 1),
                 name: None,
                 stream: kept.stream(storage, None),
@@ -297,18 +299,18 @@ mod tests {
         }
         // Also exercise the large-Batch path. Keep each Stream once in first-use order.
         for id in 3..=128 {
-            sections.push(MessageSection {
+            sections.push(XmipMessageSection {
                 section_id: SectionId::new(id),
                 stream: sections[0].stream.clone(),
                 name: None,
                 contract: None,
             });
         }
-        let message = Message::received(
-            MessageId::new(71),
+        let message = XmipMessage::received(
+            XmipMessageId::new(71),
             sections,
             Context::new(),
-            MessageTreatment::default(),
+            XmipMessageTreatment::default(),
         );
         let record = AuditRecord {
             audit_id: AuditId::new(72),
@@ -329,7 +331,10 @@ mod tests {
 
         let carried = kept.audited.as_ref().expect("carried");
         assert_eq!(carried.message, message.record(), "the Message in full");
-        assert_eq!(carried.streams, [StreamId::new(70), StreamId::new(71)]);
+        assert_eq!(
+            carried.streams,
+            [XmipStreamId::new(70), XmipStreamId::new(71)]
+        );
         let carrying = persist::storage::Query {
             ask: persist::storage::Ask::AuditOfStream { stream: 70 },
             most: 10,
@@ -339,7 +344,7 @@ mod tests {
         assert_eq!(found, [72], "the shared Stream once, found by its row");
         for (at, content) in (0..).zip(&contents) {
             let mut read = Vec::new();
-            ChunkReader::audited(storage.as_ref(), kept.id, StreamId::new(70 + at))
+            ChunkReader::audited(storage.as_ref(), kept.id, XmipStreamId::new(70 + at))
                 .expect("read")
                 .expect("it carries the Stream")
                 .read_to_end(&mut read)

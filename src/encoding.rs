@@ -9,7 +9,7 @@
 //! one, nothing is said: the content is binary, or text nobody named.
 //!
 //! **Nothing is translated for it.** The Stream is kept as it came. A step
-//! that reads text reads it in UTF-8 (`stream::Stream::utf8`), translated
+//! that reads text reads it in UTF-8 (`stream::XmipStream::utf8`), translated
 //! once, when the first of them asks; what a step writes is UTF-8.
 //!
 //! **Decided once more, as a Message leaves** ([`Leaving`]): the encoding
@@ -23,10 +23,10 @@ use std::io::{self, Read};
 use codec::CodecError;
 use codec::encoding::{Encoding, Translated, Translator, declared, marked};
 use context::property::PAYLOAD_ENCODING;
-use message::{Message, MessageSection};
+use message::{XmipMessage, XmipMessageSection};
 use xcore::ScalarValue;
 
-use crate::stream_share::StreamShare;
+use crate::stream_share::XmipStreamShare;
 
 /// The head of a Stream, taken as its bytes pass on their way into the
 /// Ledger, so finding its encoding reads nothing again: as much as an XML
@@ -128,7 +128,7 @@ impl Leaving {
     /// what it is in, or where it is no text and its Send Location says
     /// nothing. Content that says no encoding is read as UTF-8 where its
     /// Send Location names one.
-    pub(crate) fn of(said: Option<Encoding>, message: &Message) -> Option<Self> {
+    pub(crate) fn of(said: Option<Encoding>, message: &XmipMessage) -> Option<Self> {
         let sections = message.sections();
         let first = sections.first()?.stream.encoding();
         let mixed = sections.iter().any(|one| one.stream.encoding() != first);
@@ -157,8 +157,8 @@ impl Leaving {
     /// time as it is read.
     pub(crate) fn reader<'a>(
         &self,
-        share: &'a StreamShare,
-        sections: &'a [MessageSection],
+        share: &'a XmipStreamShare,
+        sections: &'a [XmipMessageSection],
     ) -> Box<dyn Read + 'a> {
         if self.mixed {
             self.written(Each::of(sections))
@@ -183,8 +183,8 @@ impl Leaving {
     /// Why it cannot be written so, and whether another try may.
     pub(crate) fn length(
         &self,
-        share: &StreamShare,
-        sections: &[MessageSection],
+        share: &XmipStreamShare,
+        sections: &[XmipMessageSection],
     ) -> Result<u64, (bool, String)> {
         let counted = io::copy(&mut self.reader(share, sections), &mut io::sink());
         counted.map_err(|why| self.failed(&why))
@@ -215,7 +215,7 @@ impl Leaving {
 }
 
 /// The encoding `message` says its text arrived in.
-fn carried(message: &Message) -> Option<Encoding> {
+fn carried(message: &XmipMessage) -> Option<Encoding> {
     match message.context().get(PAYLOAD_ENCODING)? {
         ScalarValue::Text(name) => Encoding::named(name).ok(),
         _ => None,
@@ -225,12 +225,12 @@ fn carried(message: &Message) -> Option<Encoding> {
 /// The Sections of a Message in more than one encoding, one after another,
 /// each in UTF-8.
 struct Each<'a> {
-    waiting: std::slice::Iter<'a, MessageSection>,
+    waiting: std::slice::Iter<'a, XmipMessageSection>,
     current: Option<Box<dyn Read + Send + 'a>>,
 }
 
 impl<'a> Each<'a> {
-    fn of(sections: &'a [MessageSection]) -> Self {
+    fn of(sections: &'a [XmipMessageSection]) -> Self {
         Self {
             waiting: sections.iter(),
             current: None,

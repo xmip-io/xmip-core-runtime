@@ -14,9 +14,9 @@
 //! `on_failure`: blocked until an operator retries or dismisses the
 //! failed member, or let go (`skip`). Xmip Storage counts the members
 //! still open and lets the place go with the last
-//! (`persist::storage`'s origin, `JourneyFacts::group_delivery`).
+//! (`persist::storage`'s origin, `XmipJourneyFacts::group_delivery`).
 
-use journey::{GroupDelivery, Journey};
+use journey::{GroupDelivery, XmipJourney};
 use persist::storage::{Hold, XmipStorage};
 use route::{Promoted, Subscriber};
 use xcore::IdGenerator;
@@ -77,7 +77,7 @@ pub fn delivered(sends: &Sends, opened: &mut [Opened], ids: &dyn IdGenerator) {
 pub fn group_placed(
     cluster: &str,
     sends: &Sends,
-    journey: &mut Journey,
+    journey: &mut XmipJourney,
     promoted: &Promoted,
 ) -> Result<Option<Hold>, String> {
     let Some(group) = journey.group.as_ref().filter(|group| group.queue.is_none()) else {
@@ -98,7 +98,7 @@ pub fn group_placed(
 ///
 /// # Errors
 /// Xmip Storage did not answer.
-pub fn group_heads(storage: &dyn XmipStorage, journey: &Journey) -> Result<bool, String> {
+pub fn group_heads(storage: &dyn XmipStorage, journey: &XmipJourney) -> Result<bool, String> {
     match journey
         .group
         .as_ref()
@@ -125,7 +125,7 @@ pub fn grouped(sends: &Sends, to: &Subscriber) -> bool {
 /// Whether `journey` is a member of a delivery by a Send Port Group naming
 /// a Correlation that has not taken its place in the Group's sequence yet.
 #[must_use]
-pub fn waits_for_group(sends: &Sends, journey: &Journey) -> bool {
+pub fn waits_for_group(sends: &Sends, journey: &XmipJourney) -> bool {
     journey
         .group
         .as_ref()

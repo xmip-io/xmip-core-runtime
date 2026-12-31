@@ -12,7 +12,7 @@
 use std::sync::{Arc, Mutex};
 
 use persist::storage::XmipStorage;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xcore::lock::Locked;
 use xmip_core_runtime::fixture::FarEnd;
 use xmip_core_runtime::ledger::CHUNK;
@@ -72,18 +72,18 @@ pub(crate) fn send_until_killed(storage: &Arc<dyn XmipStorage>) {
 }
 
 /// One acknowledged receive as a child said it: its number and Journey.
-pub(super) fn acknowledged(said: &str) -> (u32, JourneyId) {
+pub(super) fn acknowledged(said: &str) -> (u32, XmipJourneyId) {
     let mut words = said.split_whitespace();
     let number = words.next().expect("a number").parse().expect("a number");
     let journey = words.next().expect("a Journey").parse().expect("a Journey");
-    (number, JourneyId::new(journey))
+    (number, XmipJourneyId::new(journey))
 }
 
 /// Every receive the child said was acknowledged, before and as it died.
 pub(super) fn every_acknowledged(
-    first: Vec<(u32, JourneyId)>,
+    first: Vec<(u32, XmipJourneyId)>,
     said: &[String],
-) -> Vec<(u32, JourneyId)> {
+) -> Vec<(u32, XmipJourneyId)> {
     let mut all = first;
     all.extend(
         said.iter()
@@ -98,7 +98,7 @@ pub(super) fn every_acknowledged(
 fn sent_by(
     node: String,
     place: &std::path::Path,
-    acknowledged: &[(u32, JourneyId)],
+    acknowledged: &[(u32, XmipJourneyId)],
 ) -> Vec<String> {
     sent_through(node, place, acknowledged, out(|_| {})).0
 }
@@ -108,7 +108,7 @@ fn sent_by(
 pub(super) fn sent_through(
     node: String,
     place: &std::path::Path,
-    acknowledged: &[(u32, JourneyId)],
+    acknowledged: &[(u32, XmipJourneyId)],
     port: configure::DesignedSendPort,
 ) -> (Vec<String>, Vec<u64>) {
     let storage = test_node(place);

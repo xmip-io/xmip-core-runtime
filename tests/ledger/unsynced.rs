@@ -20,7 +20,7 @@ use receive::ReceivedStream;
 use rocksdb::RocksDb;
 use secret::KekName;
 use sqlite::Sqlite;
-use xcore::MessageId;
+use xcore::XmipMessageId;
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::ReceiveCycle;
 use xmip_core_runtime::outcome::Arrived;
@@ -97,7 +97,7 @@ fn a_receive_killed_between_its_answer_and_its_sync_leaves_exactly_what_was_dura
     let child = ChildProcess::start("unsynced", &place);
     let said = child.heard("durable ", STARTED);
     let (message, durable) = said.split_once(' ').expect("a Message and a count");
-    let message = MessageId::new(message.parse().expect("a Message"));
+    let message = XmipMessageId::new(message.parse().expect("a Message"));
     let durable: usize = durable.parse().expect("a count");
     let held: usize = child.heard("held ", STARTED).parse().expect("a count");
     assert!(

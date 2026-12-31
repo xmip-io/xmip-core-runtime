@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use context::Context;
-use message::Message;
+use message::XmipMessage;
 use receive::ReceivedStream;
 use xcore::ScalarValue;
 use xmip_core_runtime::ledger::CHUNK;
@@ -93,7 +93,7 @@ fn allocated() {
     let record = message.record();
     let length = message.sections()[0].stream.length();
     let read = cost(|| {
-        Message::from_record(&record, |_| {
+        XmipMessage::from_record(&record, |_| {
             Ok((length, Arc::new(Nothing) as Arc<dyn stream::Content>))
         })
         .expect("read")

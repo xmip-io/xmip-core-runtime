@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use configure::OnFailure;
-use journey::{Journey, JourneyEntry, JourneyState};
+use journey::{XmipJourney, XmipJourneyEntry, XmipJourneyState};
 use persist::storage::{Durable, Failure, HandOn, Hop, Step as HopStep, Wait};
 use route::Subscriber;
 use xcore::ExecutionId;
@@ -176,16 +176,16 @@ pub fn send(runtime: &Runtime<'_>, departure: &mut Departure) -> Ended {
         return Ended::Untried;
     }
     let (state, kept) = if progress.sent {
-        (JourneyState::Completed, None)
+        (XmipJourneyState::Completed, None)
     } else if progress.waiting() {
         // As long as its Port's guards asked of its last try; a pass that
         // stopped before they were asked waits for nothing.
         (
-            JourneyState::Recovering,
+            XmipJourneyState::Recovering,
             Some(progress.after.unwrap_or_default()),
         )
     } else {
-        (JourneyState::Failed, None)
+        (XmipJourneyState::Failed, None)
     };
     let mut outcome = if replay && departed.is_empty() {
         format!("sent to {} (confirmed before restart)", to.name())
@@ -217,7 +217,7 @@ pub fn send(runtime: &Runtime<'_>, departure: &mut Departure) -> Ended {
         Err(why) => return Ended::Unwritten(why),
     }
     match (state, kept) {
-        (JourneyState::Completed, _) => Ended::Completed(departed),
+        (XmipJourneyState::Completed, _) => Ended::Completed(departed),
         (_, Some(after)) => Ended::Waiting { after, departed },
         _ => Ended::Failed {
             reason: format!(
@@ -259,7 +259,7 @@ pub(super) fn abandoned(runtime: &Runtime<'_>, departure: &mut Departure, why: &
     match written(
         runtime,
         departure,
-        JourneyState::Failed,
+        XmipJourneyState::Failed,
         why.to_string(),
         None,
     ) {
@@ -292,20 +292,20 @@ pub(super) fn abandoned(runtime: &Runtime<'_>, departure: &mut Departure, why: &
 fn written(
     runtime: &Runtime<'_>,
     departure: &mut Departure,
-    state: JourneyState,
+    state: XmipJourneyState,
     outcome: String,
     kept: Option<Duration>,
 ) -> Result<Option<Durable>, String> {
     departure.settled();
     // Failed, it waits in its queue for an operator, entered in the queue's
     // index of failed Messages in this same write, with why.
-    let failed = (state == JourneyState::Failed).then(|| Failure {
+    let failed = (state == XmipJourneyState::Failed).then(|| Failure {
         queue: departure.queue,
         reason: outcome.clone(),
     });
     let id = departure.work.journey.journey_id();
-    let mut journey = std::mem::replace(&mut departure.work.journey, Journey::new(id)).append(
-        JourneyEntry {
+    let mut journey = std::mem::replace(&mut departure.work.journey, XmipJourney::new(id)).append(
+        XmipJourneyEntry {
             execution_id: ExecutionId::new(runtime.ids.next_u128()),
             message_id: departure.work.message.message_id(),
             action: "send".to_string(),
@@ -328,7 +328,7 @@ fn written(
         result: journey_record(&journey),
         messages: Vec::new(),
         next: Vec::new(),
-        leaves: (state == JourneyState::Completed)
+        leaves: (state == XmipJourneyState::Completed)
             .then_some(departure.queue)
             .into_iter()
             .chain(leaves_point)

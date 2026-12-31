@@ -24,7 +24,7 @@
 
 use std::panic::{self, AssertUnwindSafe};
 
-use journey::JourneyState;
+use journey::XmipJourneyState;
 use persist::storage::{Claim, InstanceRecord, Position, Turn, Watched};
 use process::{Event, Handling, Instance, Outcome, Refused, form};
 use xcore::told::told;
@@ -299,7 +299,7 @@ impl Taking<'_> {
             self.history.push((Handling::Resumed, message));
         }
         self.made.remember(work.message.clone());
-        let event = if work.journey.state == JourneyState::Waiting {
+        let event = if work.journey.state == XmipJourneyState::Waiting {
             self.history.push((Handling::Due, message));
             Event::Due
         } else {

@@ -22,9 +22,9 @@ use std::mem::DropGuard;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use journey::JourneyState;
+use journey::XmipJourneyState;
 use persist::storage::XmipStorage;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xcore::lock::Locked;
 use xmip_core_runtime::fixture::{Failing, Operation};
 use xmip_core_runtime::ledger::CHUNK;
@@ -44,8 +44,8 @@ use super::work_turning::{Gated, HOUR, Hooked, counted_node, turning};
 pub(super) const PAGE: usize = 64;
 
 /// Whether the Journey `id` is Completed in the Ledger now.
-fn completed(storage: &dyn XmipStorage, id: JourneyId) -> bool {
-    journey(storage, id).state == JourneyState::Completed
+fn completed(storage: &dyn XmipStorage, id: XmipJourneyId) -> bool {
+    journey(storage, id).state == XmipJourneyState::Completed
 }
 
 /// `count` Messages, each of a client of its own, carried into the Work
@@ -54,7 +54,7 @@ fn backlog(
     on: (&Runtime<'_>, &Pickup),
     gate: &ReceiveGate,
     (name, count): (&str, usize),
-) -> Vec<JourneyId> {
+) -> Vec<XmipJourneyId> {
     (0..count)
         .map(|n| carried_to(on, gate, name, &format!("{name}{n}")))
         .collect()

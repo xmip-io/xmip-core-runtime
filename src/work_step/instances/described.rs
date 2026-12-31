@@ -5,7 +5,7 @@ use super::{DISMISSED, Running};
 use observe::{InstanceHandled, WorkProcessInstance};
 use persist::storage::InstanceRecord;
 use process::{Instance, State, form};
-use xcore::{JourneyId, MessageId};
+use xcore::{XmipJourneyId, XmipMessageId};
 
 /// `record`, an Instance of `running`, as a surface says it; none where its
 /// state does not read as an Instance.
@@ -49,7 +49,7 @@ pub(super) fn from_state(
     };
     let failed_by = instance
         .failed_by()
-        .map_or_default(|journey| JourneyId::new(journey).to_string());
+        .map_or_default(|journey| XmipJourneyId::new(journey).to_string());
     // Failed and ended: an operator dismissed the Message that failed it.
     let word = match &state {
         State::Failed { .. } if ended => DISMISSED,
@@ -72,7 +72,7 @@ pub(super) fn from_state(
             })
             .flatten()
             .and_then(|at| i64::try_from(at).ok()),
-        instance: JourneyId::new(id).to_string(),
+        instance: XmipJourneyId::new(id).to_string(),
         state: word.to_string(),
         waits_for: waits_for.to_string(),
         until_unix_nanos: until,
@@ -95,8 +95,8 @@ pub(super) fn from_state(
             .map(|entry| InstanceHandled {
                 at_unix_nanos: saturated(entry.at_unix_nanos),
                 what: entry.what.word().to_string(),
-                message: MessageId::new(entry.message).to_string(),
-                journey: JourneyId::new(entry.journey).to_string(),
+                message: XmipMessageId::new(entry.message).to_string(),
+                journey: XmipJourneyId::new(entry.journey).to_string(),
             })
             .collect(),
         earlier: instance.earlier,

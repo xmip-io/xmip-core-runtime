@@ -206,7 +206,7 @@ fn scanning(
 /// identifiers already kept by its head; the entry itself is read under
 /// its claim, including its current identity and due time.
 pub(super) struct Entry {
-    pub(super) id: xcore::JourneyId,
+    pub(super) id: xcore::XmipJourneyId,
     pub(super) at: (u64, u64),
     pub(super) queued: Option<Queued>,
     pub(super) since: i64,

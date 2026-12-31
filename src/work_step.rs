@@ -81,7 +81,7 @@ use persist::storage::{Watched, XmipStorage};
 use xaudit::program_audit::ProgramAudit;
 use xcore::told::told;
 use xcore::wake::Wake;
-use xcore::{Clock, JourneyId, SystemClock};
+use xcore::{Clock, SystemClock, XmipJourneyId};
 
 use crate::pool::Limits;
 use crate::queue_watch::{QueueWatch, Woken};
@@ -161,7 +161,7 @@ impl fmt::Debug for WorkStep {
 struct State {
     /// The Messages, by Journey, admitted for a turn on this node: queued in
     /// the Work pool or running (`admission`).
-    owned: HashSet<JourneyId>,
+    owned: HashSet<XmipJourneyId>,
     peak: usize,
     local: waiting::Local,
     /// How the read of each Work Process's queue stands, by its place in

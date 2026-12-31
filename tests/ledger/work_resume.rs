@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use action::Act;
-use journey::JourneyState;
+use journey::XmipJourneyState;
 use persist::storage::XmipStorage;
 use process::Refused;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xmip_core_runtime::work_step::{NoUnits, Turned, turn_due};
 
 use super::child_process::{ChildProcess, held_until_killed};
@@ -55,7 +55,7 @@ pub(super) fn resume(storage: &Arc<dyn XmipStorage>, timer: bool) {
     );
 }
 
-fn restart(case: &str, check: impl FnOnce(&Arc<dyn XmipStorage>, JourneyId)) {
+fn restart(case: &str, check: impl FnOnce(&Arc<dyn XmipStorage>, XmipJourneyId)) {
     let place = directory(case);
     let child = ChildProcess::start(case, &place);
     let first = child.heard("resumed ", STARTED).parse().expect("Journey");
@@ -67,7 +67,7 @@ fn restart(case: &str, check: impl FnOnce(&Arc<dyn XmipStorage>, JourneyId)) {
 fn a_refused_timer_resumes_as_due_after_a_crash() {
     restart("resume-due", |storage, first| {
         let resumed = journey(storage.as_ref(), first);
-        assert_eq!(resumed.state, JourneyState::Waiting);
+        assert_eq!(resumed.state, XmipJourneyState::Waiting);
         working(
             storage,
             running("PT0S", &Arc::new(AtomicBool::new(false))),
@@ -137,17 +137,17 @@ fn a_second_worker_can_only_take_the_unrelated_order_while_the_first_is_claimed(
                 let other = carried(on, "other-client", 7);
                 let turns = turn_due(on.0, on.1);
                 let state = |id| journey(storage.as_ref(), id).state;
-                assert_eq!(state(other), JourneyState::Waiting, "{turns:?}");
+                assert_eq!(state(other), XmipJourneyState::Waiting, "{turns:?}");
                 assert_eq!(
                     state(delivery),
-                    JourneyState::Active,
+                    XmipJourneyState::Active,
                     "must wait for its order"
                 );
                 assert_eq!(value(&the_instance(on.0), "Ordered"), Some("7"));
                 storage.release(&claim).expect("first worker releases");
                 let turns = turn_due(on.0, on.1);
-                assert_eq!(state(first), JourneyState::Waiting, "{turns:?}");
-                assert_ne!(state(delivery), JourneyState::Active, "{turns:?}");
+                assert_eq!(state(first), XmipJourneyState::Waiting, "{turns:?}");
+                assert_ne!(state(delivery), XmipJourneyState::Active, "{turns:?}");
             },
         );
         // Join the connection threads before the temporary RocksDB closes.

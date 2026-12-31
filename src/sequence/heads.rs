@@ -31,7 +31,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use persist::storage::{Position, XmipStorage};
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use super::head::{HeadRead, Stands, seen_heading};
 use super::queued::Queued;
@@ -118,7 +118,7 @@ impl Lane {
 pub struct Heads {
     lanes: HashMap<u128, Lane>,
     /// The Messages kept behind a head, and those taken up and not ended.
-    known: HashSet<JourneyId>,
+    known: HashSet<XmipJourneyId>,
     kept: usize,
     /// The sequences whose first kept Message is to be asked again.
     check: Vec<u128>,
@@ -258,7 +258,7 @@ impl Heads {
     /// Whether the Message of `journey` is kept behind a head here, or taken
     /// up from here and not ended.
     #[must_use]
-    pub fn knows(&self, journey: JourneyId) -> bool {
+    pub fn knows(&self, journey: XmipJourneyId) -> bool {
         self.known.contains(&journey)
     }
 

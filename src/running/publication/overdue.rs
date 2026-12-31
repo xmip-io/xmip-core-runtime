@@ -1,7 +1,7 @@
 //! Operator faults are derived on publication from the original Ledger times.
 //! Keep one actionable signal per category and node, independent of filters.
 use crate::tuning::Tuning;
-use observe::{DeadMessage, Health, HealthRecord, Snapshot};
+use observe::{Health, HealthRecord, Snapshot, XmipDeadMessage};
 use xcore::clock::nanos;
 
 pub(super) struct Overdue {
@@ -23,7 +23,7 @@ impl Overdue {
         }
     }
 
-    pub(super) fn dead(&mut self, entry: &DeadMessage) {
+    pub(super) fn dead(&mut self, entry: &XmipDeadMessage) {
         if i128::from(entry.received_unix_nanos) <= self.dmq && self.unmatched.is_none() {
             self.unmatched = Some(format!(
                 "DMQ grace period expired for Message {}. Check Subscriptions before Replay.",
@@ -83,7 +83,7 @@ mod tests {
         let check = |now, pending| {
             let mut due = Overdue::new(now, &tuning);
             if pending {
-                due.dead(&DeadMessage {
+                due.dead(&XmipDeadMessage {
                     received_unix_nanos: 1,
                     ..Default::default()
                 });

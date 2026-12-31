@@ -10,12 +10,12 @@ mod combine;
 pub(super) use combine::combine;
 use std::collections::HashMap;
 
-use journey::{ChainCause, ChainLimit, Journey, JourneyMessageRef};
-use message::Message;
+use journey::{ChainCause, ChainLimit, XmipJourney, XmipJourneyMessageRef};
+use message::XmipMessage;
 use process::program::{Call, Work};
 use process::{Arrival, Event};
 use route::Subscriber;
-use xcore::{JourneyId, MessageId};
+use xcore::{XmipJourneyId, XmipMessageId};
 
 use super::keys::promoted;
 use super::running::{Running, Thrown};
@@ -23,7 +23,7 @@ use crate::budget::Budget;
 use crate::ledger::{Opened, journey_record, message_record};
 use crate::message_path::Runtime;
 use crate::pickup::{Pickup, Totals};
-use persist::storage::{Hold, JourneyRecord, MessageRecord};
+use persist::storage::{Hold, XmipJourneyRecord, XmipMessageRecord};
 
 /// What a turn has made so far: the Messages, by identifier, and which of
 /// them are new; the Journeys it opened and the places they take.
@@ -32,7 +32,7 @@ pub(super) struct Made {
     pub(super) staged: Vec<crate::arrival::Staged>,
     messages: HashMap<u128, Member>,
     new: Vec<u128>,
-    pub(super) records: Vec<MessageRecord>,
+    pub(super) records: Vec<XmipMessageRecord>,
     pub(super) plan: Plan,
     /// What the turn needs of the node's batch allowance, where a split was
     /// refused some that other work holds at the moment.
@@ -42,7 +42,7 @@ pub(super) struct Made {
 /// Keep sibling plans apart until the flow accepts each Done event.
 #[derive(Default)]
 pub(super) struct Plan {
-    pub(super) opened: Vec<JourneyRecord>,
+    pub(super) opened: Vec<XmipJourneyRecord>,
     pub(super) holds: Vec<Hold>,
     pub(super) pickups: Totals,
 }
@@ -61,17 +61,17 @@ impl Plan {
 
 pub(super) struct Direct<'a> {
     pub(super) pickup: &'a Pickup,
-    pub(super) source: (&'a Journey, &'a [u8]),
+    pub(super) source: (&'a XmipJourney, &'a [u8]),
     pub(super) plan: &'a mut Plan,
 }
 
 struct Member {
-    message: Message,
+    message: XmipMessage,
     queued_for_write: bool,
 }
 
 impl Made {
-    pub(super) fn remember(&mut self, message: Message) {
+    pub(super) fn remember(&mut self, message: XmipMessage) {
         self.messages
             .entry(message.message_id().value())
             .or_insert(Member {
@@ -90,7 +90,7 @@ impl Made {
             .filter(|needs| *needs <= budget.most());
     }
 
-    fn add(&mut self, message: Message) -> u128 {
+    fn add(&mut self, message: XmipMessage) -> u128 {
         let id = message.message_id().value();
         if self
             .messages
@@ -119,7 +119,7 @@ impl Made {
         self.records.len()
     }
 
-    pub(super) fn finish_records(&mut self) -> Vec<MessageRecord> {
+    pub(super) fn finish_records(&mut self) -> Vec<XmipMessageRecord> {
         self.records.extend(self.new.drain(..).map(|id| {
             let record = message_record(&self.messages[&id].message);
             self.messages.remove(&id);
@@ -128,7 +128,11 @@ impl Made {
         std::mem::take(&mut self.records)
     }
 
-    pub(super) fn message(&mut self, runtime: &Runtime<'_>, id: u128) -> Result<Message, String> {
+    pub(super) fn message(
+        &mut self,
+        runtime: &Runtime<'_>,
+        id: u128,
+    ) -> Result<XmipMessage, String> {
         if let Some(message) = self.messages.get(&id) {
             return Ok(message.message.clone());
         }
@@ -138,8 +142,8 @@ impl Made {
     }
 }
 
-fn stored(runtime: &Runtime<'_>, id: u128) -> Result<Message, String> {
-    crate::ledger::read_message(runtime.storage, MessageId::new(id))?
+fn stored(runtime: &Runtime<'_>, id: u128) -> Result<XmipMessage, String> {
+    crate::ledger::read_message(runtime.storage, XmipMessageId::new(id))?
         .ok_or_else(|| format!("the Ledger holds no Message {id}"))
 }
 
@@ -153,7 +157,7 @@ pub(super) fn work(
 ) -> Result<Event, String> {
     let message = made.message(runtime, on)?;
     let mut arrivals = Vec::new();
-    let mut accept = |message: Message| {
+    let mut accept = |message: XmipMessage| {
         let id = made.add(message);
         arrivals.push(arrival(running, id, made)?);
         Ok::<(), String>(())
@@ -161,7 +165,7 @@ pub(super) fn work(
     let outcome = match work {
         Work::Assign(assignments) => {
             let context = assign::apply(message.context().clone(), assignments);
-            accept(message.assigned(MessageId::new(runtime.ids.next_u128()), context))?;
+            accept(message.assigned(XmipMessageId::new(runtime.ids.next_u128()), context))?;
             Ok(())
         }
         Work::Unit(call) => match running.units.call(call, &message, runtime.ids) {
@@ -227,8 +231,8 @@ fn debatch(
     runtime: &Runtime<'_>,
     running: &Running,
     call: &Call,
-    message: &Message,
-    accept: impl FnMut(Message, &crate::arrival::Staged) -> Result<(), String>,
+    message: &XmipMessage,
+    accept: impl FnMut(XmipMessage, &crate::arrival::Staged) -> Result<(), String>,
 ) -> Result<Result<crate::arrival::Staged, Thrown>, (String, Option<u64>)> {
     let mut split = match running.units.splitter(call) {
         Ok(split) => split,
@@ -279,7 +283,7 @@ pub(super) fn publish(
     runtime: &Runtime<'_>,
     pickup: &Pickup,
     made: &mut Made,
-    (from, body): (&Journey, &[u8]),
+    (from, body): (&XmipJourney, &[u8]),
     message: u128,
 ) -> Result<(), String> {
     let published = made.message(runtime, message)?;
@@ -299,12 +303,12 @@ fn plan(
     runtime: &Runtime<'_>,
     pickup: &Pickup,
     made: &mut Plan,
-    (from, body): (&Journey, &[u8]),
-    published: &Message,
+    (from, body): (&XmipJourney, &[u8]),
+    published: &XmipMessage,
 ) -> Result<(), String> {
     let promoted = promoted(runtime.gathering, published)?;
     let routing = runtime.route(&promoted, published.length());
-    let held = JourneyMessageRef {
+    let held = XmipJourneyMessageRef {
         message_id: published.message_id(),
         stream_id: published.sections()[0].stream.id(),
     };
@@ -316,8 +320,8 @@ fn plan(
             _ => ChainCause::subscription(name),
         };
         for to in pickup.reaches(name, &matched.destination) {
-            let id = JourneyId::new(runtime.ids.next_u128());
-            let mut journey = Journey::following(id, from, cause.clone(), ChainLimit::DEFAULT)
+            let id = XmipJourneyId::new(runtime.ids.next_u128());
+            let mut journey = XmipJourney::following(id, from, cause.clone(), ChainLimit::DEFAULT)
                 .map_err(|refused| refused.to_string())?
                 .holding(held);
             journey.pending_publisher = Some(pickup.node().to_string());

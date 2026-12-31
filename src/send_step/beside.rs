@@ -32,7 +32,7 @@
 //! sequence that fell behind is carried one beside the other again.
 
 use persist::storage::{Position, Watched};
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xcore::lock::Locked;
 use xcore::told::told;
 
@@ -204,7 +204,7 @@ impl SendStep {
 
     /// The sequences the Message waiting beside the send of `ahead` holds a
     /// place in, none where none waits there: what it asks as it goes on.
-    pub(super) fn beside_waits_on(&self, ahead: JourneyId) -> Vec<u128> {
+    pub(super) fn beside_waits_on(&self, ahead: XmipJourneyId) -> Vec<u128> {
         let state = self.lock();
         state.beside.get(&ahead).map_or_else(Vec::new, |waiting| {
             crate::sequence::held_by(&waiting.work.journey)

@@ -6,7 +6,7 @@ use crate::send_claim::sent_through;
 use crate::sending::{dispatching, journey, onward, order, out, sender, taking, waiting};
 use crate::{directory, test_node};
 use configure::{Failover, Retry};
-use journey::JourneyState;
+use journey::XmipJourneyState;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use transport::{Outgoing, Transport, TransportError};
@@ -137,7 +137,7 @@ fn verify(failover: bool, irreversible: bool) {
             if irreversible {
                 assert_eq!(*calls.locked(), [id.to_string()]);
                 let held = journey(storage.as_ref(), id);
-                assert_eq!(held.state, JourneyState::Failed);
+                assert_eq!(held.state, XmipJourneyState::Failed);
                 assert_unconfirmed(&held);
                 return;
             }
@@ -150,8 +150,11 @@ fn verify(failover: bool, irreversible: bool) {
                 sent_through(storage.as_ref(), id),
                 [("Out".to_string(), location.to_string())]
             );
-            assert_eq!(journey(storage.as_ref(), id).state, JourneyState::Completed);
-            assert_eq!(waiting(runtime), [] as [xcore::JourneyId; 0]);
+            assert_eq!(
+                journey(storage.as_ref(), id).state,
+                XmipJourneyState::Completed
+            );
+            assert_eq!(waiting(runtime), [] as [xcore::XmipJourneyId; 0]);
         },
     );
     if irreversible {
@@ -161,7 +164,7 @@ fn verify(failover: bool, irreversible: bool) {
     assert_eq!(process_orders(&place), [b"order 1".to_vec()]);
 }
 
-fn assert_unconfirmed(item: &journey::Journey) {
+fn assert_unconfirmed(item: &journey::XmipJourney) {
     assert!(
         item.entries()
             .iter()
@@ -236,7 +239,7 @@ fn http_delivery(timeout: bool) {
                         drop(socket);
                         told.wait_for(id, "failed");
                         let failed = journey(storage.as_ref(), id);
-                        assert_eq!(failed.state, JourneyState::Failed);
+                        assert_eq!(failed.state, XmipJourneyState::Failed);
                         assert_unconfirmed(&failed);
                         runtime
                             .send
@@ -247,8 +250,11 @@ fn http_delivery(timeout: bool) {
                 told.wait_for(id, "completed");
                 id
             });
-            assert_eq!(journey(storage.as_ref(), id).state, JourneyState::Completed);
-            assert_eq!(waiting(runtime), [] as [xcore::JourneyId; 0]);
+            assert_eq!(
+                journey(storage.as_ref(), id).state,
+                XmipJourneyState::Completed
+            );
+            assert_eq!(waiting(runtime), [] as [xcore::XmipJourneyId; 0]);
         },
     );
     assert_eq!(rows(&place), [b"order 1".to_vec()]);

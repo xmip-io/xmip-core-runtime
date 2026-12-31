@@ -11,10 +11,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use message::Message;
+use message::XmipMessage;
 use process::program::Call;
 use process::{Act, Compiled, Declared, Event, Flow, Instance, Refused};
-use xcore::{IdGenerator, MessageId};
+use xcore::{IdGenerator, XmipMessageId};
 use xmip_core_runtime::message_path::Runtime;
 use xmip_core_runtime::pickup::Pickup;
 use xmip_core_runtime::sequence::{OnFailure, Point, PointKind};
@@ -76,12 +76,12 @@ impl WorkUnits for Gated {
     fn call(
         &self,
         _: &Call,
-        message: &Message,
+        message: &XmipMessage,
         ids: &dyn IdGenerator,
-    ) -> Result<Vec<Message>, Thrown> {
+    ) -> Result<Vec<XmipMessage>, Thrown> {
         self.entered.fetch_add(1, Ordering::AcqRel);
         self.gate.wait();
-        let id = MessageId::new(ids.next_u128());
+        let id = XmipMessageId::new(ids.next_u128());
         Ok(vec![message.assigned(id, message.shared_context())])
     }
 
@@ -98,7 +98,12 @@ impl WorkUnits for Panicking {
         clippy::panic_in_result_fn,
         reason = "a unit that panics is what the tests turning with it carry"
     )]
-    fn call(&self, _: &Call, _: &Message, _: &dyn IdGenerator) -> Result<Vec<Message>, Thrown> {
+    fn call(
+        &self,
+        _: &Call,
+        _: &XmipMessage,
+        _: &dyn IdGenerator,
+    ) -> Result<Vec<XmipMessage>, Thrown> {
         panic!("a unit that panics")
     }
 
@@ -118,16 +123,16 @@ impl WorkUnits for ThrowingOnce {
     fn call(
         &self,
         _: &Call,
-        message: &Message,
+        message: &XmipMessage,
         ids: &dyn IdGenerator,
-    ) -> Result<Vec<Message>, Thrown> {
+    ) -> Result<Vec<XmipMessage>, Thrown> {
         if !self.thrown.swap(true, Ordering::AcqRel) {
             return Err(Thrown {
                 code: "refused".to_string(),
                 reason: "a unit that throws".to_string(),
             });
         }
-        let id = MessageId::new(ids.next_u128());
+        let id = XmipMessageId::new(ids.next_u128());
         Ok(vec![message.assigned(id, message.shared_context())])
     }
 

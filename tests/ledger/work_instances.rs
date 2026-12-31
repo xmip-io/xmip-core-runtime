@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use action::Act;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xmip_core_runtime::message_path::Runtime;
 use xmip_core_runtime::pickup::Pickup;
 use xmip_core_runtime::work_step::{Turned, turn_due};
@@ -302,7 +302,7 @@ fn a_dismiss_ends_the_instance_its_message_failed_and_keeps_its_history() {
         assert!(again.contains("dismissed already"), "{again}");
         let none = runtime
             .work
-            .act(&JourneyId::new(7).to_string(), Act::Resume, "operator");
+            .act(&XmipJourneyId::new(7).to_string(), Act::Resume, "operator");
         assert!(none.is_err_and(|said| said.contains("no Journey")));
     });
 }

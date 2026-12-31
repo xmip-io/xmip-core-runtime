@@ -6,9 +6,9 @@ use std::io::Read;
 use abi::UnitCapability;
 use abi::export::{Call, Identity, Unit, create};
 use abi::ffi::{Host, Module};
-use message::{MessageSection, MessageTreatment};
+use message::{XmipMessageSection, XmipMessageTreatment};
 use xcore::settings::given;
-use xcore::{MessageId, SectionId, StreamId};
+use xcore::{SectionId, XmipMessageId, XmipStreamId};
 
 use super::*;
 use crate::ffi::loaded_module::LoadedModule;
@@ -90,17 +90,17 @@ fn transforming() -> Arc<StepModule> {
     StepModule::started(module).expect("configured and started")
 }
 
-fn message() -> Message {
-    let stream = stream::Stream::new(StreamId::new(1), Vec::new(), None);
+fn message() -> XmipMessage {
+    let stream = stream::XmipStream::new(XmipStreamId::new(1), Vec::new(), None);
     let context = Context::new().with_value("Customer", xcore::ScalarValue::Integer(7));
-    let section = MessageSection {
+    let section = XmipMessageSection {
         section_id: SectionId::new(3),
         name: None,
         stream,
         contract: None,
     };
-    let treatment = MessageTreatment::BUSINESS;
-    Message::received(MessageId::new(2), vec![section], context, treatment)
+    let treatment = XmipMessageTreatment::BUSINESS;
+    XmipMessage::received(XmipMessageId::new(2), vec![section], context, treatment)
 }
 
 #[test]

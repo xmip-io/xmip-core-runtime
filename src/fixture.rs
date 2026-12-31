@@ -34,7 +34,7 @@ pub use steps::steps;
 
 /// A test's Journey written with the Ledger's production metadata rules.
 #[must_use]
-pub fn journey_record(journey: &journey::Journey) -> persist::storage::JourneyRecord {
+pub fn journey_record(journey: &journey::XmipJourney) -> persist::storage::XmipJourneyRecord {
     crate::ledger::journey_record(journey)
 }
 

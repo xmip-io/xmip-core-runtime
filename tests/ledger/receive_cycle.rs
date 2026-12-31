@@ -11,7 +11,7 @@ use expression::Expression;
 use identity::authenticate::mechanism;
 use identity::authenticate::{Acceptance, Authenticator};
 use identity::authorize::Authorizer;
-use message::MessageTreatment;
+use message::XmipMessageTreatment;
 use persist::storage::XmipStorage;
 use receive::ReceivedStream;
 use route::{Gathering, Subscriber, Subscription};
@@ -159,7 +159,7 @@ pub(crate) fn on_working_node<T>(
         parties: &parties,
         subscriptions,
         gathering: &gathering,
-        treatment: MessageTreatment::default(),
+        treatment: XmipMessageTreatment::default(),
         sends: &sends,
         send: &step,
         work: &work,

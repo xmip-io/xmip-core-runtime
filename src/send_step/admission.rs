@@ -30,7 +30,7 @@
 //! Storage's answer says this node holds them ([`SendStep::confirmed`]).
 
 use persist::storage::Claim;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use super::claimed::{Spot, Untaken};
 use super::{Departure, LinedUp, SendStep, State, renewal};
@@ -282,7 +282,7 @@ impl SendStep {
 
     /// The Message of the Journey `id`, claimed under a place admitted for
     /// it in its lane, owned now.
-    pub(super) fn own(&self, id: JourneyId, owned: Owned) {
+    pub(super) fn own(&self, id: XmipJourneyId, owned: Owned) {
         let mut state = self.lock();
         state.admitted.take(owned.lane, 1);
         state.taking.remove(&id);
@@ -314,7 +314,7 @@ impl SendStep {
     /// never a node's.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
-    pub fn takes(&self, id: JourneyId) -> bool {
+    pub fn takes(&self, id: XmipJourneyId) -> bool {
         self.lock().taking.contains_key(&id)
     }
 

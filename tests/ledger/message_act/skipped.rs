@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::*;
 
-fn fail(place: &Path) -> JourneyId {
+fn fail(place: &Path) -> XmipJourneyId {
     let storage = crate::test_node(place);
     let (far, _) = FarEnd::answering(broken_for(1, &Arc::new(AtomicBool::new(false))));
     let sending = sender(node(), far, out(in_order(OnFailure::Skip)));
@@ -54,7 +54,7 @@ fn resume_rejoins_the_sequence_on_another_node() {
     resume(&place, id, other);
 }
 
-fn resume(place: &Path, id: JourneyId, name: String) {
+fn resume(place: &Path, id: XmipJourneyId, name: String) {
     let storage = crate::test_node(place);
     let (entered, sending) = mpsc::channel();
     let (release, proceed) = mpsc::channel();
@@ -122,12 +122,15 @@ fn a_changed_sequence_cannot_silently_move_the_message() {
                     .act(&id.to_string(), Act::Resume, "alice")
                     .expect_err("changed");
                 assert!(why.contains("sequences"), "{why}");
-                assert_eq!(journey(storage.as_ref(), id).state, JourneyState::Failed);
+                assert_eq!(
+                    journey(storage.as_ref(), id).state,
+                    XmipJourneyState::Failed
+                );
                 runtime
                     .send
                     .act(&id.to_string(), Act::Dismiss, "alice")
                     .expect("dismissed");
-                assert_eq!(waiting(runtime), [] as [JourneyId; 0]);
+                assert_eq!(waiting(runtime), [] as [XmipJourneyId; 0]);
                 assert_eq!(took(&taken), [] as [String; 0]);
             });
         },

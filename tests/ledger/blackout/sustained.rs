@@ -8,7 +8,7 @@ use super::super::receive_cycle::{node, on_node};
 use super::super::sending::{dispatching, journey, onward, out, sender, taking, until, waiting};
 use super::super::stopped::Stop;
 use super::{Arc, Instant, STARTED, XmipStorage, directory};
-use journey::JourneyState;
+use journey::XmipJourneyState;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
@@ -163,7 +163,7 @@ fn reconciled(storage: &dyn XmipStorage, records: &[(String, Vec<u8>)], offered:
     for (key, body) in records {
         delivered.entry(body).or_default().push(key);
         let item = journey(storage, key.parse().expect("a Journey ID"));
-        assert_eq!(item.state, JourneyState::Completed);
+        assert_eq!(item.state, XmipJourneyState::Completed);
         assert_eq!(item.send_port.as_deref(), Some("Out"));
     }
     for index in 0..offered {

@@ -8,15 +8,16 @@ use std::time::Duration;
 
 use persist::PersistError;
 use persist::storage::{
-    ActOutcome, ActRecord, AdministrationStorage, AuditEntry, Claim, DeadEntry, DeadQueue, DuePart,
-    DueQueue, Durable, FailedQueue, HandOn, Head, HeldQueue, JourneyRecord, KeptAudit,
-    MessageRecord, Moved, Position, Publication, Query, Replay, Replayed, ScopePauseRecord,
-    StreamChunk, StreamRecord, SubscriptionStateRecord, Waiter, XmipStorage,
+    AuditEntry, Claim, DeadEntry, DeadQueue, DuePart, DueQueue, Durable, FailedQueue, HandOn, Head,
+    HeldQueue, KeptAudit, Moved, Position, Publication, Query, Replay, Replayed, Waiter,
+    XmipJourneyRecord, XmipMessageRecord, XmipStorage, XmipStreamChunk, XmipStreamRecord,
 };
-use xcore::{AuditId, JourneyId, MessageId, StreamId};
+use xcore::{AuditId, XmipJourneyId, XmipMessageId, XmipStreamId};
 
 use super::child_process::held_until_killed;
 use super::say;
+
+mod administered;
 
 /// Where [`halting`] stops a receive.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,39 +40,43 @@ pub(crate) fn halting(storage: Arc<dyn XmipStorage>, at: At) -> Arc<dyn XmipStor
 impl XmipStorage for Halts {
     fn prepare_chunk(
         &self,
-        piece: StreamChunk,
-        end: Option<StreamRecord>,
+        piece: XmipStreamChunk,
+        end: Option<XmipStreamRecord>,
     ) -> Result<(), PersistError> {
         self.0.prepare_chunk(piece, end)
     }
 
     fn prepare_child(
         &self,
-        parent: MessageId,
+        parent: XmipMessageId,
         index: u64,
         child: Publication,
-        chunk: StreamChunk,
+        chunk: XmipStreamChunk,
     ) -> Result<(), PersistError> {
         self.0.prepare_child(parent, index, child, chunk)
     }
 
-    fn renew_records(&self, parent: MessageId) -> Result<(), PersistError> {
+    fn renew_records(&self, parent: XmipMessageId) -> Result<(), PersistError> {
         self.0.renew_records(parent)
     }
 
-    fn discard_record(&self, parent: MessageId, stream: StreamId) -> Result<(), PersistError> {
+    fn discard_record(
+        &self,
+        parent: XmipMessageId,
+        stream: XmipStreamId,
+    ) -> Result<(), PersistError> {
         self.0.discard_record(parent, stream)
     }
 
-    fn has_publication(&self, message: MessageId) -> Result<bool, PersistError> {
+    fn has_publication(&self, message: XmipMessageId) -> Result<bool, PersistError> {
         self.0.has_publication(message)
     }
 
-    fn seal_children(&self, parent: MessageId, count: u64) -> Result<(), PersistError> {
+    fn seal_children(&self, parent: XmipMessageId, count: u64) -> Result<(), PersistError> {
         self.0.seal_children(parent, count)
     }
 
-    fn release_through(&self, _parent: MessageId) -> Result<bool, PersistError> {
+    fn release_through(&self, _parent: XmipMessageId) -> Result<bool, PersistError> {
         say("sealed");
         held_until_killed()
     }
@@ -92,7 +97,7 @@ impl XmipStorage for Halts {
         &self,
         source: Option<persist::storage::Receipt>,
         digest: [u8; 32],
-        input: Option<persist::storage::ReceiveStreams>,
+        input: Option<persist::storage::XmipReceiveStreams>,
         publication: persist::storage::SourceWrite,
     ) -> Result<(Option<Vec<Claim>>, Durable), PersistError> {
         if self.1 == At::Release {
@@ -107,7 +112,7 @@ impl XmipStorage for Halts {
             .map(|(claims, durable)| (Some(claims), durable))
     }
 
-    fn write_chunk(&self, chunk: &StreamChunk) -> Result<(), PersistError> {
+    fn write_chunk(&self, chunk: &XmipStreamChunk) -> Result<(), PersistError> {
         self.0.write_chunk(chunk)?;
         say(&format!("chunk {} {}", chunk.stream.value(), chunk.index));
         Ok(())
@@ -115,23 +120,27 @@ impl XmipStorage for Halts {
 
     fn read_chunk(
         &self,
-        stream: StreamId,
+        stream: XmipStreamId,
         index: u32,
-    ) -> Result<Option<StreamChunk>, PersistError> {
+    ) -> Result<Option<XmipStreamChunk>, PersistError> {
         self.0.read_chunk(stream, index)
     }
 
-    fn write_stream(&self, last: &StreamChunk, stream: &StreamRecord) -> Result<(), PersistError> {
+    fn write_stream(
+        &self,
+        last: &XmipStreamChunk,
+        stream: &XmipStreamRecord,
+    ) -> Result<(), PersistError> {
         self.0.write_stream(last, stream)?;
         say(&format!("chunk {} {}", last.stream.value(), last.index));
         Ok(())
     }
 
-    fn read_stream(&self, stream: StreamId) -> Result<Option<StreamRecord>, PersistError> {
+    fn read_stream(&self, stream: XmipStreamId) -> Result<Option<XmipStreamRecord>, PersistError> {
         self.0.read_stream(stream)
     }
 
-    fn write_message(&self, message: &MessageRecord) -> Result<(), PersistError> {
+    fn write_message(&self, message: &XmipMessageRecord) -> Result<(), PersistError> {
         self.0.write_message(message)
     }
 
@@ -182,7 +191,7 @@ impl XmipStorage for Halts {
         &self,
         queue: u128,
         at: u64,
-        journey: JourneyId,
+        journey: XmipJourneyId,
     ) -> Result<persist::storage::Claimed, PersistError> {
         self.0.read_claimed(queue, at, journey)
     }
@@ -194,7 +203,7 @@ impl XmipStorage for Halts {
     fn read_dead_message(
         &self,
         queue: u128,
-        message: MessageId,
+        message: XmipMessageId,
     ) -> Result<DeadEntry, PersistError> {
         self.0.read_dead_message(queue, message)
     }
@@ -203,21 +212,27 @@ impl XmipStorage for Halts {
         self.0.replay(replay)
     }
 
-    fn read_message(&self, message: MessageId) -> Result<Option<MessageRecord>, PersistError> {
+    fn read_message(
+        &self,
+        message: XmipMessageId,
+    ) -> Result<Option<XmipMessageRecord>, PersistError> {
         self.0.read_message(message)
     }
 
-    fn write_journey(&self, journey: &JourneyRecord) -> Result<(), PersistError> {
+    fn write_journey(&self, journey: &XmipJourneyRecord) -> Result<(), PersistError> {
         self.0.write_journey(journey)
     }
 
-    fn read_journey(&self, journey: JourneyId) -> Result<Option<JourneyRecord>, PersistError> {
+    fn read_journey(
+        &self,
+        journey: XmipJourneyId,
+    ) -> Result<Option<XmipJourneyRecord>, PersistError> {
         self.0.read_journey(journey)
     }
 
     fn claim(
         &self,
-        journey: JourneyId,
+        journey: XmipJourneyId,
         holder: &str,
         token: u128,
         lease: Duration,
@@ -279,8 +294,8 @@ impl XmipStorage for Halts {
     fn read_kept_audit_stream(
         &self,
         id: AuditId,
-        stream: StreamId,
-    ) -> Result<Option<StreamRecord>, PersistError> {
+        stream: XmipStreamId,
+    ) -> Result<Option<XmipStreamRecord>, PersistError> {
         self.0.read_kept_audit_stream(id, stream)
     }
 
@@ -294,7 +309,7 @@ impl XmipStorage for Halts {
     fn read_kept_audit_chunk(
         &self,
         id: AuditId,
-        stream: Option<StreamId>,
+        stream: Option<XmipStreamId>,
         index: u32,
     ) -> Result<Option<Vec<u8>>, PersistError> {
         self.0.read_kept_audit_chunk(id, stream, index)
@@ -313,85 +328,5 @@ impl XmipStorage for Halts {
 
     fn query(&self, query: &Query) -> Result<Vec<u128>, PersistError> {
         self.0.query(query)
-    }
-}
-
-impl AdministrationStorage for Halts {
-    fn write_scope_pause(&self, pause: &ScopePauseRecord) -> Result<(), PersistError> {
-        self.0.write_scope_pause(pause)
-    }
-
-    fn read_scope_pauses(&self, node: &str) -> Result<Vec<ScopePauseRecord>, PersistError> {
-        self.0.read_scope_pauses(node)
-    }
-
-    fn remove_scope_pause(&self, pause: u128) -> Result<(), PersistError> {
-        self.0.remove_scope_pause(pause)
-    }
-
-    fn write_subscription_state(
-        &self,
-        state: &SubscriptionStateRecord,
-    ) -> Result<(), PersistError> {
-        self.0.write_subscription_state(state)
-    }
-
-    fn read_subscription_state(
-        &self,
-        id: u128,
-    ) -> Result<Option<SubscriptionStateRecord>, PersistError> {
-        self.0.read_subscription_state(id)
-    }
-
-    fn write_secret(&self, secret: &persist::storage::SecretRecord) -> Result<(), PersistError> {
-        self.0.write_secret(secret)
-    }
-
-    fn read_secret(
-        &self,
-        name: &xcore::SecretName,
-    ) -> Result<Option<persist::storage::SecretRecord>, PersistError> {
-        self.0.read_secret(name)
-    }
-
-    fn list_secrets(&self) -> Result<Vec<persist::storage::SecretEntry>, PersistError> {
-        self.0.list_secrets()
-    }
-
-    fn write_member(&self, member: &persist::storage::MemberRecord) -> Result<(), PersistError> {
-        self.0.write_member(member)
-    }
-
-    fn read_members(&self) -> Result<Vec<persist::storage::MemberRecord>, PersistError> {
-        self.0.read_members()
-    }
-
-    fn ask_act(&self, act: &ActRecord) -> Result<ActRecord, PersistError> {
-        self.0.ask_act(act)
-    }
-
-    fn decide_act(
-        &self,
-        act: u128,
-        decided: (ActOutcome, &str),
-    ) -> Result<ActRecord, PersistError> {
-        self.0.decide_act(act, decided)
-    }
-
-    fn read_acts(
-        &self,
-        node: &str,
-        page: (u64, u32),
-        open: bool,
-    ) -> Result<Vec<ActRecord>, PersistError> {
-        self.0.read_acts(node, page, open)
-    }
-
-    fn change_debugger(&self, change: &debugger::Change) -> Result<bool, PersistError> {
-        self.0.change_debugger(change)
-    }
-
-    fn read_debugger(&self, read: &debugger::Read) -> Result<debugger::Standing, PersistError> {
-        self.0.read_debugger(read)
     }
 }

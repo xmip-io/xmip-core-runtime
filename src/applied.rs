@@ -27,8 +27,8 @@ use std::sync::Arc;
 
 use action::{Act, ActionKind, ObjectType, Order};
 use action::{BREAKPOINT, DEBUGGER, EVENT_SUBSCRIPTION, HELD, JOURNEY, MESSAGE, SUBSCRIPTION};
-use journey::Journey;
-use xcore::JourneyId;
+use journey::XmipJourney;
+use xcore::XmipJourneyId;
 
 use crate::debugging::{Debugging, PAUSED, surface};
 use crate::pickup::Pickup;
@@ -111,7 +111,7 @@ pub fn apply(order: &Order) -> Applied {
             // One paused at a breakpoint goes on from there, on any node.
             if act == Act::Resume
                 && let Some(pickup) = pickup(node)
-                && let Ok(id) = JourneyId::from_str(target)
+                && let Ok(id) = XmipJourneyId::from_str(target)
             {
                 match pickup.debugging().holds(id.value()) {
                     Ok(true) => {
@@ -211,14 +211,14 @@ fn now(order: &Order, of: &ObjectType) -> Result<Option<String>, String> {
         return Ok(pickup.journeys_of(target)?.map(str::to_string));
     }
     if of.number == JOURNEY.number {
-        let Ok(id) = JourneyId::from_str(target) else {
+        let Ok(id) = XmipJourneyId::from_str(target) else {
             return Ok(None);
         };
         if pickup.debugging().holds(id.value())? {
             return Ok(Some(PAUSED.to_string()));
         }
         return match pickup.storage().read_journey(id) {
-            Ok(Some(record)) => Ok(Journey::from_record(&record.body)
+            Ok(Some(record)) => Ok(XmipJourney::from_record(&record.body)
                 .ok()
                 .map(|journey| journey.state.word().to_string())),
             Ok(None) => Ok(None),

@@ -2,7 +2,7 @@
 //! Payload bytes are read only by configured steps, never by a header.
 
 use contract::media;
-use message::Message;
+use message::XmipMessage;
 use xcore::ScalarValue;
 
 use crate::outcome::Refused;
@@ -14,7 +14,7 @@ fn token(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
-pub(super) fn check(message: &Message) -> Result<(), Refused> {
+pub(super) fn check(message: &XmipMessage) -> Result<(), Refused> {
     if let Some(value) = message.context().get(context::property::PAYLOAD_TYPE) {
         return parse(value);
     }

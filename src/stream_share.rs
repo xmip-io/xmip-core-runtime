@@ -47,7 +47,7 @@ use std::time::Duration;
 use xcore::lock::Locked;
 
 use persist::storage::{ChunkReader, XmipStorage};
-use xcore::{Clock, StreamId};
+use xcore::{Clock, XmipStreamId};
 
 use one_read::{Next, OneRead, leave};
 
@@ -67,17 +67,17 @@ pub const KEPT_PER_READER: usize = crate::budget::STREAM_CHUNKS as usize - 1;
 pub const STREAM_STALL: Duration = Duration::from_millis(100);
 
 /// The Streams this node's departures read now, each read once.
-pub struct StreamShare {
+pub struct XmipStreamShare {
     storage: Arc<dyn XmipStorage>,
     stall: Duration,
     /// What a stall is counted on (ADR-0068, amendment 2026-11-15).
     clock: Arc<dyn Clock>,
-    streams: Mutex<HashMap<StreamId, Weak<Shared>>>,
+    streams: Mutex<HashMap<XmipStreamId, Weak<Shared>>>,
 }
 
-impl std::fmt::Debug for StreamShare {
+impl std::fmt::Debug for XmipStreamShare {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("StreamShare")
+        f.debug_struct("XmipStreamShare")
             .field("stall", &self.stall)
             .finish_non_exhaustive()
     }
@@ -88,14 +88,14 @@ struct Shared {
     storage: Arc<dyn XmipStorage>,
     stall: Duration,
     clock: Arc<dyn Clock>,
-    stream: StreamId,
+    stream: XmipStreamId,
     length: u64,
     reads: Mutex<Vec<Arc<OneRead>>>,
     /// The next departure's own number among them.
     numbered: AtomicU64,
 }
 
-impl StreamShare {
+impl XmipStreamShare {
     /// Reads of Streams kept in the Ledger behind `storage`, a departure
     /// taking nothing for `stall` left behind ([`STREAM_STALL`]), the stall
     /// counted on `clock`, the node's.
@@ -114,7 +114,7 @@ impl StreamShare {
     /// this reader's place, read from Xmip Storage from where it stands
     /// where none does.
     #[must_use]
-    pub fn reader(&self, stream: StreamId, length: u64) -> Lent {
+    pub fn reader(&self, stream: XmipStreamId, length: u64) -> Lent {
         let shared = {
             let mut streams = self.streams.locked();
             streams.retain(|_, shared| shared.strong_count() > 0);
@@ -151,7 +151,7 @@ impl StreamShare {
     /// Each open starts at the first Section, including retries and failover.
     pub(crate) fn sections<'a>(
         &'a self,
-        sections: &'a [message::MessageSection],
+        sections: &'a [message::XmipMessageSection],
     ) -> impl Read + 'a {
         Sections {
             share: self,
@@ -173,8 +173,8 @@ impl StreamShare {
 
 /// Keep at most one Ledger reader, including for repeated or empty Sections.
 struct Sections<'a> {
-    share: &'a StreamShare,
-    remaining: std::slice::Iter<'a, message::MessageSection>,
+    share: &'a XmipStreamShare,
+    remaining: std::slice::Iter<'a, message::XmipMessageSection>,
     current: Option<Lent>,
 }
 
@@ -368,7 +368,7 @@ impl Drop for Lent {
 mod tests {
     use super::*;
     use crate::fixture::{Failing, Operation};
-    use persist::storage::StreamChunk;
+    use persist::storage::XmipStreamChunk;
     use std::sync::mpsc::{self, SyncSender};
     use std::time::Duration;
     use xcore::SystemClock;
@@ -405,13 +405,18 @@ mod tests {
 
     /// A Stream of `chunks` chunks of `size` patterned bytes kept in
     /// `storage` as `stream`: its length.
-    fn kept_stream(storage: &dyn XmipStorage, stream: StreamId, chunks: u32, size: usize) -> u64 {
+    fn kept_stream(
+        storage: &dyn XmipStorage,
+        stream: XmipStreamId,
+        chunks: u32,
+        size: usize,
+    ) -> u64 {
         for index in 0..chunks {
             let bytes = (0..size)
                 .map(|at| u8::try_from((index as usize * size + at) % 251).unwrap_or_default())
                 .collect();
             storage
-                .write_chunk(&StreamChunk {
+                .write_chunk(&XmipStreamChunk {
                     stream,
                     index,
                     bytes,
@@ -437,15 +442,15 @@ mod tests {
     /// `chunks` chunks of `size` bytes, a stall counted on `clock`: the
     /// share, the counter, the length.
     fn counted(
-        stream: StreamId,
+        stream: XmipStreamId,
         (chunks, size): (u32, usize),
         clock: Arc<dyn Clock>,
-    ) -> (StreamShare, Arc<Failing>, u64) {
+    ) -> (XmipStreamShare, Arc<Failing>, u64) {
         let failing = Failing::over(Arc::clone(crate::ledger::in_memory()));
         let length = kept_stream(failing.as_ref(), stream, chunks, size);
         let storage: Arc<dyn XmipStorage> = Arc::clone(&failing) as Arc<dyn XmipStorage>;
         (
-            StreamShare::new(storage, STREAM_STALL, clock),
+            XmipStreamShare::new(storage, STREAM_STALL, clock),
             failing,
             length,
         )
@@ -464,16 +469,16 @@ mod tests {
     #[test]
     fn sections_open_lazily_and_replay_empty_and_repeated_streams() {
         let storage = Arc::clone(crate::ledger::in_memory());
-        let share = StreamShare::new(Arc::clone(&storage), STREAM_STALL, system());
+        let share = XmipStreamShare::new(Arc::clone(&storage), STREAM_STALL, system());
         let section = |id, chunks, size| {
-            let stream = StreamId::new(id);
+            let stream = XmipStreamId::new(id);
             let length = kept_stream(storage.as_ref(), stream, chunks, size);
             let kept = crate::ledger::Kept {
                 stream,
                 length,
                 chunks,
             };
-            message::MessageSection {
+            message::XmipMessageSection {
                 section_id: xcore::SectionId::new(id),
                 name: None,
                 stream: kept.stream(&storage, None),
@@ -500,7 +505,7 @@ mod tests {
 
     #[test]
     fn readers_keeping_up_take_each_chunk_from_one_read() {
-        let stream = StreamId::new(0x5_0001);
+        let stream = XmipStreamId::new(0x5_0001);
         let (share, failing, length) = counted(stream, (6, 1000), system());
         let mut readers: Vec<Lent> = (0..4).map(|_| share.reader(stream, length)).collect();
         assert_eq!(share.reading(), 1, "one Stream read for all four");
@@ -526,7 +531,7 @@ mod tests {
 
     #[test]
     fn a_reader_alone_keeps_only_the_chunk_it_holds() {
-        let stream = StreamId::new(0x5_0004);
+        let stream = XmipStreamId::new(0x5_0004);
         let (share, _, length) = counted(stream, (6, 1000), system());
         let mut alone = share.reader(stream, length);
         alone.read_exact(&mut [0u8; 3000]).expect("three chunks");
@@ -535,7 +540,7 @@ mod tests {
 
     #[test]
     fn a_reader_fallen_behind_reads_only_what_it_missed_and_comes_back() {
-        let stream = StreamId::new(0x5_0002);
+        let stream = XmipStreamId::new(0x5_0002);
         let chunks = 40;
         let (share, failing, length) = counted(stream, (chunks, 500), system());
         let mut ahead = share.reader(stream, length);
@@ -592,7 +597,7 @@ mod tests {
 
     #[test]
     fn readers_fallen_behind_together_share_one_read_of_what_they_missed() {
-        let stream = StreamId::new(0x5_0005);
+        let stream = XmipStreamId::new(0x5_0005);
         let chunks = 40;
         let (share, failing, length) = counted(stream, (chunks, 500), system());
         let mut ahead = share.reader(stream, length);
@@ -636,7 +641,7 @@ mod tests {
 
     #[test]
     fn a_reader_begun_late_and_the_one_ahead_of_it_come_together() {
-        let stream = StreamId::new(0x5_0006);
+        let stream = XmipStreamId::new(0x5_0006);
         let chunks = 40;
         let (share, failing, length) = counted(stream, (chunks, 500), system());
         let mut first = share.reader(stream, length);
@@ -671,7 +676,7 @@ mod tests {
     #[test]
     fn one_behind_still_taking_holds_the_one_ahead_back_and_nothing_is_read_twice() {
         use xcore::latency::spin;
-        let stream = StreamId::new(0x5_0007);
+        let stream = XmipStreamId::new(0x5_0007);
         let chunks = 24;
         let (share, failing, length) = counted(stream, (chunks, 500), system());
         let (mut ahead, mut behind) = (share.reader(stream, length), share.reader(stream, length));
@@ -699,7 +704,7 @@ mod tests {
 
     #[test]
     fn one_that_stops_taking_holds_the_one_ahead_back_until_its_stall_passed_on_the_clock() {
-        let stream = StreamId::new(0x5_0008);
+        let stream = XmipStreamId::new(0x5_0008);
         let (tell, told) = mpsc::sync_channel(2);
         let clock = Arc::new(Told {
             stepped: Stepped::default(),
@@ -758,7 +763,7 @@ mod tests {
 
     #[test]
     fn a_departure_joins_and_takes_what_is_kept_while_another_reads_from_xmip_storage() {
-        let stream = StreamId::new(0x5_0009);
+        let stream = XmipStreamId::new(0x5_0009);
         let (share, failing, length) = counted(stream, (6, 500), system());
         let share = Arc::new(share);
         let (mut ahead, mut behind) = (share.reader(stream, length), share.reader(stream, length));
@@ -789,9 +794,9 @@ mod tests {
     #[test]
     fn a_stream_not_as_kept_is_refused_to_every_reader_of_it() {
         let storage = Arc::clone(crate::ledger::in_memory());
-        let stream = StreamId::new(0x5_0003);
+        let stream = XmipStreamId::new(0x5_0003);
         let length = kept_stream(storage.as_ref(), stream, 2, 100);
-        let share = StreamShare::new(Arc::clone(&storage), STREAM_STALL, system());
+        let share = XmipStreamShare::new(Arc::clone(&storage), STREAM_STALL, system());
         let (mut one, mut two) = (
             share.reader(stream, length + 1),
             share.reader(stream, length + 1),

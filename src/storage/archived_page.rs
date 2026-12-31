@@ -7,7 +7,8 @@ use codec::form::Form;
 use codec::{base64, digest};
 use persist::PersistError;
 use persist::storage::{
-    ArchivedAudit, ArchivedStream, AuditBody, AuditPage, KeptAudit, StreamRecord, chain_digest,
+    ArchivedAudit, AuditBody, AuditPage, KeptAudit, XmipArchivedStream, XmipStreamRecord,
+    chain_digest,
 };
 use serde::{Deserialize, Serialize};
 use xaudit::audit_chain::{Link, Verdict, walk_after};
@@ -36,11 +37,11 @@ struct Record {
     kept: String,
     body: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    streams: Vec<Stream>,
+    streams: Vec<XmipStreamEntry>,
 }
 
 #[derive(Serialize, Deserialize)]
-struct Stream {
+struct XmipStreamEntry {
     id: String,
     length: u64,
     sha256: String,
@@ -78,7 +79,7 @@ fn written(record: &ArchivedAudit) -> Result<Record, PersistError> {
         streams: record
             .streams
             .iter()
-            .map(|stream| Stream {
+            .map(|stream| XmipStreamEntry {
                 id: stream.record.stream.to_string(),
                 length: stream.record.length,
                 sha256: audit_chain::written(&stream.record.digest),
@@ -109,8 +110,8 @@ pub fn read_page(bytes: &[u8]) -> Result<AuditPage, PersistError> {
 
 fn read(record: &Record) -> Result<ArchivedAudit, PersistError> {
     let streams = record.streams.iter().map(|stream| {
-        Ok(ArchivedStream {
-            record: StreamRecord::from_bytes(&base64::decode(&stream.kept)?)?,
+        Ok(XmipArchivedStream {
+            record: XmipStreamRecord::from_bytes(&base64::decode(&stream.kept)?)?,
             bytes: stream.bytes.as_deref().map(base64::decode).transpose()?,
         })
     });
@@ -128,7 +129,7 @@ fn read(record: &Record) -> Result<ArchivedAudit, PersistError> {
 #[must_use]
 pub fn whole_page(page: &AuditPage) -> Verdict {
     let links = page.records.iter().map(|one| {
-        let streams: Vec<StreamRecord> = one.streams.iter().map(|s| s.record).collect();
+        let streams: Vec<XmipStreamRecord> = one.streams.iter().map(|s| s.record).collect();
         let held = digest::sha256(&one.body) == one.kept.facts.body_digest
             && one.streams.iter().all(|stream| {
                 let bytes = stream.bytes.as_deref();

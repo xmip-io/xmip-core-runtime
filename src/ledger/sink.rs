@@ -1,6 +1,6 @@
 //! The push side of Ledger streaming. A full chunk waits until the next
 //! byte or finish, so the final chunk and Stream record always go together.
-use super::{Kept, StreamChunk, StreamDigest, StreamId, StreamRecord, XmipStorage};
+use super::{Kept, XmipStorage, XmipStreamChunk, XmipStreamDigest, XmipStreamId, XmipStreamRecord};
 use crate::encoding::Head;
 use std::io::{self, Write};
 
@@ -8,7 +8,7 @@ pub(crate) struct Sink<'a> {
     storage: &'a dyn XmipStorage,
     private: Option<&'a crate::message_path::Source>,
     kept: Kept,
-    digest: StreamDigest,
+    digest: XmipStreamDigest,
     pending: Vec<u8>,
     chunk: usize,
     remaining: u64,
@@ -21,7 +21,7 @@ pub(crate) struct Sink<'a> {
 impl<'a> Sink<'a> {
     pub(crate) fn new(
         storage: &'a dyn XmipStorage,
-        stream: StreamId,
+        stream: XmipStreamId,
         chunk: usize,
         most: u64,
     ) -> Self {
@@ -33,7 +33,7 @@ impl<'a> Sink<'a> {
                 length: 0,
                 chunks: 0,
             },
-            digest: StreamDigest::default(),
+            digest: XmipStreamDigest::default(),
             pending: Vec::new(),
             chunk: chunk.max(1),
             remaining: most,
@@ -48,7 +48,7 @@ impl<'a> Sink<'a> {
         self
     }
 
-    fn take(&mut self) -> io::Result<StreamChunk> {
+    fn take(&mut self) -> io::Result<XmipStreamChunk> {
         let index = self.kept.chunks;
         self.kept.chunks = index
             .checked_add(1)
@@ -56,7 +56,7 @@ impl<'a> Sink<'a> {
         let bytes = std::mem::take(&mut self.pending);
         self.digest.update(&bytes);
         self.kept.length += bytes.len() as u64;
-        Ok(StreamChunk {
+        Ok(XmipStreamChunk {
             stream: self.kept.stream,
             index,
             bytes,
@@ -71,7 +71,7 @@ impl<'a> Sink<'a> {
             return Err("receive step exceeded its byte ceiling".into());
         }
         let last = self.take().map_err(|why| why.to_string())?;
-        let record = StreamRecord {
+        let record = XmipStreamRecord {
             stream: self.kept.stream,
             length: self.kept.length,
             chunks: self.kept.chunks,
@@ -134,7 +134,7 @@ mod tests {
     fn only_a_finished_stream_has_a_record_even_at_an_exact_chunk_boundary() {
         let storage = crate::ledger::in_memory();
         for length in [0_u8, 1, 7, 8, 9, 64] {
-            let id = StreamId::new(u128::from(length) + 1);
+            let id = XmipStreamId::new(u128::from(length) + 1);
             let mut sink = Sink::new(storage.as_ref(), id, 8, 64);
             let bytes: Vec<_> = (0..length).collect();
             for piece in bytes.chunks(3) {
@@ -158,7 +158,7 @@ mod tests {
     #[test]
     fn a_rejected_output_never_becomes_a_complete_stream() {
         let storage = crate::ledger::in_memory();
-        let id = StreamId::new(700);
+        let id = XmipStreamId::new(700);
         let mut sink = Sink::new(storage.as_ref(), id, 4, 7);
         sink.write_all(b"123456").expect("fits");
         assert!(sink.write_all(b"78").is_err());

@@ -15,7 +15,7 @@ use xcore::lock::Locked;
 
 use configure::{Retry, SendPortGroup};
 use expression::Expression;
-use journey::JourneyState;
+use journey::XmipJourneyState;
 use route::{Subscriber, Subscription};
 use transport::TransportError;
 use xmip_core_runtime::fixture::FarEnd;
@@ -85,10 +85,10 @@ fn a_send_port_group_opens_one_journey_per_port_each_sent_alone() {
             });
             assert_eq!(
                 journey(storage.as_ref(), to_out).state,
-                JourneyState::Completed
+                XmipJourneyState::Completed
             );
             let failed = journey(storage.as_ref(), to_archive);
-            assert_eq!(failed.state, JourneyState::Failed, "alone");
+            assert_eq!(failed.state, XmipJourneyState::Failed, "alone");
             assert_eq!(took(&out_took), ["order 1"]);
             assert_eq!(took(&archive_took), [] as [String; 0]);
             let figures = runtime.send.figures();

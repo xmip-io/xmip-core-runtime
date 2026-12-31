@@ -8,7 +8,7 @@
 //! entry — its receive context, what its gates concluded, its promoted
 //! properties and every Subscription's reason for declining — and Xmip
 //! Storage writes it with the Message in one write ([`crate::ledger::publish`],
-//! `persist::storage::DeadMessage`). The operator's question is *what were
+//! `persist::storage::XmipDeadMessage`). The operator's question is *what were
 //! the promoted properties, and which Subscription nearly matched*, so that
 //! is what is kept; the body is the Message's, in the Ledger beside it.
 //!
@@ -16,8 +16,8 @@
 //! added or fixed ([`crate::pickup::Pickup::replay`]).
 
 use context::IdentityFacts;
-use journey::JourneyMessageRef;
-use persist::storage::{Dead, DeadMessage, Named, dead_message_queue};
+use journey::XmipJourneyMessageRef;
+use persist::storage::{Dead, Named, XmipDeadMessage, dead_message_queue};
 use route::{Promoted, Routing};
 
 /// What the Dead Message Queue keeps of a Message beyond its record, where
@@ -40,12 +40,12 @@ pub(crate) type Received<'a> = (&'a str, &'a str, i128);
 /// asked, and `body`, what a Replay holds beside each Journey it opens.
 pub(crate) fn entry(
     (node, location, received_unix_nanos): Received<'_>,
-    held: JourneyMessageRef,
+    held: XmipJourneyMessageRef,
     routing: &Routing,
     unmatched: &Unmatched<'_>,
     body: Vec<u8>,
-) -> DeadMessage {
-    DeadMessage {
+) -> XmipDeadMessage {
+    XmipDeadMessage {
         queue: dead_message_queue(node),
         message: held.message_id,
         stream: held.stream_id,
@@ -92,7 +92,7 @@ pub fn validation(facts: &IdentityFacts) -> Vec<Named> {
 
 /// An entry as the node publishes it.
 #[must_use]
-pub fn published(dead: &Dead) -> observe::DeadMessage {
+pub fn published(dead: &Dead) -> observe::XmipDeadMessage {
     let pairs = |named: &[Named]| -> Vec<[String; 2]> {
         named
             .iter()
@@ -100,7 +100,7 @@ pub fn published(dead: &Dead) -> observe::DeadMessage {
             .collect()
     };
     let entry = &dead.message;
-    observe::DeadMessage {
+    observe::XmipDeadMessage {
         node: entry.node.clone(),
         message: entry.message.to_string(),
         sequence: dead.sequence,

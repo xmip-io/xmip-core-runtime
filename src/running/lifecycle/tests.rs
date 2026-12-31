@@ -2,12 +2,12 @@ use super::*;
 use crate::fixture::{Failing, Operation};
 use persist::fixture::crowd;
 use persist::storage::{InstanceLife, InstanceRecord, InstanceWrite, LifeState, Turn};
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 fn completed(node: &crowd::Node, cluster: &str, holder: &str, id: u128) {
     crowd::published(node, id..id + 1);
     let claim = node
-        .claim(JourneyId::new(id), holder, id, crowd::LEASE)
+        .claim(XmipJourneyId::new(id), holder, id, crowd::LEASE)
         .expect("claim")
         .expect("taken");
     let definition = crate::sending::queue(cluster, &Subscriber::WorkProcess("Orders".to_string()));

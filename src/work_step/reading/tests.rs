@@ -1,6 +1,6 @@
 use std::assert_matches;
 
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use super::*;
 
@@ -14,7 +14,7 @@ fn woken() -> DueQueue {
 
 fn queued(journey: u128) -> Queued {
     Queued {
-        journey: JourneyId::new(journey),
+        journey: XmipJourneyId::new(journey),
         at: (0, 3),
         since: 0,
         places: Vec::new(),
@@ -35,7 +35,7 @@ fn head_updates_arriving_during_a_round_survive_until_the_next_read() {
         reading.goes_on(),
         "completion during the read wakes the next round"
     );
-    assert_eq!(first.ended[0].0.journey, JourneyId::new(1));
+    assert_eq!(first.ended[0].0.journey, XmipJourneyId::new(1));
     assert_eq!(first.moved, [7]);
     reading.starve();
     assert_eq!(
@@ -46,7 +46,7 @@ fn head_updates_arriving_during_a_round_survive_until_the_next_read() {
     reading.freed();
     let next = reading.reads();
     assert_eq!(next.ended.len(), 1);
-    assert_eq!(next.ended[0].0.journey, JourneyId::new(2));
+    assert_eq!(next.ended[0].0.journey, XmipJourneyId::new(2));
     assert_eq!(next.ended[0].1, TakenUp::Back);
     assert_eq!(next.moved, [8]);
     assert!(!reading.goes_on(), "updates consumed once");
@@ -146,7 +146,7 @@ fn what_is_loose_is_taken_up_again_once_asked_and_one_at_once_where_another_was_
     reading.park(queued(1));
     reading.park(queued(2));
     assert!(!reading.goes_on(), "loose waits to be asked");
-    reading.again_now(JourneyId::new(2));
+    reading.again_now(XmipJourneyId::new(2));
     assert_eq!(reading.reads().again, [queued(2)], "that one at once");
     reading.loosen();
     assert_eq!(reading.reads().again, [queued(1)]);

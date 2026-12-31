@@ -13,12 +13,12 @@ use std::io::Read;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use journey::JourneyState;
-use message::Message;
+use journey::XmipJourneyState;
+use message::XmipMessage;
 use persist::storage::XmipStorage;
 use process::program::Call;
 use xcore::lock::Locked;
-use xcore::{IdGenerator, JourneyId, MessageId};
+use xcore::{IdGenerator, XmipJourneyId, XmipMessageId};
 use xmip_core_runtime::fixture::{Failing, Operation};
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::split::Split;
@@ -49,15 +49,15 @@ impl WorkUnits for Recording {
     fn call(
         &self,
         _: &Call,
-        message: &Message,
+        message: &XmipMessage,
         ids: &dyn IdGenerator,
-    ) -> Result<Vec<Message>, Thrown> {
+    ) -> Result<Vec<XmipMessage>, Thrown> {
         let mut text = String::new();
         let section = &message.sections()[0];
         let mut reader = section.stream.reader().expect("its Stream");
         reader.read_to_string(&mut text).expect("text");
         self.0.locked().push(text);
-        let id = MessageId::new(ids.next_u128());
+        let id = XmipMessageId::new(ids.next_u128());
         Ok(vec![message.assigned(id, message.shared_context())])
     }
 
@@ -97,8 +97,9 @@ fn a_backlog_over_a_few_sequences_drains_claiming_each_message_once_in_its_order
         let heads_before = asked(Operation::ReadHeld) + asked(Operation::ReadHeads);
         let claimed_before = asked(Operation::ReadClaimed);
         let pages_before = asked(Operation::ReadDue);
-        let completed =
-            |id: &JourneyId| journey(beneath.as_ref(), *id).state == JourneyState::Completed;
+        let completed = |id: &XmipJourneyId| {
+            journey(beneath.as_ref(), *id).state == XmipJourneyState::Completed
+        };
         failing.fail(Operation::ReadPlace, u32::MAX);
         turning(works, pickup, || {
             let deadline = Instant::now() + PATIENCE;

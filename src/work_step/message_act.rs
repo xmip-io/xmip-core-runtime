@@ -25,11 +25,11 @@
 use std::str::FromStr;
 
 use action::{Act, JOURNEY};
-use journey::{Journey, JourneyState};
+use journey::{XmipJourney, XmipJourneyState};
 use persist::storage::{Claim, InstanceKey, InstanceRecord, InstanceWrite, Turn, Wait};
 use process::{Handling, Instance, form};
 use xcore::told::told;
-use xcore::{IdGenerator, JourneyId, UuidV7Generator};
+use xcore::{IdGenerator, UuidV7Generator, XmipJourneyId};
 
 use super::WorkStep;
 use super::acts::Made;
@@ -46,13 +46,13 @@ impl WorkStep {
     /// the one its acts are applied by.
     #[must_use]
     pub fn holds(&self, journey: &str) -> bool {
-        let Ok(id) = JourneyId::from_str(journey) else {
+        let Ok(id) = XmipJourneyId::from_str(journey) else {
             return false;
         };
         let Ok(Some(record)) = self.storage.read_journey(id) else {
             return false;
         };
-        Journey::from_record(&record.body).is_ok_and(|kept| {
+        XmipJourney::from_record(&record.body).is_ok_and(|kept| {
             kept.send_port.is_none()
                 && kept
                     .current_work_process
@@ -76,11 +76,11 @@ impl WorkStep {
             clippy::map_err_ignore,
             reason = "the refusal says the text names no Journey, all the parse failure knows"
         )]
-        let id = JourneyId::from_str(journey)
+        let id = XmipJourneyId::from_str(journey)
             .map_err(|_| format!("REFUSED: '{journey}' names no Journey"))?;
         let acting = self.acting();
         let (seen, kept) = acting.kept(act, id)?;
-        if act == Act::Dismiss && kept.state == JourneyState::Dismissed {
+        if act == Act::Dismiss && kept.state == XmipJourneyState::Dismissed {
             return Ok(format!(
                 "The Message of the Journey {id} was dismissed already"
             ));
@@ -131,7 +131,7 @@ impl WorkStep {
     /// The Work Process this node runs that `kept`, the Journey `id`, failed
     /// at: refused, in words, where it has not failed or this node runs no
     /// such Work Process.
-    fn failed_here(&self, id: JourneyId, kept: &Journey) -> Result<&Running, String> {
+    fn failed_here(&self, id: XmipJourneyId, kept: &XmipJourney) -> Result<&Running, String> {
         journey_act::failed(id, kept)?;
         let Some(name) = kept.current_work_process.as_deref() else {
             return Err(format!(
@@ -154,7 +154,7 @@ impl WorkStep {
     fn failed_by(
         &self,
         running: &Running,
-        kept: &Journey,
+        kept: &XmipJourney,
     ) -> Result<(Option<Failed>, Vec<persist::storage::Hold>), String> {
         let id = kept.journey_id().value();
         let Some(held) = kept.messages().last() else {
@@ -180,7 +180,7 @@ impl WorkStep {
         &self,
         running: &Running,
         act: Act,
-        (claim, kept): (&Claim, Journey),
+        (claim, kept): (&Claim, XmipJourney),
         (failed, places): (Option<Failed>, Vec<persist::storage::Hold>),
         said: &str,
     ) -> Result<bool, String> {
@@ -195,7 +195,7 @@ impl WorkStep {
                 .is_some_and(|(_, _, state)| failed_when_due(state, kept.journey_id().value()));
         let mut after = acted(kept, act, said);
         if resume && due {
-            after.state = JourneyState::Waiting;
+            after.state = XmipJourneyState::Waiting;
         }
         let mut hand_on = hand_on(claim, &after, Made::default());
         hand_on.cleared = vec![queue];
@@ -284,7 +284,7 @@ fn failed_when_due(state: &Instance, journey: u128) -> bool {
 }
 
 /// What an act says once written.
-fn said(act: Act, (id, who): (JourneyId, &str), running: &Running, instance: bool) -> String {
+fn said(act: Act, (id, who): (XmipJourneyId, &str), running: &Running, instance: bool) -> String {
     match (act, instance) {
         (Act::Resume, true) => format!(
             "The Message of the Journey {id} resumed by {who}; its turn of the Instance it \

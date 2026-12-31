@@ -19,14 +19,14 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use configure::ConfiguredLocation;
-use journey::JourneyState;
+use journey::XmipJourneyState;
 use node::Stage;
 use observe::work_process_instance::InstanceKind;
 use observe::{WorkProcessInstance, WorkProcessInstances};
 use persist::storage::{Ask, HopRecord, Query, Span, Step};
 use xcore::clock::nanos;
 use xcore::lock::Locked;
-use xcore::{JourneyId, MessageId};
+use xcore::{XmipJourneyId, XmipMessageId};
 
 use super::WorkStep;
 use super::instances::{INSTANCE_PAGE, INSTANCE_WINDOW};
@@ -218,14 +218,18 @@ impl WorkStep {
             (InstanceKind::SendLocation, Some(journey)) => {
                 let state = self
                     .storage
-                    .read_journey(JourneyId::new(journey))
+                    .read_journey(XmipJourneyId::new(journey))
                     .ok()
                     .flatten()
-                    .and_then(|read| JourneyState::worded(&read.facts.state));
+                    .and_then(|read| XmipJourneyState::worded(&read.facts.state));
                 let (state, waits) = sent(state);
-                (JourneyId::new(journey).to_string(), state, waits)
+                (XmipJourneyId::new(journey).to_string(), state, waits)
             }
-            _ => (MessageId::new(record.message).to_string(), "completed", ""),
+            _ => (
+                XmipMessageId::new(record.message).to_string(),
+                "completed",
+                "",
+            ),
         };
         let stopped = matches!(state, "completed" | "failed" | "dismissed").then_some(at);
         WorkProcessInstance {
@@ -243,13 +247,13 @@ impl WorkStep {
 /// What a Journey a Send Location sent is said to be, by its state, and what it
 /// waits for: done, failed or dismissed; waiting for its next try where it
 /// recovers; running while it is sent.
-const fn sent(state: Option<JourneyState>) -> (&'static str, &'static str) {
+const fn sent(state: Option<XmipJourneyState>) -> (&'static str, &'static str) {
     match state {
-        Some(JourneyState::Completed) => ("completed", ""),
-        Some(JourneyState::Failed) => ("failed", ""),
-        Some(JourneyState::Dismissed) => ("dismissed", ""),
-        Some(JourneyState::Recovering) => ("waiting", "time"),
-        Some(JourneyState::Waiting | JourneyState::Suspended) => ("waiting", ""),
-        Some(JourneyState::Active) | None => ("running", ""),
+        Some(XmipJourneyState::Completed) => ("completed", ""),
+        Some(XmipJourneyState::Failed) => ("failed", ""),
+        Some(XmipJourneyState::Dismissed) => ("dismissed", ""),
+        Some(XmipJourneyState::Recovering) => ("waiting", "time"),
+        Some(XmipJourneyState::Waiting | XmipJourneyState::Suspended) => ("waiting", ""),
+        Some(XmipJourneyState::Active) | None => ("running", ""),
     }
 }

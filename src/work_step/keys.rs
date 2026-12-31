@@ -11,11 +11,11 @@
 
 use std::fmt::Write as _;
 
-use journey::Journey;
-use message::Message;
+use journey::XmipJourney;
+use message::XmipMessage;
 use route::{Gathering, Promoted};
 
-pub use configure::correlation::{JourneyValue, KeyWord};
+pub use configure::correlation::{KeyWord, XmipJourneyValue};
 
 /// A Correlation, its keys read once.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,7 +57,7 @@ impl ResolvedSet {
     /// The key part it lacks, in words naming it and the set.
     pub fn text(
         &self,
-        journey: &Journey,
+        journey: &XmipJourney,
         promoted: &Promoted,
         work_process: &str,
     ) -> Result<String, String> {
@@ -116,11 +116,11 @@ pub fn shown(text: &str) -> String {
 }
 
 /// The Journey Context value `value` of `journey`, where it carries one.
-fn journey_value(journey: &Journey, value: JourneyValue) -> Option<String> {
+fn journey_value(journey: &XmipJourney, value: XmipJourneyValue) -> Option<String> {
     match value {
-        JourneyValue::Origin => journey.received().map(|r| r.origin.to_string()),
-        JourneyValue::Subscription => journey.cause().map(|c| c.subscription_id.clone()),
-        JourneyValue::Previous => journey
+        XmipJourneyValue::Origin => journey.received().map(|r| r.origin.to_string()),
+        XmipJourneyValue::Subscription => journey.cause().map(|c| c.subscription_id.clone()),
+        XmipJourneyValue::Previous => journey
             .previous_journey_id()
             .map(|id| id.value().to_string()),
     }
@@ -130,7 +130,7 @@ fn journey_value(journey: &Journey, value: JourneyValue) -> Option<String> {
 ///
 /// # Errors
 /// A route technology refused the Message, in words.
-pub(super) fn promoted(gathering: &Gathering, message: &Message) -> Result<Promoted, String> {
+pub(super) fn promoted(gathering: &Gathering, message: &XmipMessage) -> Result<Promoted, String> {
     gathering.promote(message).map_err(|why| why.to_string())
 }
 
@@ -158,16 +158,16 @@ mod tests {
     #[test]
     fn a_journey_key_reads_what_the_journey_carries() {
         use journey::{ChainCause, ChainLimit, Received};
-        use xcore::JourneyId;
-        let first = Journey::new(JourneyId::new(7)).received_as(Received {
+        use xcore::XmipJourneyId;
+        let first = XmipJourney::new(XmipJourneyId::new(7)).received_as(Received {
             location: "In".into(),
             port: "Orders".into(),
             origin: 42,
             sequences: Vec::new(),
             skips: false,
         });
-        let next = Journey::following(
-            JourneyId::new(8),
+        let next = XmipJourney::following(
+            XmipJourneyId::new(8),
             &first,
             ChainCause::subscription("billing"),
             ChainLimit::DEFAULT,

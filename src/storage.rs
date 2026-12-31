@@ -791,10 +791,10 @@ mod tests {
         assert_eq!(mixed.serving().expect("grant listener").to_string(), at);
         let (reader, path) = reaching_node(&directory, (2, "sending"), &[at], None);
         let claims = opened(&reader, &path);
-        let record = persist::storage::JourneyRecord {
-            journey: xcore::JourneyId::new(7),
+        let record = persist::storage::XmipJourneyRecord {
+            journey: xcore::XmipJourneyId::new(7),
             body: b"only on application storage".to_vec(),
-            facts: persist::storage::JourneyFacts::default(),
+            facts: persist::storage::XmipJourneyFacts::default(),
         };
         mixed.storage().write_journey(&record).expect("application");
         assert!(
@@ -852,10 +852,10 @@ mod tests {
         );
         assert!(second.said().contains("a standby"), "{}", second.said());
 
-        let journey = persist::storage::JourneyRecord {
-            journey: xcore::JourneyId::new(7),
+        let journey = persist::storage::XmipJourneyRecord {
+            journey: xcore::XmipJourneyId::new(7),
             body: b"over the wire".to_vec(),
-            facts: persist::storage::JourneyFacts::default(),
+            facts: persist::storage::XmipJourneyFacts::default(),
         };
         reaching.storage().write_journey(&journey).expect("written");
         let node = configure::fixture::test_cluster().node_scope(2);
@@ -957,10 +957,10 @@ mod tests {
         // 2026-11-15) and handed all its primary holds: a Journey written
         // from now is handed on as a write, never inside the copy's pages.
         let whole = until(&|copied| copied.behind == 0);
-        let journey = persist::storage::JourneyRecord {
-            journey: xcore::JourneyId::new(8),
+        let journey = persist::storage::XmipJourneyRecord {
+            journey: xcore::XmipJourneyId::new(8),
             body: b"copied on".to_vec(),
-            facts: persist::storage::JourneyFacts::default(),
+            facts: persist::storage::XmipJourneyFacts::default(),
         };
         reaching.storage().write_journey(&journey).expect("written");
         let copied = until(&|copied| copied.writes > whole[0].writes && copied.behind == 0);

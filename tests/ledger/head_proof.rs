@@ -18,7 +18,7 @@ use super::claim_ahead::hooked;
 use super::receive_cycle::{Sender, node, on_working_node};
 use super::sending::{PATIENCE, onward, order, sent_elsewhere};
 
-fn ordered(storage: &Arc<dyn XmipStorage>) -> ([journey::Journey; 2], u128) {
+fn ordered(storage: &Arc<dyn XmipStorage>) -> ([journey::XmipJourney; 2], u128) {
     let receiving = Sender {
         sends: Sends::default(),
         tuning: Tuning::default(),

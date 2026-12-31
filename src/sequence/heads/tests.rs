@@ -3,11 +3,11 @@ use std::time::Duration;
 
 use persist::fixture::Memory;
 use persist::storage::{
-    AuditEntry, AuditFacts, Embedded, HandOn, Hold, JourneyFacts, JourneyRecord, MessageFacts,
-    MessageRecord, Publication, Watched,
+    AuditEntry, AuditFacts, Embedded, HandOn, Hold, Publication, Watched, XmipJourneyFacts,
+    XmipJourneyRecord, XmipMessageFacts, XmipMessageRecord,
 };
 use secret::KekName;
-use xcore::{AuditId, MessageId};
+use xcore::{AuditId, XmipMessageId};
 
 use super::*;
 use crate::fixture::{Failing, Operation};
@@ -32,18 +32,18 @@ fn counted() -> Arc<Failing> {
 
 /// The Stream of origin `holder` holding the next place in [`SEQUENCE`].
 fn placed(storage: &dyn XmipStorage, holder: u128) {
-    let journey = JourneyId::new(holder);
+    let journey = XmipJourneyId::new(holder);
     storage
         .publish(Publication {
-            message: MessageRecord {
-                message: MessageId::new(holder),
+            message: XmipMessageRecord {
+                message: XmipMessageId::new(holder),
                 body: Vec::new(),
-                facts: MessageFacts::default(),
+                facts: XmipMessageFacts::default(),
             },
-            journeys: vec![JourneyRecord {
+            journeys: vec![XmipJourneyRecord {
                 journey,
                 body: Vec::new(),
-                facts: JourneyFacts::default(),
+                facts: XmipJourneyFacts::default(),
             }],
             held: vec![Hold {
                 queue: SEQUENCE,
@@ -66,7 +66,7 @@ fn placed(storage: &dyn XmipStorage, holder: u128) {
 
 /// The place `holder` holds in [`SEQUENCE`] let go of: its head moves on.
 fn let_go(storage: &dyn XmipStorage, holder: u128) {
-    let journey = JourneyId::new(holder);
+    let journey = XmipJourneyId::new(holder);
     let node = configure::fixture::test_cluster().node_scope(0);
     let claim = storage
         .claim(journey, &node, holder, Duration::from_secs(30))
@@ -74,10 +74,10 @@ fn let_go(storage: &dyn XmipStorage, holder: u128) {
         .expect("claimed");
     let hand_on = HandOn {
         claim,
-        result: JourneyRecord {
+        result: XmipJourneyRecord {
             journey,
             body: Vec::new(),
-            facts: JourneyFacts::default(),
+            facts: XmipJourneyFacts::default(),
         },
         messages: Vec::new(),
         next: Vec::new(),
@@ -98,7 +98,7 @@ fn let_go(storage: &dyn XmipStorage, holder: u128) {
 /// Stream of origin `holder`.
 fn queued(journey: u128, place: u64, holder: u128) -> Queued {
     Queued {
-        journey: JourneyId::new(journey),
+        journey: XmipJourneyId::new(journey),
         at: (0, place),
         since: 0,
         places: vec![(SEQUENCE, holder)],
@@ -339,7 +339,7 @@ fn a_message_holding_no_place_goes_and_is_not_kept() {
     let storage = counted();
     let mut heads = Heads::default();
     let free = Queued {
-        journey: JourneyId::new(1),
+        journey: XmipJourneyId::new(1),
         at: (0, 0),
         since: 0,
         places: Vec::new(),

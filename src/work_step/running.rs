@@ -5,8 +5,8 @@
 use std::fmt;
 use std::sync::Arc;
 
-use journey::Journey;
-use message::Message;
+use journey::XmipJourney;
+use message::XmipMessage;
 use persist::storage::{InstanceRecord, XmipStorage, named};
 use process::Flow;
 use process::program::Call;
@@ -28,9 +28,9 @@ pub trait WorkUnits: Send + Sync {
     fn call(
         &self,
         call: &Call,
-        message: &Message,
+        message: &XmipMessage,
         ids: &dyn IdGenerator,
-    ) -> Result<Vec<Message>, Thrown>;
+    ) -> Result<Vec<XmipMessage>, Thrown>;
 
     /// The splitting unit `call` names, ready for one Message: a Debatch
     /// feeds it through [`crate::split`], the implementation the receive
@@ -63,9 +63,9 @@ impl WorkUnits for StandardUnits {
     fn call(
         &self,
         call: &Call,
-        message: &Message,
+        message: &XmipMessage,
         ids: &dyn IdGenerator,
-    ) -> Result<Vec<Message>, Thrown> {
+    ) -> Result<Vec<XmipMessage>, Thrown> {
         NoUnits.call(call, message, ids)
     }
 
@@ -115,7 +115,12 @@ impl NoUnits {
 }
 
 impl WorkUnits for NoUnits {
-    fn call(&self, call: &Call, _: &Message, _: &dyn IdGenerator) -> Result<Vec<Message>, Thrown> {
+    fn call(
+        &self,
+        call: &Call,
+        _: &XmipMessage,
+        _: &dyn IdGenerator,
+    ) -> Result<Vec<XmipMessage>, Thrown> {
         Err(Self::none(call))
     }
 
@@ -213,8 +218,8 @@ impl Running {
     /// A route technology refused the Message, in words.
     pub(crate) fn keys(
         &self,
-        journey: &Journey,
-        message: &Message,
+        journey: &XmipJourney,
+        message: &XmipMessage,
     ) -> Result<Vec<(u32, String)>, String> {
         let promoted = promoted(&self.gathering, message)?;
         let mut keys = Vec::new();

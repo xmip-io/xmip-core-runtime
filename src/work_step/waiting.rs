@@ -110,7 +110,7 @@ mod tests {
     fn a_turn_does_not_defer_a_wait_on_itself_when_the_actual_head_is_remote() {
         let mut local = Local::default();
         let queued = Queued {
-            journey: xcore::JourneyId::new(1),
+            journey: xcore::XmipJourneyId::new(1),
             at: (0, 0),
             since: 0,
             places: vec![(7, 1)],

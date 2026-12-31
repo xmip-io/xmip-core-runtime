@@ -14,7 +14,7 @@ use std::time::Duration;
 use configure::{Retry, SendPortGroup};
 use persist::storage::XmipStorage;
 use route::Subscriber;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xmip_core_runtime::departure::Progress;
 use xmip_core_runtime::fixture::{FarEnd, Operation};
 use xmip_core_runtime::ledger::CHUNK;
@@ -56,7 +56,7 @@ fn bad_and_out(bad: FarEnd, out_end: FarEnd) -> super::receive_cycle::Sender {
 
 /// Whether another node could take a claim on `id` now — given back at
 /// once where it could.
-fn free(storage: &dyn XmipStorage, id: JourneyId) -> bool {
+fn free(storage: &dyn XmipStorage, id: XmipJourneyId) -> bool {
     let other = configure::fixture::test_cluster().node_scope(1);
     let taken = storage
         .claim(id, &other, id.value() ^ 0x0bad, Duration::from_secs(30))
@@ -81,12 +81,12 @@ fn a_far_end_that_always_fails_holds_no_place_a_healthy_port_needs() {
                 let carried: Vec<_> = (1..=count)
                     .map(|n| carry(runtime, pickup, gate, order(n)).journeys)
                     .collect();
-                let to = |port: &str| -> Vec<JourneyId> {
-                    let led = |j: &&journey::Journey| j.send_port.as_deref() == Some(port);
+                let to = |port: &str| -> Vec<XmipJourneyId> {
+                    let led = |j: &&journey::XmipJourney| j.send_port.as_deref() == Some(port);
                     carried
                         .iter()
                         .flat_map(|journeys| journeys.iter().filter(led))
-                        .map(journey::Journey::journey_id)
+                        .map(journey::XmipJourney::journey_id)
                         .collect()
                 };
                 let (waiting, sent) = (to("Bad"), to("Out"));

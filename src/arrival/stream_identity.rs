@@ -8,7 +8,7 @@ use context::IdentityFacts;
 use identity::authenticate::authenticate;
 use identity::authorize::{Action, Attempt, authorize};
 use identity::identify::{Presented, identify_stream};
-use stream::Stream;
+use stream::XmipStream;
 use xcore::Layer;
 
 /// The three gates again, over the content of the Xmip Stream this time, once
@@ -22,7 +22,7 @@ pub(super) fn settle_stream_identity(
     runtime: &Runtime<'_>,
     gate: &ReceiveGate,
     transport_facts: IdentityFacts,
-    stream: &Stream,
+    stream: &XmipStream,
     now: i128,
 ) -> Result<IdentityFacts, Refused> {
     let claims = identify_stream(runtime.stream_identifiers, stream)

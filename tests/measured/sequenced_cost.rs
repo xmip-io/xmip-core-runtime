@@ -13,7 +13,7 @@
 use std::time::{Duration, Instant};
 
 use configure::OnFailure;
-use journey::Journey;
+use journey::XmipJourney;
 use xcore::latency::spread;
 use xmip_core_runtime::fixture::FarEnd;
 use xmip_core_runtime::ledger::CHUNK;
@@ -24,7 +24,7 @@ use super::receive_cycle::{node, on_node};
 use super::sending::{in_order, memory, onward, order, out, sender};
 
 /// Every place `journey` holds, checked as a hop checks them.
-fn checked(storage: &dyn persist::storage::XmipStorage, journey: &Journey) -> bool {
+fn checked(storage: &dyn persist::storage::XmipStorage, journey: &XmipJourney) -> bool {
     let member = journey.journey_id().value();
     stream_heads(storage, journey).expect("asked")
         && journey
@@ -43,7 +43,7 @@ fn a_hops_check_of_its_sequences_costs_far_under_a_millisecond() {
         (CHUNK, &onward()),
         sending,
         |runtime, pickup, gate| {
-            let journeys: Vec<Journey> = (0..200)
+            let journeys: Vec<XmipJourney> = (0..200)
                 .map(|number| {
                     let carried = carry(runtime, pickup, gate, order(number));
                     assert_eq!(carried.cycle(), ReceiveCycle::Completed);

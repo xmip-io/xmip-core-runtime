@@ -20,7 +20,7 @@
 
 use std::sync::Arc;
 
-use journey::JourneyState;
+use journey::XmipJourneyState;
 use persist::storage::XmipStorage;
 use xmip_core_runtime::fixture::{Failing, Operation};
 use xmip_core_runtime::ledger::CHUNK;
@@ -38,7 +38,7 @@ fn panicking_calls() -> Running {
 }
 
 /// Whether the Journey `id` is as the Ledger keeps it `state` now.
-fn is(storage: &dyn XmipStorage, id: xcore::JourneyId, state: JourneyState) -> bool {
+fn is(storage: &dyn XmipStorage, id: xcore::XmipJourneyId, state: XmipJourneyState) -> bool {
     journey(storage, id).state == state
 }
 
@@ -59,7 +59,7 @@ fn a_dependent_read_that_panics_after_the_batched_claim_writes_the_journey_faile
             panic!("{turned:?}");
         };
         assert!(why.contains("a dependent read"), "{why}");
-        assert!(is(storage.as_ref(), id, JourneyState::Failed));
+        assert!(is(storage.as_ref(), id, XmipJourneyState::Failed));
         assert!(
             free(storage.as_ref(), id),
             "the successful claim was settled"
@@ -79,7 +79,7 @@ fn a_turn_whose_unit_panics_is_written_failed_with_what_it_said() {
             panic!("{turned:?}");
         };
         assert!(why.contains("panicked: a unit that panics"), "{why}");
-        assert!(is(storage.as_ref(), id, JourneyState::Failed));
+        assert!(is(storage.as_ref(), id, XmipJourneyState::Failed));
         let queue = works.work.running()[0].queue;
         let failed = storage.read_failed(queue, 0, 10).expect("read").failed;
         assert_eq!(failed.len(), 1, "kept in its queue's failed index");
@@ -110,13 +110,13 @@ fn a_turn_that_panics_leaves_unrelated_work_going_on_without_a_restart() {
             let on = (works, pickup);
             let calls = carried_to(on, gate, "Calls", "A");
             let absorbed = carried_to(on, gate, "Absorb", "B");
-            let failed = || is(storage.as_ref(), calls, JourneyState::Failed);
+            let failed = || is(storage.as_ref(), calls, XmipJourneyState::Failed);
             until(failed, "the turn that panicked written Failed");
-            let completed = || is(storage.as_ref(), absorbed, JourneyState::Completed);
+            let completed = || is(storage.as_ref(), absorbed, XmipJourneyState::Completed);
             until(completed, "the other Work Process's turn taken");
             // Its own Work Process's work is still taken: nothing is held.
             let again = carried_to(on, gate, "Calls", "C");
-            let failed = || is(storage.as_ref(), again, JourneyState::Failed);
+            let failed = || is(storage.as_ref(), again, XmipJourneyState::Failed);
             until(failed, "its next turn taken, and written Failed");
             until(|| works.work.held() == 0, "every place given back");
             assert_eq!(works.work.unwound(), 0, "each caught under its claim");
@@ -138,7 +138,7 @@ fn a_sequenced_turn_whose_flow_panics_keeps_the_dispatching_going() {
         turning(works, pickup, || {
             let on = (works, pickup);
             let calls = carried_to(on, gate, "Calls", "A");
-            let failed = || is(storage.as_ref(), calls, JourneyState::Failed);
+            let failed = || is(storage.as_ref(), calls, XmipJourneyState::Failed);
             until(failed, "the turn that panicked written Failed");
             let queue = works.work.running()[0].queue;
             let kept = storage.read_failed(queue, 0, 10).expect("read").failed;
@@ -146,7 +146,7 @@ fn a_sequenced_turn_whose_flow_panics_keeps_the_dispatching_going() {
             assert!(reason.contains("panicked: a flow that panics"), "{reason}");
             // The dispatching still goes on: another Work Process's turn.
             let absorbed = carried_to(on, gate, "Absorb", "B");
-            let completed = || is(storage.as_ref(), absorbed, JourneyState::Completed);
+            let completed = || is(storage.as_ref(), absorbed, XmipJourneyState::Completed);
             until(completed, "a turn taken after it");
             until(|| works.work.held() == 0, "every place given back");
         });
@@ -174,7 +174,7 @@ fn a_claim_that_panics_is_let_go_of_and_taken_up_again(in_order: bool) {
         turning(works, pickup, || {
             let id = carried_to((works, pickup), gate, "Absorb", "A");
             until(|| works.work.unwound() == 1, "its turn unwound");
-            let completed = || is(storage.as_ref(), id, JourneyState::Completed);
+            let completed = || is(storage.as_ref(), id, XmipJourneyState::Completed);
             until(completed, "taken up again");
             until(|| works.work.held() == 0, "its place given back");
             assert_eq!(works.work.unwound(), 1, "once");

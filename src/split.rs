@@ -10,7 +10,7 @@
 //! written into the Ledger as a Stream of its own as soon as it is complete
 //! — memory stays bounded by a record — and made a Message only once every
 //! record is split ([`parts`]): the next generation of the Message split
-//! (`message::Message::debatched`), carrying its context and the values that
+//! (`message::XmipMessage::debatched`), carrying its context and the values that
 //! keep the records together ([`DEBATCH_MESSAGE`], [`DEBATCH_POSITION`], [`DEBATCH_COUNT`]; the owner,
 //! 2026-10-27, on Spring Integration's `correlationId`, `sequenceNumber` and
 //! `sequenceSize`, with no flag for the last), so a Work Process can take
@@ -29,9 +29,9 @@ use std::sync::Arc;
 
 use codec::encoding::Encoding;
 use context::property::{DEBATCH_COUNT, DEBATCH_MESSAGE, DEBATCH_POSITION};
-use message::{Message, MessageSection};
+use message::{XmipMessage, XmipMessageSection};
 use persist::storage::XmipStorage;
-use xcore::{IdGenerator, MessageId, Outcomes, ScalarValue, SectionId, StreamId};
+use xcore::{IdGenerator, Outcomes, ScalarValue, SectionId, XmipMessageId, XmipStreamId};
 
 /// The stage a debatch reports its failures as.
 pub const STAGE: &str = "debatch";
@@ -97,7 +97,7 @@ pub struct Splitting<'a> {
     chunk: usize,
     split: &'a mut dyn Split,
     records: Vec<Record>,
-    written: Vec<MessageSection>,
+    written: Vec<XmipMessageSection>,
     failures: Outcomes,
     /// The unit splitting, as a failure names it.
     artifact: Option<String>,
@@ -151,7 +151,7 @@ impl<'a> Splitting<'a> {
     ///
     /// # Errors
     /// As [`Splitting::feed`].
-    pub fn end(mut self) -> Result<Result<Vec<MessageSection>, Outcomes>, String> {
+    pub fn end(mut self) -> Result<Result<Vec<XmipMessageSection>, Outcomes>, String> {
         self.split.end(&mut self.records);
         self.write()?;
         if self.failures.is_empty() {
@@ -197,10 +197,10 @@ impl<'a> Splitting<'a> {
     }
 
     /// `bytes` as a Stream in the Ledger, and the Section over it.
-    fn section(&self, mut bytes: &[u8]) -> Result<MessageSection, String> {
-        let stream = StreamId::new(self.ids.next_u128());
+    fn section(&self, mut bytes: &[u8]) -> Result<XmipMessageSection, String> {
+        let stream = XmipStreamId::new(self.ids.next_u128());
         let kept = write_stream(self.storage.as_ref(), stream, &mut bytes, self.chunk)?;
-        Ok(MessageSection {
+        Ok(XmipMessageSection {
             section_id: SectionId::new(self.ids.next_u128()),
             name: None,
             stream: kept.stream(self.storage, None),
@@ -217,10 +217,10 @@ impl<'a> Splitting<'a> {
 /// # Errors
 /// The failures: how many records, how many failed, and each.
 pub fn parts(
-    from: &Message,
-    split: Result<Vec<MessageSection>, Outcomes>,
+    from: &XmipMessage,
+    split: Result<Vec<XmipMessageSection>, Outcomes>,
     ids: &dyn IdGenerator,
-) -> Result<Vec<Message>, Outcomes> {
+) -> Result<Vec<XmipMessage>, Outcomes> {
     let sections = split?;
     let count = i64::try_from(sections.len()).unwrap_or(i64::MAX);
     Ok(sections
@@ -231,12 +231,12 @@ pub fn parts(
 }
 
 pub(crate) fn part(
-    from: &Message,
-    mut section: MessageSection,
+    from: &XmipMessage,
+    mut section: XmipMessageSection,
     ids: &dyn IdGenerator,
     position: i64,
     count: i64,
-) -> Message {
+) -> XmipMessage {
     let context = from.context().following([
         (
             DEBATCH_MESSAGE,
@@ -251,7 +251,7 @@ pub(crate) fn part(
         .iter()
         .any(|one| one.stream.encoding().is_some());
     section.stream = section.stream.written_in(text.then_some(Encoding::UTF_8));
-    from.debatched(MessageId::new(ids.next_u128()), vec![section], context)
+    from.debatched(XmipMessageId::new(ids.next_u128()), vec![section], context)
 }
 
 /// `from` split by `split` whole, its Sections' bytes fed in their order a
@@ -264,9 +264,9 @@ pub(crate) fn part(
 /// not take.
 pub fn whole<'a>(
     (storage, ids, chunk): (&'a Arc<dyn XmipStorage>, &'a dyn IdGenerator, usize),
-    from: &Message,
+    from: &XmipMessage,
     split: (&'a mut dyn Split, Option<String>),
-) -> Result<Result<Vec<Message>, Outcomes>, String> {
+) -> Result<Result<Vec<XmipMessage>, Outcomes>, String> {
     let mut splitting = Splitting::new((storage, ids, chunk), split);
     let mut buffer = vec![0; chunk.max(1)];
     for section in from.sections() {

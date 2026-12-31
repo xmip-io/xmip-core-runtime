@@ -171,7 +171,7 @@ impl Reading {
 
     /// The loose Message of `journey` taken up again in the next round:
     /// another turn was written while it was held.
-    pub(super) fn again_now(&mut self, journey: xcore::JourneyId) {
+    pub(super) fn again_now(&mut self, journey: xcore::XmipJourneyId) {
         if let Some(at) = self.loose.iter().position(|one| one.journey == journey) {
             let one = self.loose.swap_remove(at);
             self.ready.push(one);

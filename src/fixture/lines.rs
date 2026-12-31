@@ -1,7 +1,7 @@
 //! A splitting unit's stand-in: a record a line, split as its bytes arrive,
 //! and the Work Process units that carry it (`crate::split`).
 
-use message::Message;
+use message::XmipMessage;
 use process::program::Call;
 use xcore::IdGenerator;
 
@@ -60,7 +60,12 @@ impl LinesUnits {
 }
 
 impl WorkUnits for LinesUnits {
-    fn call(&self, call: &Call, _: &Message, _: &dyn IdGenerator) -> Result<Vec<Message>, Thrown> {
+    fn call(
+        &self,
+        call: &Call,
+        _: &XmipMessage,
+        _: &dyn IdGenerator,
+    ) -> Result<Vec<XmipMessage>, Thrown> {
         Err(Self::none(call))
     }
 

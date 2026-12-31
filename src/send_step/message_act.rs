@@ -29,11 +29,11 @@
 use std::str::FromStr;
 
 use action::{Act, JOURNEY};
-use journey::{Journey, JourneyState};
+use journey::{XmipJourney, XmipJourneyState};
 use persist::storage::{HandOn, Hold};
 use route::Subscriber;
 use xcore::told::told;
-use xcore::{IdGenerator, JourneyId, UuidV7Generator};
+use xcore::{IdGenerator, UuidV7Generator, XmipJourneyId};
 
 use super::SendStep;
 use crate::journey_act::{Acting, acted, claimed_by_another, dismissed, failed};
@@ -54,11 +54,11 @@ impl SendStep {
             clippy::map_err_ignore,
             reason = "the refusal says the text names no Journey, all the parse failure knows"
         )]
-        let id = JourneyId::from_str(journey)
+        let id = XmipJourneyId::from_str(journey)
             .map_err(|_| format!("REFUSED: '{journey}' names no Journey"))?;
         let acting = self.acting();
         let (seen, kept) = acting.kept(act, id)?;
-        if act == Act::Dismiss && kept.state == JourneyState::Dismissed {
+        if act == Act::Dismiss && kept.state == XmipJourneyState::Dismissed {
             return Ok(format!(
                 "The Message of the Journey {id} was dismissed already"
             ));
@@ -155,7 +155,7 @@ impl SendStep {
     /// The Send Port the Message of `kept` waits in, and whether a Message
     /// of it that failed blocks its sequence: refused, in words, where `kept` has not
     /// failed or this node does not send its Port.
-    fn taken_by(&self, id: JourneyId, kept: &Journey) -> Result<(String, bool), String> {
+    fn taken_by(&self, id: XmipJourneyId, kept: &XmipJourney) -> Result<(String, bool), String> {
         failed(id, kept)?;
         let Some(port) = kept.send_port.clone() else {
             return Err(format!(
@@ -174,7 +174,7 @@ impl SendStep {
     /// An operator's act on `journey`, of `port` and its queue `queue`,
     /// written: it is read again at its place, and the Port's window on its
     /// failed Messages read again, without it.
-    fn acted_on(&self, journey: JourneyId, (port, queue): (&str, u128)) {
+    fn acted_on(&self, journey: XmipJourneyId, (port, queue): (&str, u128)) {
         if let Some(passed) = self.lock().passed.get_mut(&queue) {
             passed.retain(|(passed, _)| *passed != journey);
         }
@@ -207,7 +207,7 @@ impl Skipping {
 }
 
 impl SendStep {
-    fn rejoin(&self, port: &str, journey: &Journey) -> Result<Vec<Hold>, String> {
+    fn rejoin(&self, port: &str, journey: &XmipJourney) -> Result<Vec<Hold>, String> {
         let changed = || format!("the skipped sequences of Send Port {port} have changed");
         let set = self
             .lock()

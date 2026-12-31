@@ -7,7 +7,7 @@
 //! four, one after another, 0.9 ms in the System Tests).
 
 use context::IdentityFacts;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xcore::clock::{between, nanos};
 
 use super::found::{Found, found};
@@ -41,7 +41,7 @@ pub(crate) enum Under {
 pub(crate) fn under_claim(
     runtime: &Runtime<'_>,
     queue: u128,
-    (id, at): (JourneyId, u64),
+    (id, at): (XmipJourneyId, u64),
     (clock, steps): (&dyn xcore::Clock, &mut Steps),
 ) -> Under {
     let asked = clock.monotonic_nanos();
@@ -59,7 +59,7 @@ pub(crate) fn under_claim(
 /// Decode the same current records when a batched request already read them.
 pub(crate) fn under_read(
     runtime: &Runtime<'_>,
-    (id, at): (JourneyId, u64),
+    (id, at): (XmipJourneyId, u64),
     asked: i128,
     claimed: Result<persist::storage::Claimed, String>,
     steps: &mut Steps,

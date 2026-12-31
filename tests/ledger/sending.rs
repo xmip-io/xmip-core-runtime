@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use configure::{DesignedSendPort, OnFailure, SendPortGroup};
-use journey::{Journey, JourneyEntry, JourneyState};
+use journey::{XmipJourney, XmipJourneyEntry, XmipJourneyState};
 use persist::EncryptedStore;
 use persist::fixture::Memory;
 use persist::storage::{Embedded, HandOn, XmipStorage};
@@ -19,7 +19,7 @@ use secret::{Held, KekName};
 use transport::TransportError;
 use xcore::lock::Locked;
 use xcore::wake::Watched;
-use xcore::{Clock, ExecutionId, JourneyId, MessageId};
+use xcore::{Clock, ExecutionId, XmipJourneyId, XmipMessageId};
 use xmip_core_runtime::fixture::{Answer, Failing, FarEnd};
 use xmip_core_runtime::message_path::Runtime;
 use xmip_core_runtime::send_step::{Departure, Ended, dispatch};
@@ -95,21 +95,21 @@ pub(crate) fn interleaving() -> (Arc<Failing>, Arc<dyn XmipStorage>) {
 
 /// Another node's send of the Message of the Journey `id`, written to `storage` through
 /// its own claim: Completed, and out of `queue`.
-pub(crate) fn sent_elsewhere(storage: &dyn XmipStorage, queue: u128, id: JourneyId) {
+pub(crate) fn sent_elsewhere(storage: &dyn XmipStorage, queue: u128, id: XmipJourneyId) {
     let other = configure::fixture::test_cluster().node_scope(1);
     let claim = storage
         .claim(id, &other, id.value() ^ 0x5eed, PATIENCE)
         .expect("asked")
         .expect("free");
     let sent = journey(storage, id).append(
-        JourneyEntry {
+        XmipJourneyEntry {
             execution_id: ExecutionId::new(1),
-            message_id: MessageId::new(0),
+            message_id: XmipMessageId::new(0),
             action: "send".to_string(),
             outcome: format!("sent by {other}"),
             timestamp_unix_nanos: 1,
         },
-        JourneyState::Completed,
+        XmipJourneyState::Completed,
     );
     let hand_on = HandOn {
         claim,
@@ -260,7 +260,7 @@ pub(crate) fn senders(
 
 /// How each pass of a send ended, by Journey, in the order they ended.
 #[derive(Default)]
-pub(crate) struct Told(Mutex<Vec<(JourneyId, &'static str)>>);
+pub(crate) struct Told(Mutex<Vec<(XmipJourneyId, &'static str)>>);
 
 impl Told {
     fn tell(&self, departure: &Departure, ended: &Ended) {
@@ -277,12 +277,12 @@ impl Told {
         self.0.locked().push((id, said));
     }
 
-    fn has(&self, id: JourneyId, said: &'static str) -> bool {
+    fn has(&self, id: XmipJourneyId, said: &'static str) -> bool {
         self.0.locked().contains(&(id, said))
     }
 
     /// Wait, bounded, until `id`'s send ended as `said`.
-    pub(crate) fn wait_for(&self, id: JourneyId, said: &'static str) {
+    pub(crate) fn wait_for(&self, id: XmipJourneyId, said: &'static str) {
         until(|| self.has(id, said), &format!("{id} {said}"));
     }
 }
@@ -304,7 +304,7 @@ impl Gate {
 
 /// Whether another node could take a claim on `id` now — given back at
 /// once where it could.
-pub(crate) fn free(storage: &dyn XmipStorage, id: JourneyId) -> bool {
+pub(crate) fn free(storage: &dyn XmipStorage, id: XmipJourneyId) -> bool {
     let other = configure::fixture::test_cluster().node_scope(1);
     let taken = storage
         .claim(id, &other, id.value() ^ 0xf1ee, Duration::from_secs(30))
@@ -341,21 +341,21 @@ pub(crate) fn dispatching<T>(runtime: &Runtime<'_>, run: impl FnOnce(&Told) -> T
 }
 
 /// The Journey `id` as the Ledger keeps it.
-pub(crate) fn journey(storage: &dyn XmipStorage, id: JourneyId) -> Journey {
+pub(crate) fn journey(storage: &dyn XmipStorage, id: XmipJourneyId) -> XmipJourney {
     let record = storage
         .read_journey(id)
         .expect("read")
         .expect("in the Ledger");
-    Journey::from_record(&record.body).expect("a Journey")
+    XmipJourney::from_record(&record.body).expect("a Journey")
 }
 
 /// The Messages waiting in `Out`'s queue, oldest first.
-pub(crate) fn waiting(runtime: &Runtime<'_>) -> Vec<JourneyId> {
+pub(crate) fn waiting(runtime: &Runtime<'_>) -> Vec<XmipJourneyId> {
     waiting_in(runtime, "Out")
 }
 
 /// The Messages waiting in the queue of the Send Port `port`, oldest first.
-pub(crate) fn waiting_in(runtime: &Runtime<'_>, port: &str) -> Vec<JourneyId> {
+pub(crate) fn waiting_in(runtime: &Runtime<'_>, port: &str) -> Vec<XmipJourneyId> {
     let queue = runtime.send.queue(&Subscriber::SendPort(port.to_string()));
     let read = runtime.storage.read_held(queue, 0, 64).expect("read");
     read.held.iter().map(|held| held.hold.journey).collect()

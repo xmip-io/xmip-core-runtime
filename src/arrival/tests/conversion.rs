@@ -75,7 +75,7 @@ settings={from="xml",to="json"}
         ("YWJjZA==", true, 0),
         (good, false, 1),
     ] {
-        let original = StreamId::new(u128::from(ids.0.load(Ordering::Relaxed)) + 1);
+        let original = XmipStreamId::new(u128::from(ids.0.load(Ordering::Relaxed)) + 1);
         let body = ReceivedStream::new(
             std::io::Cursor::new(text.as_bytes().to_vec()),
             "https://xmip.example/in/party-x",
@@ -112,7 +112,7 @@ settings={from="xml",to="json"}
             survivors.push(work.message.sections()[0].stream.id());
         }
         for number in 1..=ids.0.load(Ordering::Relaxed) {
-            let id = StreamId::new(u128::from(number));
+            let id = XmipStreamId::new(u128::from(number));
             assert_eq!(
                 engine.storage.read_stream(id).expect("stream").is_some(),
                 survivors.contains(&id)

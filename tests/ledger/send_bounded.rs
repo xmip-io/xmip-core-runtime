@@ -19,8 +19,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use action::Act;
-use journey::JourneyState;
-use xcore::JourneyId;
+use journey::XmipJourneyState;
+use xcore::XmipJourneyId;
 use xmip_core_runtime::fixture::{Answer, FarEnd, Operation};
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::carry;
@@ -55,7 +55,7 @@ fn a_send_whose_thread_panics_is_written_failed_with_why_and_its_claim_ended() {
                 let id = carry(runtime, pickup, gate, order(1)).journeys[0].journey_id();
                 told.wait_for(id, "failed");
                 let failed = journey(storage.as_ref(), id);
-                assert_eq!(failed.state, JourneyState::Failed);
+                assert_eq!(failed.state, XmipJourneyState::Failed);
                 let said = &failed.entries().last().expect("its send").outcome;
                 assert!(said.contains("panicked"), "{said}");
                 assert!(free(storage.as_ref(), id), "its claim ended");
@@ -70,7 +70,7 @@ fn a_scan_claims_no_more_than_the_send_pool_can_take() {
     let storage = memory();
     let most = hardware_threads();
     let count = u32::try_from(most + 8).expect("a count");
-    let ids: Vec<JourneyId> = on_runtime(&storage, CHUNK, |runtime, pickup, gate| {
+    let ids: Vec<XmipJourneyId> = on_runtime(&storage, CHUNK, |runtime, pickup, gate| {
         (1..=count)
             .map(|n| carry(runtime, pickup, gate, order(n)).journeys[0].journey_id())
             .collect()
@@ -110,7 +110,7 @@ fn a_publication_claims_no_more_than_the_send_pool_can_take() {
         sending,
         |runtime, pickup, carrying| {
             dispatching(runtime, |told| {
-                let ids: Vec<JourneyId> = (1..=count)
+                let ids: Vec<XmipJourneyId> = (1..=count)
                     .map(|n| carry(runtime, pickup, carrying, order(n)).journeys[0].journey_id())
                     .collect();
                 until(|| entered.load(Ordering::Acquire) == most, "the pool full");
@@ -133,14 +133,14 @@ fn messages_another_node_holds_keep_no_place_from_those_behind_them() {
     let storage = memory();
     let most = hardware_threads();
     let count = u32::try_from(most + 8).expect("a count");
-    let ids: Vec<JourneyId> = on_runtime(&storage, CHUNK, |runtime, pickup, gate| {
+    let ids: Vec<XmipJourneyId> = on_runtime(&storage, CHUNK, |runtime, pickup, gate| {
         (1..=count)
             .map(|n| carry(runtime, pickup, gate, order(n)).journeys[0].journey_id())
             .collect()
     });
     // The oldest, as many as the pool has places, held by a live node.
     let other = configure::fixture::test_cluster().node_scope(1);
-    let held = |id: JourneyId| {
+    let held = |id: XmipJourneyId| {
         let lease = Duration::from_secs(30);
         let claim = storage.claim(id, &other, id.value() ^ 0x07e5, lease);
         claim.expect("asked").is_some()
@@ -250,7 +250,7 @@ fn a_message_that_failed_before_a_restart_is_its_ports_evidence_until_acted_on()
 }
 
 /// Every failed Message of `Out`, a page of `most` at a time from the start.
-fn paged(runtime: &xmip_core_runtime::message_path::Runtime<'_>, most: u32) -> Vec<JourneyId> {
+fn paged(runtime: &xmip_core_runtime::message_path::Runtime<'_>, most: u32) -> Vec<XmipJourneyId> {
     let (mut all, mut from) = (Vec::new(), Some(0));
     while let Some(at) = from {
         let page = runtime.send.failed_messages("Out", at, most).expect("read");
@@ -275,7 +275,7 @@ fn a_backlog_of_failures_keeps_the_node_to_its_window_and_counts_across_a_restar
         sending,
         |runtime, pickup, gate| {
             let (ids, _) = dispatching(runtime, |told| {
-                let ids: Vec<JourneyId> = (1..=FAILING)
+                let ids: Vec<XmipJourneyId> = (1..=FAILING)
                     .map(|n| carry(runtime, pickup, gate, order(n)).journeys[0].journey_id())
                     .collect();
                 for id in &ids {
@@ -285,8 +285,8 @@ fn a_backlog_of_failures_keeps_the_node_to_its_window_and_counts_across_a_restar
                 assert_eq!(figures.failing, u64::from(FAILING), "Xmip Storage's count");
                 assert_eq!(figures.oldest_failing.len(), WINDOW, "the window, no more");
                 let oldest = runtime.send.failed_messages("Out", 0, 5).expect("read");
-                let first: Vec<JourneyId> = oldest.messages.iter().map(|f| f.journey).collect();
-                let kept: Vec<JourneyId> =
+                let first: Vec<XmipJourneyId> = oldest.messages.iter().map(|f| f.journey).collect();
+                let kept: Vec<XmipJourneyId> =
                     figures.oldest_failing.iter().map(|f| f.journey).collect();
                 assert_eq!(kept, first, "the oldest that failed");
                 ids

@@ -169,7 +169,7 @@ pub(super) fn debatch() {
     super::child_process::held_until_killed()
 }
 
-fn children(storage: &Arc<dyn XmipStorage>) -> Vec<xcore::JourneyId> {
+fn children(storage: &Arc<dyn XmipStorage>) -> Vec<xcore::XmipJourneyId> {
     let cluster = configure::fixture::test_cluster().scope();
     let port = route::Subscriber::SendPort("Lines".into());
     let queue = xmip_core_runtime::sending::queue(&cluster, &port);

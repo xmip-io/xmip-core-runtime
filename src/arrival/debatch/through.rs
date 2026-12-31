@@ -2,8 +2,8 @@
 //! The next pass holds one child and one route plan, and writes them together.
 //! A failed pass has no completion decision. Its private rows expire.
 use super::{
-    Arrived, IdentityFacts, Message, MessageSection, ReceiveGate, Record, Records, Refused,
-    Runtime, SectionId, Staged, StreamChunk, StreamId, split, visit,
+    Arrived, IdentityFacts, ReceiveGate, Record, Records, Refused, Runtime, SectionId, Staged,
+    XmipMessage, XmipMessageSection, XmipStreamChunk, XmipStreamId, split, visit,
 };
 use crate::message_path::{plan, publisher};
 use crate::pickup::{Pickup, Totals};
@@ -18,7 +18,7 @@ pub(crate) struct Summary {
     pub(crate) held: usize,
 }
 
-pub(crate) fn streamed(runtime: &Runtime<'_>, gate: &ReceiveGate, parent: &Message) -> bool {
+pub(crate) fn streamed(runtime: &Runtime<'_>, gate: &ReceiveGate, parent: &XmipMessage) -> bool {
     let budget = runtime.budget;
     let available = budget.batches.most().saturating_sub(budget.batches.held());
     budget.debatch_persist.unwrap_or_else(|| {
@@ -31,7 +31,7 @@ pub(crate) fn through(
     pickup: &Pickup,
     gate: &ReceiveGate,
     records: &Records,
-    (parent, received_bytes): (&Message, u64),
+    (parent, received_bytes): (&XmipMessage, u64),
     facts: &IdentityFacts,
     source: Option<&crate::message_path::Source>,
 ) -> Arrived {
@@ -68,10 +68,14 @@ pub(crate) fn through(
                 return Ok(());
             }
         };
-        let section = MessageSection {
+        let section = XmipMessageSection {
             section_id: SectionId::new(runtime.ids.next_u128()),
             name: None,
-            stream: stream::Stream::new(StreamId::new(runtime.ids.next_u128()), bytes, None),
+            stream: stream::XmipStream::new(
+                XmipStreamId::new(runtime.ids.next_u128()),
+                bytes,
+                None,
+            ),
             contract: None,
         };
         let position = i64::try_from(at).map_err(|_size| "too many children")?;
@@ -113,7 +117,7 @@ pub(crate) fn through(
             }
         };
         let payload = &work.message.sections()[0].stream;
-        let chunk = StreamChunk {
+        let chunk = XmipStreamChunk {
             stream: payload.id(),
             index: 0,
             bytes: payload.load().map_err(|why| why.to_string())?.to_vec(),

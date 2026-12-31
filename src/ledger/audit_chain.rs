@@ -95,12 +95,12 @@ mod tests {
 
     use codec::form::Form;
     use persist::fixture::Memory;
-    use persist::storage::{Audited, Embedded, KeptStream};
+    use persist::storage::{Audited, Embedded, XmipKeptStream};
     use secret::{Held, KekName};
     use xaudit::audit_chain::Break;
     use xaudit::audit_record::AuditRecord;
     use xaudit::origin::Origin;
-    use xcore::{ExecutionPhase, Severity, StreamId};
+    use xcore::{ExecutionPhase, Severity, XmipStreamId};
 
     use super::*;
     use crate::ledger::{audit_entry, write_stream};
@@ -130,7 +130,7 @@ mod tests {
         let cluster = configure::fixture::test_cluster();
         let writers = [cluster.node_scope(0), cluster.node_scope(1)];
         let content = b"<Order/>".repeat(300);
-        write_stream(&node, StreamId::new(90), &mut content.as_slice(), 1024).expect("stream");
+        write_stream(&node, XmipStreamId::new(90), &mut content.as_slice(), 1024).expect("stream");
         let mut first = Vec::new();
         for number in 1..=6u128 {
             let mut origin = Origin::here("xmip-service");
@@ -151,7 +151,7 @@ mod tests {
             if number == 2 {
                 entry.audited = Some(Audited {
                     message: b"the Message".to_vec(),
-                    streams: vec![StreamId::new(90)],
+                    streams: vec![XmipStreamId::new(90)],
                 });
             }
             if number % 3 != 0 {
@@ -228,11 +228,11 @@ mod tests {
         assert_eq!(broken(&node, &writers[0]), Some(at_three));
 
         let (node, writers, first) = kept();
-        let stream = StreamId::new(90);
+        let stream = XmipStreamId::new(90);
         let mut row = node.read_kept_audit_stream(first[1], stream).expect("read");
         let row = row.as_mut().expect("its row");
         row.digest[0] ^= 1;
-        let changed = KeptStream {
+        let changed = XmipKeptStream {
             audit: first[1],
             stream: *row,
         };

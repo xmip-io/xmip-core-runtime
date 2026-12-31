@@ -10,11 +10,11 @@ use std::time::Duration;
 use persist::PersistError;
 use persist::storage::{
     AuditEntry, Claim, Claimed, DeadEntry, DeadQueue, DuePart, DueQueue, Durable, FailedQueue,
-    HandOn, Head, HeldQueue, JourneyRecord, KeptAudit, MessageRecord, Moved, Position, Publication,
-    Query, Replay, Replayed, StreamChunk, StreamRecord, Waiter, XmipStorage,
+    HandOn, Head, HeldQueue, KeptAudit, Moved, Position, Publication, Query, Replay, Replayed,
+    Waiter, XmipJourneyRecord, XmipMessageRecord, XmipStorage, XmipStreamChunk, XmipStreamRecord,
 };
 use xcore::lock::Locked;
-use xcore::{AuditId, JourneyId, MessageId, StreamId};
+use xcore::{AuditId, XmipJourneyId, XmipMessageId, XmipStreamId};
 
 use super::{Failing, Operation};
 
@@ -38,45 +38,45 @@ impl XmipStorage for Failing {
     ) -> Result<bool> {
         self.beneath.index_process_life(records, finish)
     }
-    fn write_chunk(&self, chunk: &StreamChunk) -> Result<()> {
+    fn write_chunk(&self, chunk: &XmipStreamChunk) -> Result<()> {
         self.beneath.write_chunk(chunk)
     }
 
-    fn read_chunk(&self, stream: StreamId, index: u32) -> Result<Option<StreamChunk>> {
+    fn read_chunk(&self, stream: XmipStreamId, index: u32) -> Result<Option<XmipStreamChunk>> {
         self.measured(Operation::ReadChunk, || {
             self.beneath.read_chunk(stream, index)
         })
     }
 
-    fn prepare_chunk(&self, piece: StreamChunk, end: Option<StreamRecord>) -> Result<()> {
+    fn prepare_chunk(&self, piece: XmipStreamChunk, end: Option<XmipStreamRecord>) -> Result<()> {
         self.beneath.prepare_chunk(piece, end)
     }
 
-    fn write_stream(&self, last: &StreamChunk, stream: &StreamRecord) -> Result<()> {
+    fn write_stream(&self, last: &XmipStreamChunk, stream: &XmipStreamRecord) -> Result<()> {
         self.beneath.write_stream(last, stream)
     }
 
-    fn read_stream(&self, stream: StreamId) -> Result<Option<StreamRecord>> {
+    fn read_stream(&self, stream: XmipStreamId) -> Result<Option<XmipStreamRecord>> {
         self.beneath.read_stream(stream)
     }
 
-    fn write_message(&self, message: &MessageRecord) -> Result<()> {
+    fn write_message(&self, message: &XmipMessageRecord) -> Result<()> {
         self.beneath.write_message(message)
     }
 
-    fn read_message(&self, message: MessageId) -> Result<Option<MessageRecord>> {
+    fn read_message(&self, message: XmipMessageId) -> Result<Option<XmipMessageRecord>> {
         self.measured(Operation::ReadMessage, || {
             self.beneath.read_message(message)
         })
     }
 
-    fn write_journey(&self, journey: &JourneyRecord) -> Result<()> {
+    fn write_journey(&self, journey: &XmipJourneyRecord) -> Result<()> {
         self.measured(Operation::WriteJourney, || {
             self.beneath.write_journey(journey)
         })
     }
 
-    fn read_journey(&self, journey: JourneyId) -> Result<Option<JourneyRecord>> {
+    fn read_journey(&self, journey: XmipJourneyId) -> Result<Option<XmipJourneyRecord>> {
         self.measured(Operation::ReadJourney, || {
             self.beneath.read_journey(journey)
         })
@@ -86,7 +86,7 @@ impl XmipStorage for Failing {
         self.publishing(publication, |p| self.beneath.publish(p))
     }
 
-    fn has_publication(&self, message: MessageId) -> Result<bool> {
+    fn has_publication(&self, message: XmipMessageId) -> Result<bool> {
         self.measured(Operation::HasPublication, || {
             self.beneath.has_publication(message)
         })
@@ -104,7 +104,7 @@ impl XmipStorage for Failing {
         &self,
         source: Option<persist::storage::Receipt>,
         digest: [u8; 32],
-        input: Option<persist::storage::ReceiveStreams>,
+        input: Option<persist::storage::XmipReceiveStreams>,
         publication: persist::storage::SourceWrite,
     ) -> Result<(Option<Vec<Claim>>, Durable)> {
         self.publishing(publication, |p| {
@@ -156,7 +156,7 @@ impl XmipStorage for Failing {
 
     /// Asked as each read it stands for, failing as any of them is told to,
     /// and answered as one, as the Storage beneath answers it.
-    fn read_claimed(&self, queue: u128, at: u64, journey: JourneyId) -> Result<Claimed> {
+    fn read_claimed(&self, queue: u128, at: u64, journey: XmipJourneyId) -> Result<Claimed> {
         for read in [
             Operation::ReadHeld,
             Operation::ReadJourney,
@@ -211,7 +211,7 @@ impl XmipStorage for Failing {
         })
     }
 
-    fn read_dead_message(&self, queue: u128, message: MessageId) -> Result<DeadEntry> {
+    fn read_dead_message(&self, queue: u128, message: XmipMessageId) -> Result<DeadEntry> {
         self.measured(Operation::ReadDead, || {
             self.beneath.read_dead_message(queue, message)
         })
@@ -223,7 +223,7 @@ impl XmipStorage for Failing {
 
     fn claim(
         &self,
-        journey: JourneyId,
+        journey: XmipJourneyId,
         holder: &str,
         token: u128,
         lease: Duration,
@@ -236,7 +236,7 @@ impl XmipStorage for Failing {
     /// Asked, counted and timed as a claim: its answer, never its sync.
     fn claim_ahead(
         &self,
-        journey: JourneyId,
+        journey: XmipJourneyId,
         holder: &str,
         token: u128,
         lease: Duration,
@@ -325,8 +325,8 @@ impl XmipStorage for Failing {
     fn read_kept_audit_stream(
         &self,
         id: AuditId,
-        stream: StreamId,
-    ) -> Result<Option<StreamRecord>> {
+        stream: XmipStreamId,
+    ) -> Result<Option<XmipStreamRecord>> {
         self.beneath.read_kept_audit_stream(id, stream)
     }
 
@@ -337,7 +337,7 @@ impl XmipStorage for Failing {
     fn read_kept_audit_chunk(
         &self,
         id: AuditId,
-        stream: Option<StreamId>,
+        stream: Option<XmipStreamId>,
         index: u32,
     ) -> Result<Option<Vec<u8>>> {
         self.beneath.read_kept_audit_chunk(id, stream, index)

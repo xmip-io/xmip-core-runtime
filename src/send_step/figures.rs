@@ -15,13 +15,15 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
-use observe::{FailedMessages, LastFailure};
-use persist::storage::Failed;
-use xcore::JourneyId;
+use observe::{LastFailure, XmipFailedMessages};
+use xcore::XmipJourneyId;
 
 use super::SendStep;
 
+mod failed_message;
 mod window;
+
+pub use failed_message::XmipFailedMessage;
 
 /// The oldest failed Messages of one Send Port the node keeps and its
 /// publication carries, where `[tuning] failed_window` does not say: a
@@ -62,7 +64,7 @@ pub struct PortFigures {
     /// whose `on_failure` is `block`.
     pub blocked: bool,
     /// The oldest of them, at most `[tuning] failed_window`.
-    pub oldest_failing: Vec<FailedMessage>,
+    pub oldest_failing: Vec<XmipFailedMessage>,
     /// Claims of its Messages this node holds whose renewal Xmip Storage
     /// has not answered, now: the Port is Done while any is.
     pub unconfirmed: u64,
@@ -85,19 +87,6 @@ pub struct PortFigures {
     /// sends on this node, in microseconds (`super::steps::Kept`); none
     /// before one was sent (ADR-0072, amendment 2026-12-09).
     pub latency_us: Option<u64>,
-}
-
-/// A Message that failed, waiting in its Send Port's queue for an
-/// operator's Resume or Dismiss.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FailedMessage {
-    /// Storage time of the failure, preserved across restarts.
-    pub since_unix_nanos: i128,
-    pub journey: JourneyId,
-    /// Its place in its Send Port's queue: oldest lowest.
-    pub place: u64,
-    /// Why it failed, as its last entry says.
-    pub reason: String,
 }
 
 /// The Port's state in one line, as its snapshot says it, written once
@@ -169,8 +158,8 @@ impl PortFigures {
     /// the node started, as history. Until 2026-10-06 only a Port with some
     /// waiting was published.
     #[must_use]
-    pub fn published(&self, node: &str, port: &str) -> FailedMessages {
-        FailedMessages {
+    pub fn published(&self, node: &str, port: &str) -> XmipFailedMessages {
+        XmipFailedMessages {
             node: node.to_string(),
             send_port: port.to_string(),
             count: self.failing,
@@ -178,43 +167,10 @@ impl PortFigures {
             messages: self
                 .oldest_failing
                 .iter()
-                .map(FailedMessage::published)
+                .map(XmipFailedMessage::published)
                 .collect(),
             last_failure: self.last(),
         }
-    }
-}
-
-/// The Message as its queue's index of failed Messages keeps it.
-impl From<Failed> for FailedMessage {
-    fn from(failed: Failed) -> Self {
-        Self {
-            since_unix_nanos: failed.failed_unix_nanos,
-            journey: failed.journey,
-            place: failed.place,
-            reason: failed.reason,
-        }
-    }
-}
-
-/// The Message as a publication, and every list of failed Messages, says
-/// it.
-impl From<FailedMessage> for observe::FailedMessage {
-    fn from(failed: FailedMessage) -> Self {
-        Self {
-            journey: failed.journey.to_string(),
-            sequence: failed.place,
-            reason: failed.reason,
-        }
-    }
-}
-
-impl FailedMessage {
-    /// The Message as a publication, and every list of failed Messages,
-    /// says it, where it is kept on.
-    #[must_use]
-    pub fn published(&self) -> observe::FailedMessage {
-        self.clone().into()
     }
 }
 
@@ -300,7 +256,11 @@ impl SendStep {
         let window = Window {
             count: read.count,
             read_at: Some((read.next, read.count)),
-            oldest: read.failed.into_iter().map(FailedMessage::from).collect(),
+            oldest: read
+                .failed
+                .into_iter()
+                .map(XmipFailedMessage::from)
+                .collect(),
         };
         self.keep_failing(port, window);
     }
@@ -382,7 +342,7 @@ pub(super) fn at<V: Default, R>(
 }
 
 /// Messages by their Journey and their place in a queue.
-pub(super) type Present = HashSet<(JourneyId, u64)>;
+pub(super) type Present = HashSet<(XmipJourneyId, u64)>;
 
 /// What the node keeps of one Send Port's queue's index of failed Messages:
 /// how many wait and the oldest, at most its window, as Xmip Storage last
@@ -393,7 +353,7 @@ pub(super) struct Window {
     /// The index's next place and count as that answer had them: while they
     /// stand, nothing failed there or left it since.
     read_at: Option<(u64, u64)>,
-    oldest: Vec<FailedMessage>,
+    oldest: Vec<XmipFailedMessage>,
 }
 
 #[cfg(test)]

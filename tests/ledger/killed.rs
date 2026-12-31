@@ -3,9 +3,9 @@
 
 use std::assert_matches;
 
-use journey::Journey;
-use message::Message;
-use xcore::{JourneyId, MessageId, StreamId};
+use journey::XmipJourney;
+use message::XmipMessage;
+use xcore::{XmipJourneyId, XmipMessageId, XmipStreamId};
 
 use xmip_core_runtime::ledger::Chunks;
 
@@ -16,18 +16,18 @@ use super::{STARTED, directory, test_node};
 /// carries, its Message and its Journeys.
 struct Acknowledged {
     number: u64,
-    message: MessageId,
-    journeys: Vec<JourneyId>,
+    message: XmipMessageId,
+    journeys: Vec<XmipJourneyId>,
 }
 
 fn acknowledged(said: &str) -> Acknowledged {
     let mut words = said.split_whitespace();
     let mut next = || words.next().expect("a word");
     let number = next().parse().expect("a number");
-    let message = MessageId::new(next().parse().expect("a Message"));
+    let message = XmipMessageId::new(next().parse().expect("a Message"));
     let journeys = next()
         .split(',')
-        .map(|id| JourneyId::new(id.parse().expect("a Journey")))
+        .map(|id| XmipJourneyId::new(id.parse().expect("a Journey")))
         .collect();
     Acknowledged {
         number,
@@ -58,8 +58,9 @@ fn a_message_acknowledged_before_the_kill_is_in_the_ledger_after_it() {
             .read_message(one.message)
             .expect("read")
             .unwrap_or_else(|| panic!("acknowledged Message {} lost", one.number));
-        let message = Message::from_record(&record.body, |stream| Chunks::referred(&node, stream))
-            .expect("the Message reads back");
+        let message =
+            XmipMessage::from_record(&record.body, |stream| Chunks::referred(&node, stream))
+                .expect("the Message reads back");
         let expected = format!("order {}", one.number);
         assert_eq!(
             message.sections()[0]
@@ -74,7 +75,7 @@ fn a_message_acknowledged_before_the_kill_is_in_the_ledger_after_it() {
                 .read_journey(*journey)
                 .expect("read")
                 .unwrap_or_else(|| panic!("the Journey of Message {} lost", one.number));
-            let journey = Journey::from_record(&record.body).expect("the Journey reads back");
+            let journey = XmipJourney::from_record(&record.body).expect("the Journey reads back");
             assert_eq!(journey.messages()[0].message_id, one.message);
             assert_eq!(
                 journey.cause().map(|cause| cause.subscription_id.as_str()),
@@ -104,8 +105,8 @@ fn a_receive_killed_after_its_chunks_and_before_publication_leaves_no_message() 
 
     // The staging directory and payload commit together. Their sync may
     // have finished before the kill. A surviving copy must still be private.
-    let stream = StreamId::new(stream);
-    let message = MessageId::new(message);
+    let stream = XmipStreamId::new(stream);
+    let message = XmipMessageId::new(message);
     let clock = std::sync::Arc::new(Stepped::at(SystemClock.unix_timestamp_nanos()));
     let node = super::test_node_at(&place, std::sync::Arc::<Stepped>::clone(&clock));
     assert!(!node.has_publication(message).expect("decision"));

@@ -6,7 +6,7 @@
 
 use std::io::Read;
 
-use xcore::StreamId;
+use xcore::XmipStreamId;
 
 use crate::encoding::{Head, Heading};
 use crate::ledger::write_digested;
@@ -15,7 +15,7 @@ use crate::outcome::{Arrived, Refused};
 use crate::receiving::ReceiveGate;
 
 /// A Stream as it was kept, with how it begins, its length and its digest.
-type Kept = ((stream::Stream, Head), u64, [u8; 32]);
+type Kept = ((stream::XmipStream, Head), u64, [u8; 32]);
 
 /// `body` written into the Ledger as the Stream `id`, in chunks, as the far
 /// end streams it, held whole by a step that must only up to the Location's
@@ -30,7 +30,7 @@ type Kept = ((stream::Stream, Head), u64, [u8; 32]);
 pub(super) fn keep(
     runtime: &Runtime<'_>,
     gate: &ReceiveGate,
-    (id, body): (StreamId, &mut dyn Read),
+    (id, body): (XmipStreamId, &mut dyn Read),
     source: Option<&crate::message_path::Source>,
 ) -> Result<Kept, Box<Arrived>> {
     let mut body = Heading {
@@ -68,11 +68,11 @@ pub(super) fn keep(
 
 /// The cycle failed, not refused, where the last read of the Stream whole
 /// failed: a gate that could not read the Ledger did not judge the Message,
-/// and the sender sends again (`Stream::unread`). Refused in words where a
+/// and the sender sends again (`XmipStream::unread`). Refused in words where a
 /// step that must hold it whole met it above the Location's ceiling, before
 /// its sender is told: it was never read whole (`crate::budget::Ceiling`;
 /// open problems 38 and 50).
-pub(super) fn unreadable(gate: &ReceiveGate, kept: &stream::Stream) -> Option<Arrived> {
+pub(super) fn unreadable(gate: &ReceiveGate, kept: &stream::XmipStream) -> Option<Arrived> {
     let why = kept.unread()?;
     Some(match gate.ceiling.admits(kept.length()) {
         Err(over) if why.is_too_large() => Arrived::Refused {

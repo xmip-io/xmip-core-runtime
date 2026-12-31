@@ -26,7 +26,7 @@ use configure::ConfiguredLocation;
 use identity::authenticate::Authenticator;
 use identity::authenticate::present::Presenters;
 use identity::authorize::Authorizer;
-use identity::identify::{StreamIdentifier, TransportIdentifier};
+use identity::identify::{TransportIdentifier, XmipStreamIdentifier};
 use persist::storage::XmipStorage;
 use persist::{Engine, PersistError};
 use route::Source;
@@ -157,7 +157,7 @@ pub struct Linked {
     /// node whose program linked none refuses such a Port.
     pub retry: Option<RetryGuard>,
     pub transport_identifiers: Vec<Box<dyn TransportIdentifier>>,
-    pub stream_identifiers: Vec<Box<dyn StreamIdentifier>>,
+    pub stream_identifiers: Vec<Box<dyn XmipStreamIdentifier>>,
     /// The runtime database's engine, where the program was built with
     /// it: with [`Linked::administration`], what a node that is its own
     /// Storage node opens Xmip Storage over (`crate::storage`, ADR-0018,

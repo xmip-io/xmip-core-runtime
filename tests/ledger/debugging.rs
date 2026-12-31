@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use action::Act;
 use configure::OnFailure;
-use debugger::{Breakpoint, PausedJourney, Read, Which, of_subscription};
+use debugger::{Breakpoint, Read, Which, XmipPausedJourney, of_subscription};
 use persist::storage::XmipStorage;
 use serde_json::json;
 use xmip_core_runtime::fixture::{FarEnd, Operation};
@@ -55,7 +55,7 @@ fn debugging(runtime: &Runtime<'_>, pickup: &Pickup, breakpoint: Breakpoint) {
     assert_eq!(pickup.debugging().look(runtime, pickup), Ok(true));
 }
 
-fn paused(storage: &dyn XmipStorage) -> Vec<PausedJourney> {
+fn paused(storage: &dyn XmipStorage) -> Vec<XmipPausedJourney> {
     let read = Read {
         which: Which::Paused,
         after: 0,

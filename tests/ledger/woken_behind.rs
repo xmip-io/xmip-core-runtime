@@ -21,7 +21,7 @@ use std::assert_matches;
 use std::sync::Arc;
 
 use expression::Expression;
-use journey::JourneyState;
+use journey::XmipJourneyState;
 use persist::storage::{Position, Watched, XmipStorage};
 use route::{Subscriber, Subscription};
 use xmip_core_runtime::fixture::FarEnd;
@@ -80,7 +80,7 @@ fn absorbed_or_direct() -> Vec<Subscription> {
 
 /// The sequence the Stream of what `carried` opened first holds a place in
 /// end to end, and that Journey.
-fn sequence_of(carried: &Carried) -> (u128, journey::Journey) {
+fn sequence_of(carried: &Carried) -> (u128, journey::XmipJourney) {
     let opened = carried.journeys[0].clone();
     let received = opened.received().expect("received here");
     (received.sequences[0], opened)
@@ -190,7 +190,7 @@ fn a_message_behind_a_stream_another_node_sends_takes_its_turn_at_once_where_it_
                         until(
                             || {
                                 let state = journey(storage.as_ref(), absorbed.journey_id()).state;
-                                state == JourneyState::Completed
+                                state == XmipJourneyState::Completed
                             },
                             "its turn taken",
                         );

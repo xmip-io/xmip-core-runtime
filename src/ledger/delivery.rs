@@ -10,8 +10,8 @@
 
 use std::fmt::Display;
 
-use journey::{Journey, JourneyState};
-use message::Message;
+use journey::{XmipJourney, XmipJourneyState};
+use message::XmipMessage;
 use persist::storage::AuditEntry;
 use xaudit::audit_record::{AuditRecord, Properties};
 use xaudit::execution_scope::{ArtifactRef, ExecutionScope};
@@ -25,14 +25,14 @@ use crate::message_path::Runtime;
 /// entry's; none for a Journey with no entry, which no pass leaves.
 pub(crate) fn delivered(
     runtime: &Runtime<'_>,
-    journey: &Journey,
-    (message, port): (&Message, &str),
+    journey: &XmipJourney,
+    (message, port): (&XmipMessage, &str),
     location: Option<&str>,
 ) -> Option<AuditEntry> {
     let entry = journey.entries().last()?;
     let (phase, severity) = match journey.state {
-        JourneyState::Completed => (ExecutionPhase::Finished, Severity::Information),
-        JourneyState::Recovering => (ExecutionPhase::Execute, Severity::Warning),
+        XmipJourneyState::Completed => (ExecutionPhase::Finished, Severity::Information),
+        XmipJourneyState::Recovering => (ExecutionPhase::Execute, Severity::Warning),
         _ => (ExecutionPhase::Failure, Severity::Error),
     };
     Some(super::audit_entry(AuditRecord {
@@ -64,8 +64,8 @@ pub(crate) fn delivered(
 /// What the record says beside its own fields, in their names' order, each
 /// written where the record is (`Properties`).
 struct Said<'a> {
-    journey: &'a Journey,
-    message: &'a Message,
+    journey: &'a XmipJourney,
+    message: &'a XmipMessage,
     location: &'a str,
 }
 

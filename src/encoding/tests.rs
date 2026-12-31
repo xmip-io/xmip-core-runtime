@@ -1,7 +1,7 @@
 use context::Context;
-use message::MessageTreatment;
-use stream::Stream;
-use xcore::{MessageId, SectionId, StreamId};
+use message::XmipMessageTreatment;
+use stream::XmipStream;
+use xcore::{SectionId, XmipMessageId, XmipStreamId};
 
 use super::*;
 
@@ -50,14 +50,14 @@ fn what_a_step_wrote_is_text_only_where_it_is() {
 
 /// A Message of Sections, each its bytes and its encoding, carrying
 /// `property`.
-fn message(sections: &[(&[u8], Option<&str>)], property: Option<&'static str>) -> Message {
-    let sections: Vec<MessageSection> = sections
+fn message(sections: &[(&[u8], Option<&str>)], property: Option<&'static str>) -> XmipMessage {
+    let sections: Vec<XmipMessageSection> = sections
         .iter()
         .zip(1..)
-        .map(|((bytes, encoding), id)| MessageSection {
+        .map(|((bytes, encoding), id)| XmipMessageSection {
             section_id: SectionId::new(id),
             name: None,
-            stream: Stream::new(StreamId::new(id), bytes.to_vec(), None)
+            stream: XmipStream::new(XmipStreamId::new(id), bytes.to_vec(), None)
                 .written_in(encoding.map(named)),
             contract: None,
         })
@@ -66,23 +66,23 @@ fn message(sections: &[(&[u8], Option<&str>)], property: Option<&'static str>) -
     if let Some(property) = property {
         context = context.with_value(PAYLOAD_ENCODING, ScalarValue::Text(property.into()));
     }
-    Message::received(
-        MessageId::new(9),
+    XmipMessage::received(
+        XmipMessageId::new(9),
         sections,
         context,
-        MessageTreatment::PASS_THROUGH,
+        XmipMessageTreatment::PASS_THROUGH,
     )
 }
 
-fn share() -> StreamShare {
-    StreamShare::new(
+fn share() -> XmipStreamShare {
+    XmipStreamShare::new(
         std::sync::Arc::clone(crate::ledger::in_memory()),
         crate::stream_share::STREAM_STALL,
         std::sync::Arc::new(xcore::SystemClock),
     )
 }
 
-fn left(said: Option<&str>, message: &Message) -> Option<Vec<u8>> {
+fn left(said: Option<&str>, message: &XmipMessage) -> Option<Vec<u8>> {
     let leaving = Leaving::of(said.map(named), message)?;
     let share = share();
     let mut out = Vec::new();

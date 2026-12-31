@@ -7,8 +7,8 @@ mod journal;
 use std::collections::BTreeMap;
 use std::ops::Bound::{Excluded, Unbounded};
 
-use journey::Journey;
-use xcore::{ExecutionId, JourneyId, MessageId};
+use journey::XmipJourney;
+use xcore::{ExecutionId, XmipJourneyId, XmipMessageId};
 
 use super::{Departure, SendStep};
 use crate::departure::{Departed, Progress};
@@ -16,7 +16,7 @@ use crate::departure::{Departed, Progress};
 /// A Resume or a new Message on the same Journey must never inherit a receipt.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Version {
-    message: MessageId,
+    message: XmipMessageId,
     last: Option<ExecutionId>,
     queue: u128,
 }
@@ -31,7 +31,7 @@ impl Version {
     }
 }
 
-fn last(journey: &Journey) -> Option<ExecutionId> {
+fn last(journey: &XmipJourney) -> Option<ExecutionId> {
     journey.entries().last().map(|entry| entry.execution_id)
 }
 
@@ -43,12 +43,12 @@ struct Receipt {
 
 #[derive(Default)]
 pub(super) struct Receipts {
-    pending: BTreeMap<JourneyId, Receipt>,
-    checked: Option<JourneyId>,
+    pending: BTreeMap<XmipJourneyId, Receipt>,
+    checked: Option<XmipJourneyId>,
 }
 
 impl Receipts {
-    fn next(&mut self) -> Option<(JourneyId, Version)> {
+    fn next(&mut self) -> Option<(XmipJourneyId, Version)> {
         let start = self.checked.map_or(Unbounded, Excluded);
         let (&id, receipt) = self
             .pending
@@ -63,7 +63,7 @@ impl Receipts {
 impl SendStep {
     pub(super) fn receipt(
         &self,
-        id: JourneyId,
+        id: XmipJourneyId,
         version: Version,
     ) -> Option<(Progress, Vec<Departed>)> {
         self.lock()
@@ -76,7 +76,7 @@ impl SendStep {
 
     pub(super) fn remember(
         &self,
-        id: JourneyId,
+        id: XmipJourneyId,
         version: Version,
         progress: &Progress,
         departed: &[Departed],
@@ -98,7 +98,7 @@ impl SendStep {
         }
     }
 
-    pub(super) fn forget(&self, id: JourneyId, version: Version) {
+    pub(super) fn forget(&self, id: XmipJourneyId, version: Version) {
         let mut state = self.lock();
         let pending = &mut state.receipts.pending;
         if pending
@@ -127,7 +127,7 @@ impl SendStep {
             return;
         };
         if let Some(record) = record {
-            let Ok(journey) = Journey::from_record(&record.body) else {
+            let Ok(journey) = XmipJourney::from_record(&record.body) else {
                 return;
             };
             if last(&journey) == version.last {

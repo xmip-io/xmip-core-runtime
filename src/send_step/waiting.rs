@@ -50,7 +50,7 @@ mod tests {
         let mut ahead = HashMap::from([(
             7,
             Ahead {
-                id: xcore::JourneyId::new(1),
+                id: xcore::XmipJourneyId::new(1),
                 holder: 9,
                 next: None,
             },

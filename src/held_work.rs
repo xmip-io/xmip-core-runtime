@@ -22,7 +22,7 @@
 //! queue, to be read again from its place, so nothing is passed over that
 //! was not read.
 
-use journey::Journey;
+use journey::XmipJourney;
 use persist::storage::{Claim, HandOn, Hold};
 use xcore::told::told;
 
@@ -177,7 +177,7 @@ pub fn pick_up(runtime: &Runtime<'_>, pickup: &Pickup, released: &Released) -> R
 /// of `onward`'s queue as it is, its claim released with it: a held Message
 /// picked up, and a paused one resumed (`crate::debugging`). The queues it
 /// leaves are its caller's to say.
-pub(crate) fn moved_on(claim: Claim, journey: &Journey, onward: Hold) -> HandOn {
+pub(crate) fn moved_on(claim: Claim, journey: &XmipJourney, onward: Hold) -> HandOn {
     HandOn {
         claim,
         result: crate::ledger::journey_record(journey),

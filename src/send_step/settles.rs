@@ -35,7 +35,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use super::{SendStep, State};
 use crate::queue_watch::Woken;
@@ -46,7 +46,7 @@ use crate::queue_watch::Woken;
 pub(super) struct Settles {
     /// By queue, each Message of it let go of while a read of it was under
     /// way, and when, oldest first.
-    kept: HashMap<u128, VecDeque<(i128, JourneyId, bool)>>,
+    kept: HashMap<u128, VecDeque<(i128, XmipJourneyId, bool)>>,
     /// Each scan under way: its number, its queue, and when its read began.
     scans: Vec<(u64, u128, i128)>,
     /// The pages wakes brought that the dispatching took to read: each
@@ -70,7 +70,7 @@ impl SendStep {
 impl Settles {
     /// A stale page must skip any settled Message. Only the most recent
     /// settlement decides whether it needs a fresh read.
-    fn after(&self, (queue, from): (u128, i128), id: JourneyId) -> Option<bool> {
+    fn after(&self, (queue, from): (u128, i128), id: XmipJourneyId) -> Option<bool> {
         self.kept
             .get(&queue)?
             .iter()
@@ -130,7 +130,7 @@ impl State {
     /// was owned, where it was.
     pub(super) fn let_go(
         &mut self,
-        (id, queue): (JourneyId, u128),
+        (id, queue): (XmipJourneyId, u128),
         (waiting, now): (Option<i128>, i128),
         again: bool,
     ) -> Option<super::Owned> {
@@ -212,7 +212,7 @@ impl<'a> ScanRead<'a> {
 
     /// Whether the last settlement since this scan began requested a
     /// fresh read. None means this scan may still offer the Message.
-    pub(super) fn settled_since(&self, state: &State, id: JourneyId) -> Option<bool> {
+    pub(super) fn settled_since(&self, state: &State, id: XmipJourneyId) -> Option<bool> {
         state.settles.after((self.queue, self.from), id)
     }
 }
@@ -247,20 +247,20 @@ mod tests {
     #[test]
     fn a_settle_after_a_read_began_is_told_and_one_before_it_is_not() {
         let at = NOW;
-        let (first, second) = (JourneyId::new(1), JourneyId::new(2));
+        let (first, second) = (XmipJourneyId::new(1), XmipJourneyId::new(2));
         let mut settles = Settles::default();
         let kept = VecDeque::from([(later(at, 1), first, true), (later(at, 2), second, false)]);
         settles.kept.insert(QUEUE, kept);
         assert_eq!(settles.after((QUEUE, at), first), Some(true));
         assert_eq!(settles.after((QUEUE, later(at, 2)), second), Some(false));
         assert_eq!(settles.after((QUEUE, later(at, 2)), first), None);
-        assert_eq!(settles.after((QUEUE, at), JourneyId::new(3)), None);
+        assert_eq!(settles.after((QUEUE, at), XmipJourneyId::new(3)), None);
         assert_eq!(settles.after((QUEUE + 1, at), first), None);
     }
 
     #[test]
     fn a_settle_is_kept_only_while_a_read_of_its_queue_is_under_way() {
-        let id = JourneyId::new(1);
+        let id = XmipJourneyId::new(1);
         let mut state = State::default();
         state.let_go((id, QUEUE), (None, NOW), false);
         assert!(
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn what_is_kept_is_let_go_of_once_no_read_older_is_under_way() {
         let at = NOW;
-        let id = JourneyId::new(1);
+        let id = XmipJourneyId::new(1);
         let mut settles = Settles::default();
         let kept = VecDeque::from([(later(at, 2), id, true), (later(at, 4), id, false)]);
         settles.kept.insert(QUEUE, kept);

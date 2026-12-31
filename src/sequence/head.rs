@@ -10,7 +10,7 @@
 //! head, as is common, the read is the one it was and nothing more is read
 //! or waited for.
 
-use journey::Journey;
+use journey::XmipJourney;
 use persist::storage::{Durable, Position, Watched, XmipStorage};
 use xcore::lock::Locked;
 
@@ -28,7 +28,7 @@ pub enum Stands {
 /// the place: its Stream's end to end, by its origin; its Send Port Group
 /// delivery's, by the delivery; and its own at the point it is at, by its
 /// Journey — in the order work there goes on in.
-pub fn held_by(journey: &Journey) -> impl Iterator<Item = (u128, u128)> {
+pub fn held_by(journey: &XmipJourney) -> impl Iterator<Item = (u128, u128)> {
     let member = journey.journey_id().value();
     let stream = super::kept::streamed(journey.received());
     let group = journey
@@ -52,7 +52,7 @@ pub fn held_by(journey: &Journey) -> impl Iterator<Item = (u128, u128)> {
 /// Xmip Storage did not answer, in words.
 pub fn may_go(
     storage: &dyn XmipStorage,
-    journey: &Journey,
+    journey: &XmipJourney,
 ) -> Result<Option<Vec<Durable>>, String> {
     for_send(storage, journey, &mut None)
 }
@@ -61,7 +61,7 @@ pub fn may_go(
 /// solely to schedule a local wait, or the one a remembered head was read with.
 pub(crate) fn for_send(
     storage: &dyn XmipStorage,
-    journey: &Journey,
+    journey: &XmipJourney,
     next: &mut Option<u128>,
 ) -> Result<Option<Vec<Durable>>, String> {
     let mut moving = Vec::new();
@@ -271,7 +271,7 @@ impl HeadRead {
 ///
 /// # Errors
 /// Xmip Storage did not answer, in words.
-pub fn behind(storage: &dyn XmipStorage, journey: &Journey) -> Result<Vec<Position>, String> {
+pub fn behind(storage: &dyn XmipStorage, journey: &XmipJourney) -> Result<Vec<Position>, String> {
     let mut behind = Vec::new();
     for (queue, holder) in held_by(journey) {
         let observed = headed().take_wait(&(queue, holder));
@@ -288,7 +288,7 @@ pub fn behind(storage: &dyn XmipStorage, journey: &Journey) -> Result<Vec<Positi
 ///
 /// # Errors
 /// Xmip Storage did not answer.
-pub fn stream_heads(storage: &dyn XmipStorage, journey: &Journey) -> Result<bool, String> {
+pub fn stream_heads(storage: &dyn XmipStorage, journey: &XmipJourney) -> Result<bool, String> {
     let Some(received) = journey.received() else {
         return Ok(true);
     };

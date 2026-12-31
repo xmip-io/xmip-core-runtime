@@ -92,7 +92,7 @@ pub(super) fn delivered(storage: &Arc<dyn XmipStorage>) {
                 );
             }
         });
-        assert_eq!(waiting(runtime), [] as [xcore::JourneyId; 0]);
+        assert_eq!(waiting(runtime), [] as [xcore::XmipJourneyId; 0]);
     });
     assert_eq!(took(&taken), records());
 }
@@ -109,7 +109,7 @@ fn children_sealed_before_the_kill_are_delivered_once_after_it() {
     let (far, again) = FarEnd::answering(taking());
     let sending = sender(node(), far, out(|_| {}));
     on_node(&storage, (CHUNK, &onward()), sending, |runtime, _, _| {
-        assert_eq!(waiting(runtime), [] as [xcore::JourneyId; 0]);
+        assert_eq!(waiting(runtime), [] as [xcore::XmipJourneyId; 0]);
     });
     assert_eq!(took(&again), [] as [String; 0]);
 }

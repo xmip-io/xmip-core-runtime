@@ -6,7 +6,7 @@
 
 use route::Subscriber;
 
-use super::{FailedMessage, SendStep};
+use super::{SendStep, XmipFailedMessage};
 
 /// One page of the Messages that failed in a Send Port's queue.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -15,7 +15,7 @@ pub struct FailedPage {
     /// them.
     pub count: u64,
     /// Those of this page, oldest first.
-    pub messages: Vec<FailedMessage>,
+    pub messages: Vec<XmipFailedMessage>,
     /// The place in the queue's index of failed Messages the next page reads
     /// from; `None` where the index was read to its end.
     pub next: Option<u64>,
@@ -46,7 +46,11 @@ impl SendStep {
             .filter(|next| full && *next < read.next);
         Ok(FailedPage {
             count: read.count,
-            messages: read.failed.into_iter().map(FailedMessage::from).collect(),
+            messages: read
+                .failed
+                .into_iter()
+                .map(XmipFailedMessage::from)
+                .collect(),
             next,
         })
     }

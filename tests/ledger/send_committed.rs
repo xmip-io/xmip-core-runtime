@@ -5,7 +5,7 @@ mod lost_reply;
 use std::path::Path;
 use std::sync::Arc;
 
-use journey::JourneyState;
+use journey::XmipJourneyState;
 use persist::storage::XmipStorage;
 use transport_sqlite::SqliteTransport;
 use xmip_core_runtime::fixture::{Failing, FarEnd, Operation};
@@ -107,7 +107,10 @@ fn recover(name: &str, processed: bool) {
     child.killed();
     assert_eq!(rows(&place), [b"order 1".to_vec()]);
     let storage = test_node(&place);
-    assert_ne!(journey(storage.as_ref(), id).state, JourneyState::Completed);
+    assert_ne!(
+        journey(storage.as_ref(), id).state,
+        XmipJourneyState::Completed
+    );
     let other = configure::fixture::test_cluster().node_scope(1);
     on_node(
         &storage,
@@ -115,10 +118,13 @@ fn recover(name: &str, processed: bool) {
         sending(&place, other),
         |runtime, _, _| {
             dispatching(runtime, |told| told.wait_for(id, "completed"));
-            assert_eq!(waiting(runtime), [] as [xcore::JourneyId; 0]);
+            assert_eq!(waiting(runtime), [] as [xcore::XmipJourneyId; 0]);
         },
     );
-    assert_eq!(journey(storage.as_ref(), id).state, JourneyState::Completed);
+    assert_eq!(
+        journey(storage.as_ref(), id).state,
+        XmipJourneyState::Completed
+    );
     assert_eq!(rows(&place), [b"order 1".to_vec()]);
     if processed {
         assert_eq!(process_orders(&place), [b"order 1".to_vec()]);

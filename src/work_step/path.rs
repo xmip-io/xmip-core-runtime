@@ -22,7 +22,7 @@ use observe::WorkProcessInstance;
 use observe::work_process_instance::InstanceHop;
 use persist::storage::{Ask, HopRecord, Query};
 use xcore::clock::nanos;
-use xcore::{JourneyId, MessageId};
+use xcore::{XmipJourneyId, XmipMessageId};
 
 use super::WorkStep;
 
@@ -75,8 +75,8 @@ impl WorkStep {
         let messages = instance
             .history
             .iter()
-            .filter_map(|entry| entry.message.parse::<MessageId>().ok())
-            .map(MessageId::value);
+            .filter_map(|entry| entry.message.parse::<XmipMessageId>().ok())
+            .map(XmipMessageId::value);
         self.path(messages)
     }
 }
@@ -99,10 +99,10 @@ pub fn hop(record: &HopRecord) -> InstanceHop {
         node: record.node.clone(),
         definition: record.definition.clone(),
         port: record.port.clone(),
-        message: MessageId::new(record.message).to_string(),
+        message: XmipMessageId::new(record.message).to_string(),
         journey: record
             .journey
-            .map_or_default(|journey| JourneyId::new(journey).to_string()),
+            .map_or_default(|journey| XmipJourneyId::new(journey).to_string()),
         at_unix_nanos: i64::try_from(record.at_unix_nanos).unwrap_or(i64::MAX),
     }
 }

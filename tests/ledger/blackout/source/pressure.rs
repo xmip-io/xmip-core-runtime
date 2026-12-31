@@ -2,14 +2,14 @@
 use super::*;
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicU64, Ordering};
-use xcore::StreamId;
+use xcore::XmipStreamId;
 use xmip_core_runtime::message_path::Runtime;
 
 struct Sequence(AtomicU64);
 
 impl Sequence {
-    fn stream(&self) -> StreamId {
-        StreamId::new(u128::from(self.0.load(Ordering::Relaxed)))
+    fn stream(&self) -> XmipStreamId {
+        XmipStreamId::new(u128::from(self.0.load(Ordering::Relaxed)))
     }
 }
 
@@ -55,19 +55,19 @@ fn probe(interrupt: bool) -> receive::ReceivedStream {
 // Simulate a completed conversion awaiting its Message while another
 // input is still arriving. Both are private when this worker is killed.
 fn converted(storage: &dyn persist::storage::XmipStorage) {
-    use persist::storage::{ReceiveInput, StreamChunk, StreamDigest, StreamRecord};
-    let stream = StreamId::new(499);
+    use persist::storage::{ReceiveInput, XmipStreamChunk, XmipStreamDigest, XmipStreamRecord};
+    let stream = XmipStreamId::new(499);
     let bytes = b"converted".to_vec();
-    let mut digest = StreamDigest::default();
+    let mut digest = XmipStreamDigest::default();
     digest.update(&bytes);
-    let end = StreamRecord {
+    let end = XmipStreamRecord {
         stream,
         chunks: 1,
         length: bytes.len() as u64,
         digest: digest.finish(),
         written_unix_nanos: 0,
     };
-    let chunk = StreamChunk {
+    let chunk = XmipStreamChunk {
         stream,
         index: 0,
         bytes,
@@ -96,7 +96,7 @@ pub(crate) fn partial() {
 fn private_cleanup_survives_sustained_redelivery_and_blackout() {
     let place = directory("source-pressure");
     let ids = Sequence(AtomicU64::new(1000));
-    let interrupted = StreamId::new(500);
+    let interrupted = XmipStreamId::new(500);
     let original = ids.stream();
     let mut expected = Vec::new();
     // An immediate restart preserves the private copy. A second restart
@@ -150,7 +150,7 @@ fn private_cleanup_survives_sustained_redelivery_and_blackout() {
             storage.read_chunk(interrupted, 0).expect("sweep").is_some(),
             pass != 2
         );
-        let prepared = StreamId::new(499);
+        let prepared = XmipStreamId::new(499);
         assert_eq!(
             storage.read_stream(prepared).expect("prepared").is_some(),
             pass != 2
@@ -165,7 +165,7 @@ fn private_cleanup_survives_sustained_redelivery_and_blackout() {
         // A Stream ID alone is insufficient authority for legacy recovery.
         storage
             .receive_input(persist::storage::ReceiveInput::Reindex(
-                xcore::MessageId::new(42),
+                xcore::XmipMessageId::new(42),
                 original,
             ))
             .expect("no private child");

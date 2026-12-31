@@ -15,7 +15,7 @@
 //!   queue, delivered once.
 
 use action::Act;
-use journey::JourneyState;
+use journey::XmipJourneyState;
 use route::Subscriber;
 use xmip_core_runtime::fixture::{FarEnd, Operation};
 use xmip_core_runtime::ledger::CHUNK;
@@ -57,7 +57,7 @@ fn a_retry_of_a_message_another_writer_moved_after_it_was_read_is_refused_and_wr
             );
             assert_eq!(
                 journey(storage.as_ref(), id).state,
-                JourneyState::Completed,
+                XmipJourneyState::Completed,
                 "the other writer's state stands"
             );
             assert!(waiting(runtime).is_empty(), "not put back in its queue");
@@ -93,7 +93,7 @@ fn a_sequential_scan_never_sends_a_message_another_node_sent_between_its_read_an
             dispatching(runtime, |told| told.wait_for(ids[1], "completed"));
             assert_eq!(
                 journey(storage.as_ref(), ids[0]).state,
-                JourneyState::Completed
+                XmipJourneyState::Completed
             );
         },
     );
@@ -141,7 +141,7 @@ fn a_publication_asked_again_after_a_lost_answer_never_resends_what_another_node
     );
     assert_eq!(
         journey(storage.as_ref(), id).state,
-        JourneyState::Completed,
+        XmipJourneyState::Completed,
         "the other node's send stands"
     );
     assert!(took(&taken).is_empty(), "never sent from here");

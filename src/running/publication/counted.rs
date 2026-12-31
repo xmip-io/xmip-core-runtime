@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use observe::{Count, FailedMessages, Figure, Kind, Snapshot};
+use observe::{Count, Figure, Kind, Snapshot, XmipFailedMessages};
 
 use super::drawn::counts;
 use crate::running::Running;
@@ -48,7 +48,7 @@ impl Running {
 pub(super) fn failed_messages(
     node: &str,
     figures: &BTreeMap<String, PortFigures>,
-) -> Vec<FailedMessages> {
+) -> Vec<XmipFailedMessages> {
     let published = figures
         .iter()
         .map(|(port, figures)| figures.published(node, port));

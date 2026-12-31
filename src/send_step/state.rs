@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use super::admission::{Owned, Places};
 use super::{Departure, PortFigures, figures, settles, steps};
@@ -14,7 +14,7 @@ use crate::sequence::Queued;
 
 /// One active local send and the next holder seen in the same head read.
 pub(super) struct Ahead {
-    pub(super) id: JourneyId,
+    pub(super) id: XmipJourneyId,
     pub(super) holder: u128,
     pub(super) next: Option<u128>,
 }
@@ -28,20 +28,20 @@ pub(super) struct State {
     /// as its last read of the Ledger showed: one entry per queue, however
     /// many wait, as `xmip-core-schedule` decides ([`schedule::due::Due`]).
     pub(super) due: HashMap<u128, schedule::due::Due>,
-    pub(super) owned: HashMap<JourneyId, Owned>,
+    pub(super) owned: HashMap<XmipJourneyId, Owned>,
     /// Places in the Send pool admitted for Messages not yet owned, in
     /// each lane.
     pub(super) admitted: Places,
     pub(super) peak: Places,
     /// Found unclaimed by a scan, each under a place admitted in its lane,
     /// being claimed on a send thread.
-    pub(super) taking: HashMap<JourneyId, Lane>,
+    pub(super) taking: HashMap<XmipJourneyId, Lane>,
     /// Claimed by this node in a Publication not yet handed to it, by
     /// Journey, each with its due time and place where a read met it: its
     /// place is readable once the write is, before
     /// [`super::SendStep::handed`], and a read passes it as one owned here,
     /// its place kept for the pass it is handed to (`super::admission`).
-    pub(super) publishing: HashMap<JourneyId, Option<(u64, u64)>>,
+    pub(super) publishing: HashMap<XmipJourneyId, Option<(u64, u64)>>,
     /// Queues holding Messages the pool had no room for, read again once a
     /// place frees.
     pub(super) starved: Vec<u128>,
@@ -55,7 +55,7 @@ pub(super) struct State {
     /// in the Ledger instead (`persist::storage::Held::failed`). A Resume
     /// moves a Message to a new place, where it is read again. By queue, so
     /// a whole read of one forgets what has left it.
-    pub(super) passed: HashMap<u128, HashSet<(JourneyId, u64)>>,
+    pub(super) passed: HashMap<u128, HashSet<(XmipJourneyId, u64)>>,
 
     /// By queue, where its reads go on from: the place after the last
     /// Message due since it was held that a read passed
@@ -81,7 +81,7 @@ pub(super) struct State {
     pub(super) ahead: HashMap<u128, Ahead>,
     /// By the Message ahead of it in its send here, the next of its
     /// sequence, waiting beside it under its claim (`super::beside`).
-    pub(super) beside: HashMap<JourneyId, Departure>,
+    pub(super) beside: HashMap<XmipJourneyId, Departure>,
     /// The Send Ports this node sends, each with whether a Message of it
     /// that failed blocks its sequence: what an operator's act on one of
     /// its Messages is decided by.

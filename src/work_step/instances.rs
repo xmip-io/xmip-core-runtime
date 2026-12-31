@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use observe::work_process_instance::InstanceKind;
 use observe::{WorkProcessInstance, WorkProcessInstances};
 use persist::storage::{Ask, Query};
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xcore::clock::nanos;
 use xcore::lock::Locked;
 
@@ -36,7 +36,7 @@ pub use described::of as described;
 use super::WorkStep;
 use super::path::settling;
 use super::running::Running;
-use crate::send_step::{FAILED_WINDOW, FailedMessage};
+use crate::send_step::{FAILED_WINDOW, XmipFailedMessage};
 
 /// How many of a Work Process's newest Instances its node publishes.
 pub const INSTANCE_WINDOW: usize = 20;
@@ -64,7 +64,7 @@ pub(super) struct Window {
     turned: BTreeSet<String>,
     /// The Messages that failed in its queue, as last read, and when, on
     /// the step's clock; none where they are to be read again.
-    failed: Option<(i128, u64, Vec<observe::FailedMessage>)>,
+    failed: Option<(i128, u64, Vec<observe::XmipFailedMessage>)>,
     /// When the paths of its Instances that settle were last read, on the
     /// step's clock; none where they are to be read again.
     paths: Option<i128>,
@@ -333,7 +333,7 @@ impl WorkStep {
         let found = self.storage.query(&query).map_err(|why| unanswered(&why))?;
         let mut instances = Vec::with_capacity(found.len());
         for id in found {
-            let was = known.get(&JourneyId::new(id).to_string());
+            let was = known.get(&XmipJourneyId::new(id).to_string());
             if let Some(ended) = was.filter(|was| ["completed", DISMISSED].contains(&&*was.state)) {
                 instances.push(ended.clone());
                 continue;
@@ -362,7 +362,7 @@ impl WorkStep {
         &self,
         running: &Running,
         most: u32,
-    ) -> Result<(u64, Vec<observe::FailedMessage>, Option<i128>), String> {
+    ) -> Result<(u64, Vec<observe::XmipFailedMessage>, Option<i128>), String> {
         let read = self
             .storage
             .read_failed(running.queue, 0, most.max(1))
@@ -376,7 +376,7 @@ impl WorkStep {
         let failed = read
             .failed
             .into_iter()
-            .map(|one| observe::FailedMessage::from(FailedMessage::from(one)))
+            .map(|one| observe::XmipFailedMessage::from(XmipFailedMessage::from(one)))
             .collect();
         Ok((read.count, failed, oldest))
     }

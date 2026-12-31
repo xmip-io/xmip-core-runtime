@@ -37,10 +37,10 @@ use std::sync::Arc;
 
 use codec::CodecError;
 use persist::storage::{
-    ChunkReader, Chunked, StreamChunk, StreamDigest, StreamRecord, XmipStorage,
+    ChunkReader, Chunked, XmipStorage, XmipStreamChunk, XmipStreamDigest, XmipStreamRecord,
 };
-use stream::{Content, Stream};
-use xcore::{StreamId, Word};
+use stream::{Content, XmipStream};
+use xcore::{Word, XmipStreamId};
 
 mod audit_chain;
 mod delivery;
@@ -67,7 +67,7 @@ pub const CHUNK: usize = SEGMENTS * transport::TCP_SEGMENT;
 /// What the Ledger holds of a Stream once [`write_stream`] has written it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Kept {
-    pub stream: StreamId,
+    pub stream: XmipStreamId,
     /// Its length, in bytes.
     pub length: u64,
     /// How many chunks it was written in; one at least, an empty Stream one
@@ -79,8 +79,8 @@ impl Kept {
     /// The Stream it is: kept in the Ledger behind `storage`, read back a
     /// chunk at a time, never whole until a gate asks for it whole.
     #[must_use]
-    pub fn stream(&self, storage: &Arc<dyn XmipStorage>, media_type: Option<Word>) -> Stream {
-        Stream::kept(
+    pub fn stream(&self, storage: &Arc<dyn XmipStorage>, media_type: Option<Word>) -> XmipStream {
+        XmipStream::kept(
             self.stream,
             self.length,
             media_type,
@@ -98,14 +98,14 @@ impl Kept {
 /// (`persist::storage::ChunkReader`).
 pub struct Chunks {
     storage: Arc<dyn XmipStorage>,
-    stream: StreamId,
+    stream: XmipStreamId,
     length: u64,
 }
 
 impl Chunks {
     /// The chunks of `stream` behind `storage`, `length` bytes together.
     #[must_use]
-    pub fn of(storage: Arc<dyn XmipStorage>, stream: StreamId, length: u64) -> Self {
+    pub fn of(storage: Arc<dyn XmipStorage>, stream: XmipStreamId, length: u64) -> Self {
         Self {
             storage,
             stream,
@@ -114,7 +114,7 @@ impl Chunks {
     }
 
     /// The Stream `stream` as a Message record read back refers to it
-    /// (`message::Message::from_record`): its length, from its own record
+    /// (`message::XmipMessage::from_record`): its length, from its own record
     /// — the one home of it — and its chunks behind `storage`.
     ///
     /// # Errors
@@ -122,7 +122,7 @@ impl Chunks {
     /// In words, where its record cannot be read or the Ledger holds none.
     pub fn referred(
         storage: &Arc<dyn XmipStorage>,
-        stream: StreamId,
+        stream: XmipStreamId,
     ) -> Result<(u64, Arc<dyn Content>), CodecError> {
         let record = storage
             .read_stream(stream)
@@ -135,7 +135,10 @@ impl Chunks {
     /// Message under a claim (`persist::storage::Claimed`) — its chunks
     /// behind `storage`.
     #[must_use]
-    pub fn kept(storage: &Arc<dyn XmipStorage>, record: &StreamRecord) -> (u64, Arc<dyn Content>) {
+    pub fn kept(
+        storage: &Arc<dyn XmipStorage>,
+        record: &XmipStreamRecord,
+    ) -> (u64, Arc<dyn Content>) {
         let chunks = Self::of(Arc::clone(storage), record.stream, record.length);
         (record.length, Arc::new(chunks))
     }
@@ -150,12 +153,12 @@ impl Chunks {
 /// Message.
 pub fn read_message(
     storage: &Arc<dyn XmipStorage>,
-    id: xcore::MessageId,
-) -> Result<Option<message::Message>, String> {
+    id: xcore::XmipMessageId,
+) -> Result<Option<message::XmipMessage>, String> {
     let Some(kept) = storage.read_message(id).map_err(|e| e.to_string())? else {
         return Ok(None);
     };
-    message::Message::from_record(&kept.body, |stream| Chunks::referred(storage, stream))
+    message::XmipMessage::from_record(&kept.body, |stream| Chunks::referred(storage, stream))
         .map(Some)
         .map_err(|why| format!("the Message {id}: {why}"))
 }
@@ -197,7 +200,7 @@ impl Content for Chunks {
 /// acknowledged.
 pub fn write_stream(
     storage: &dyn XmipStorage,
-    stream: StreamId,
+    stream: XmipStreamId,
     content: &mut dyn Read,
     chunk: usize,
 ) -> Result<Kept, String> {
@@ -206,7 +209,7 @@ pub fn write_stream(
 
 pub(crate) fn write_digested(
     storage: &dyn XmipStorage,
-    stream: StreamId,
+    stream: XmipStreamId,
     content: &mut dyn Read,
     chunk: usize,
     source: Option<&crate::message_path::Source>,
@@ -217,7 +220,7 @@ pub(crate) fn write_digested(
         length: 0,
         chunks: 0,
     };
-    let mut digest = StreamDigest::default();
+    let mut digest = XmipStreamDigest::default();
     let unread = |failed: io::Error| format!("the Stream could not be read: {failed}");
     let mut pending = fill(content, chunk).map_err(unread)?;
     loop {
@@ -228,7 +231,7 @@ pub(crate) fn write_digested(
         };
         kept.length += pending.len() as u64;
         digest.update(&pending);
-        let written = StreamChunk {
+        let written = XmipStreamChunk {
             stream,
             index: kept.chunks,
             bytes: pending,
@@ -238,8 +241,8 @@ pub(crate) fn write_digested(
         let Some(next) = next else {
             // The last chunk, and the Stream's own record with it: the one
             // home of its length and its digest
-            // (`persist::storage::StreamRecord`).
-            let ended = StreamRecord {
+            // (`persist::storage::XmipStreamRecord`).
+            let ended = XmipStreamRecord {
                 stream,
                 length: kept.length,
                 chunks: kept.chunks,
@@ -327,7 +330,7 @@ mod tests {
         let storage = storage();
         let content: Vec<u8> = (0..10_000u32).map(|n| (n % 251) as u8).collect();
         for (chunk, chunks) in [(4096, 3), (5000, 2), (10_000, 1), (20_000, 1)] {
-            let stream = StreamId::new(chunk as u128);
+            let stream = XmipStreamId::new(chunk as u128);
             let kept =
                 write_stream(storage, stream, &mut content.as_slice(), chunk).expect("written");
             assert_eq!(
@@ -357,7 +360,7 @@ mod tests {
         let content: Vec<u8> = (0..10_000u32).map(|n| (n % 251) as u8).collect();
         let kept = write_stream(
             storage.as_ref(),
-            StreamId::new(7),
+            XmipStreamId::new(7),
             &mut content.as_slice(),
             4096,
         )
@@ -373,7 +376,7 @@ mod tests {
         assert_eq!(piece, content[..5000]);
         assert_eq!(stream.load().expect("whole"), content.as_slice());
         let missing = Kept {
-            stream: StreamId::new(8),
+            stream: XmipStreamId::new(8),
             length: 3,
             chunks: 1,
         }
@@ -384,7 +387,7 @@ mod tests {
     #[test]
     fn a_stream_s_record_keeps_the_sha_256_of_its_bytes_taken_as_they_passed() {
         let storage = storage();
-        let stream = StreamId::new(40);
+        let stream = XmipStreamId::new(40);
         write_stream(storage, stream, &mut b"abc".as_slice(), 1).expect("written");
         let kept = storage.read_stream(stream).expect("read").expect("there");
         assert_eq!(kept.chunks, 3, "a chunk a byte");
@@ -398,7 +401,7 @@ mod tests {
     fn an_empty_stream_is_one_empty_chunk() {
         let kept_in = in_memory();
         let storage = kept_in.as_ref();
-        let stream = StreamId::new(1);
+        let stream = XmipStreamId::new(1);
         let kept = write_stream(storage, stream, &mut [].as_slice(), 4096).expect("written");
         assert_eq!((kept.length, kept.chunks), (0, 1));
         let only = storage.read_chunk(stream, 0).expect("read").expect("there");
@@ -412,14 +415,14 @@ mod tests {
     fn a_chunk_lost_after_publication_is_refused_in_words() {
         let storage = in_memory();
         let content: Vec<u8> = (0..10_000u32).map(|n| (n % 251) as u8).collect();
-        let whole = StreamId::new(20);
+        let whole = XmipStreamId::new(20);
         let kept =
             write_stream(storage.as_ref(), whole, &mut content.as_slice(), 4096).expect("written");
         assert_eq!(kept.chunks, 3);
         // The same Stream kept again without one of its chunks: the middle
         // one, and the last.
         for (lost, at) in [(1u32, 21u128), (2, 22)] {
-            let stream = StreamId::new(at);
+            let stream = XmipStreamId::new(at);
             for index in (0..kept.chunks).filter(|index| *index != lost) {
                 let mut chunk = storage
                     .read_chunk(whole, index)
@@ -445,11 +448,11 @@ mod tests {
 
     #[test]
     fn two_messages_refer_to_one_stream_written_once_and_both_read_it_whole() {
-        use message::{Message, MessageSection, MessageTreatment};
-        use xcore::{MessageId, SectionId};
+        use message::{XmipMessage, XmipMessageSection, XmipMessageTreatment};
+        use xcore::{SectionId, XmipMessageId};
         let storage = in_memory();
         let content: Vec<u8> = (0..10_000u32).map(|n| (n % 251) as u8).collect();
-        let stream = StreamId::new(30);
+        let stream = XmipStreamId::new(30);
         let kept =
             write_stream(storage.as_ref(), stream, &mut content.as_slice(), 4096).expect("written");
         let written = storage
@@ -457,20 +460,20 @@ mod tests {
             .expect("read")
             .expect("its record");
         assert_eq!((written.length, written.chunks), (10_000, 3));
-        let section = MessageSection {
+        let section = XmipMessageSection {
             section_id: SectionId::new(1),
             name: None,
             stream: kept.stream(storage, None),
             contract: None,
         };
-        let received = Message::received(
-            MessageId::new(31),
+        let received = XmipMessage::received(
+            XmipMessageId::new(31),
             vec![section],
             context::Context::new(),
-            MessageTreatment::default(),
+            XmipMessageTreatment::default(),
         );
         // A Message assigned from it refers to the same Stream.
-        let assigned = received.assigned(MessageId::new(32), context::Context::new());
+        let assigned = received.assigned(XmipMessageId::new(32), context::Context::new());
         for message in [&received, &assigned] {
             storage
                 .write_message(&message_record(message))
@@ -480,11 +483,12 @@ mod tests {
         assert_eq!(again, Some(written), "one record, written once");
         for id in [31, 32] {
             let kept = storage
-                .read_message(MessageId::new(id))
+                .read_message(XmipMessageId::new(id))
                 .expect("read")
                 .expect("there");
-            let read = Message::from_record(&kept.body, |stream| Chunks::referred(storage, stream))
-                .expect("read back");
+            let read =
+                XmipMessage::from_record(&kept.body, |stream| Chunks::referred(storage, stream))
+                    .expect("read back");
             let section = &read.sections()[0].stream;
             assert_eq!(section.id(), stream);
             assert_eq!(section.load().expect("whole"), content.as_slice());
@@ -498,8 +502,8 @@ mod tests {
                 Err(io::Error::other("the connection broke"))
             }
         }
-        let refused =
-            write_stream(storage(), StreamId::new(1), &mut Broken, 4096).expect_err("unreadable");
+        let refused = write_stream(storage(), XmipStreamId::new(1), &mut Broken, 4096)
+            .expect_err("unreadable");
         assert!(refused.contains("the connection broke"), "{refused}");
     }
 }

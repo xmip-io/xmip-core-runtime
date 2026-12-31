@@ -1,10 +1,10 @@
 //! Assemble a Batch in member order with a cache local to this act.
 use super::{Made, Running, Runtime, arrival, stored};
 use crate::budget::Budget;
-use message::Message;
+use message::XmipMessage;
 use process::Event;
 use std::collections::HashMap;
-use xcore::MessageId;
+use xcore::XmipMessageId;
 
 /// The Messages `messages` made one at `node`: their Sections in order,
 /// the first one's context.
@@ -35,7 +35,7 @@ pub(in crate::work_step) fn combine(
         sections.extend_from_slice(member(id)?.sections());
     }
     drop(cache);
-    let batch = first.batched(MessageId::new(runtime.ids.next_u128()), sections);
+    let batch = first.batched(XmipMessageId::new(runtime.ids.next_u128()), sections);
     let id = made.add(batch);
     Ok(Event::Done {
         node,
@@ -50,7 +50,7 @@ struct Members<'a> {
     chunk: u64,
     charged: u64,
     persist: Option<bool>,
-    cached: HashMap<u128, Message>,
+    cached: HashMap<u128, XmipMessage>,
 }
 
 impl<'a> Members<'a> {
@@ -67,8 +67,8 @@ impl<'a> Members<'a> {
     fn get(
         &mut self,
         id: u128,
-        read: impl FnOnce() -> Result<Message, String>,
-    ) -> Result<Message, String> {
+        read: impl FnOnce() -> Result<XmipMessage, String>,
+    ) -> Result<XmipMessage, String> {
         if self.persist == Some(true) {
             return read();
         }
@@ -77,7 +77,7 @@ impl<'a> Members<'a> {
         }
         let message = read()?;
         if self.persist.is_none() {
-            let metadata = size_of::<Message>().saturating_add(size_of_val(message.sections()));
+            let metadata = size_of::<XmipMessage>().saturating_add(size_of_val(message.sections()));
             let bytes = message.length().saturating_add(metadata as u64);
             // Never wait while holding a prefix. A concurrent worker may
             // have taken the last available bytes during the Ledger read.
@@ -110,20 +110,20 @@ impl Drop for Members<'_> {
 mod tests {
     use super::*;
     use context::Context;
-    use message::MessageTreatment;
+    use message::XmipMessageTreatment;
 
-    fn member(id: u128) -> Message {
-        Message::received(
-            MessageId::new(id),
+    fn member(id: u128) -> XmipMessage {
+        XmipMessage::received(
+            XmipMessageId::new(id),
             Vec::new(),
             Context::new(),
-            MessageTreatment::default(),
+            XmipMessageTreatment::default(),
         )
     }
 
     #[test]
     fn concurrent_assemblies_cannot_spend_the_same_allowance() {
-        let one = size_of::<Message>() as u64;
+        let one = size_of::<XmipMessage>() as u64;
         let budget = Budget::new(2 * one);
         let mut first = Members::new(&budget, 3 * one, None);
         first.get(1, || Ok(member(1))).expect("first");
@@ -143,10 +143,10 @@ mod tests {
 
     #[test]
     fn a_failed_member_read_returns_the_allowance_to_debatch() {
-        let one = size_of::<Message>() as u64;
+        let one = size_of::<XmipMessage>() as u64;
         let budget = Budget::new(2 * one);
         budget.try_charge(one).expect("staged child");
-        let combine = || -> Result<Message, String> {
+        let combine = || -> Result<XmipMessage, String> {
             let mut members = Members::new(&budget, 2 * one, None);
             members.get(1, || Ok(member(1)))?;
             assert_eq!(budget.held(), 2 * one);
@@ -159,7 +159,7 @@ mod tests {
 
     #[test]
     fn the_chunk_limit_releases_the_prefix_and_explicit_modes_keep_their_choice() {
-        let one = size_of::<Message>() as u64;
+        let one = size_of::<XmipMessage>() as u64;
         let budget = Budget::new(3 * one);
         let mut auto = Members::new(&budget, one, None);
         auto.get(1, || Ok(member(1))).expect("fits");

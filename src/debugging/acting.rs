@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use debugger::{Breakpoint, Change, Read, Which, of_subscription, subscription};
 use xcore::told::told;
-use xcore::{ExecutionPhase, IdGenerator as _, JourneyId, Severity, UuidV7Generator};
+use xcore::{ExecutionPhase, IdGenerator as _, Severity, UuidV7Generator, XmipJourneyId};
 
 use super::Debugging;
 
@@ -124,7 +124,7 @@ impl Debugging {
     /// take it.
     pub fn resume(&self, journey: u128, who: &str) -> Result<String, String> {
         let by = who.to_string();
-        let id = JourneyId::new(journey);
+        let id = XmipJourneyId::new(journey);
         if !self.changed("resume", &Change::Resume { journey, by })? {
             return Err(format!("REFUSED: the Journey {id} is not paused"));
         }
@@ -146,7 +146,7 @@ impl Debugging {
             ..Read::default()
         };
         let standing = self.read(read)?;
-        let paused = |one: &debugger::PausedJourney| !one.goes_on(&standing.activation);
+        let paused = |one: &debugger::XmipPausedJourney| !one.goes_on(&standing.activation);
         Ok(standing.paused.iter().any(paused))
     }
 
@@ -167,8 +167,8 @@ impl Debugging {
     }
 
     /// `paused` shown to `who`, its content with it.
-    pub(super) fn shown(&self, paused: &debugger::PausedJourney, who: &str) {
-        let id = JourneyId::new(paused.journey).to_string();
+    pub(super) fn shown(&self, paused: &debugger::XmipPausedJourney, who: &str) {
+        let id = XmipJourneyId::new(paused.journey).to_string();
         let said = format!("The paused Journey {id} read by {who}, its content with it");
         self.acted("read", &id, who, &said);
     }
@@ -178,7 +178,10 @@ impl Debugging {
     pub(super) fn audited(&self, act: &str, (journey, name): (u128, &str), said: Option<&str>) {
         let properties = BTreeMap::from([
             ("node".to_string(), self.node.clone()),
-            ("journey".to_string(), JourneyId::new(journey).to_string()),
+            (
+                "journey".to_string(),
+                XmipJourneyId::new(journey).to_string(),
+            ),
             ("subscription".to_string(), name.to_string()),
         ]);
         self.recorded(act, said, properties);

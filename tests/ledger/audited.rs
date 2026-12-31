@@ -8,8 +8,8 @@ use std::assert_matches;
 use std::io::{Cursor, Read};
 use std::sync::Arc;
 
-use message::Message;
-use persist::storage::{Ask, AuditEntry, ChunkReader, Query, Span, StreamDigest, XmipStorage};
+use message::XmipMessage;
+use persist::storage::{Ask, AuditEntry, ChunkReader, Query, Span, XmipStorage, XmipStreamDigest};
 use receive::ReceivedStream;
 use xcore::AuditId;
 use xmip_core_runtime::ledger::{CHUNK, Chunks};
@@ -54,7 +54,7 @@ fn published(storage: &Arc<dyn XmipStorage>, content: &[u8], chunk: usize) -> Au
 }
 
 fn digest(content: &[u8]) -> [u8; 32] {
-    let mut digest = StreamDigest::default();
+    let mut digest = XmipStreamDigest::default();
     digest.update(content);
     digest.finish()
 }
@@ -70,7 +70,7 @@ fn an_audited_publish_carries_its_message_and_its_stream_s_bytes() {
     assert!(entry.categories().names().any(|name| name == "Routing"));
 
     let audited = kept.audited.as_ref().expect("an act on a Message");
-    let message = Message::from_record(&audited.message, |stream| {
+    let message = XmipMessage::from_record(&audited.message, |stream| {
         Chunks::referred(&storage, stream)
     })
     .expect("the Message in its one form");

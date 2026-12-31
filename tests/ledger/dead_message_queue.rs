@@ -17,11 +17,11 @@ use std::assert_matches;
 use std::io::Cursor;
 use std::sync::Arc;
 
-use journey::Journey;
+use journey::XmipJourney;
 use persist::storage::{Ask, Query, Span, XmipStorage, dead_message_queue, named};
 use receive::ReceivedStream;
 use route::Subscription;
-use xcore::{AuditId, MessageId};
+use xcore::{AuditId, XmipMessageId};
 use xmip_core_runtime::configured_subscription::ConfiguredSubscription;
 use xmip_core_runtime::fixture::Operation;
 use xmip_core_runtime::ledger::CHUNK;
@@ -66,7 +66,7 @@ fn taken_up(storage: &Arc<dyn XmipStorage>, subscriptions: &[Subscription]) -> A
 
 /// Carry `count` invoices nothing matches through the receive path: the
 /// Messages they became.
-pub(super) fn unmatched(storage: &Arc<dyn XmipStorage>, count: u32) -> Vec<MessageId> {
+pub(super) fn unmatched(storage: &Arc<dyn XmipStorage>, count: u32) -> Vec<XmipMessageId> {
     on_runtime_with(storage, CHUNK, &[elsewhere()], |runtime, pickup, gate| {
         (0..count)
             .map(|number| {
@@ -80,7 +80,7 @@ pub(super) fn unmatched(storage: &Arc<dyn XmipStorage>, count: u32) -> Vec<Messa
                 let Arrived::Unroutable { work, .. } = &carried.arrived else {
                     panic!("nothing matched: {:?}", carried.arrived);
                 };
-                assert_eq!(carried.journeys, [] as [Journey; 0]);
+                assert_eq!(carried.journeys, [] as [XmipJourney; 0]);
                 work.message.message_id()
             })
             .collect()
@@ -115,7 +115,7 @@ fn a_message_nothing_matched_is_kept_with_why_and_listed_oldest_first() {
     let page = storage
         .read_dead(queue, dead[1].sequence + 1, 2)
         .expect("read");
-    let next: Vec<MessageId> = page.dead.iter().map(|one| one.message.message).collect();
+    let next: Vec<XmipMessageId> = page.dead.iter().map(|one| one.message.message).collect();
     assert_eq!(next, messages[2..4]);
 }
 

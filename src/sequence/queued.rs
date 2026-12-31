@@ -4,7 +4,7 @@
 //! 2026-11-22).
 
 use persist::storage::Held;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use super::kept::Kept;
 
@@ -13,7 +13,7 @@ use super::kept::Kept;
 /// who holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Queued {
-    pub journey: JourneyId,
+    pub journey: XmipJourneyId,
     /// Its due time as the index keeps it, and its place in its queue.
     pub at: (u64, u64),
     /// When it began waiting for admission, in Storage clock nanoseconds.

@@ -15,10 +15,10 @@ use std::assert_matches;
 use std::time::Duration;
 
 use action::Act;
-use journey::{Journey, JourneyState};
+use journey::{XmipJourney, XmipJourneyState};
 use persist::storage::{XmipStorage, named};
 use route::Subscriber;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xmip_core_runtime::fixture::Operation;
 use xmip_core_runtime::held_work::pick_up;
 use xmip_core_runtime::ledger::CHUNK;
@@ -38,7 +38,7 @@ fn queue(storage: &dyn XmipStorage) -> (u64, Vec<u64>) {
 
 /// The Messages waiting in the queue of the Send Port `onward` leads to,
 /// oldest first.
-fn waiting_to_send(runtime: &Runtime<'_>) -> Vec<JourneyId> {
+fn waiting_to_send(runtime: &Runtime<'_>) -> Vec<XmipJourneyId> {
     let queue = runtime.send.queue(&Subscriber::SendPort("Out".to_string()));
     let read = runtime.storage.read_held(queue, 0, 64).expect("read");
     read.held.iter().map(|held| held.hold.journey).collect()
@@ -108,8 +108,8 @@ fn a_held_message_picked_up_moves_to_its_send_ports_queue_in_one_write() {
         );
         assert_eq!(pickup.standing()[0].held, 0);
         let record = storage.read_journey(id).expect("read").expect("there");
-        let journey = Journey::from_record(&record.body).expect("a Journey");
-        assert_eq!(journey.state, JourneyState::Active, "still to be sent");
+        let journey = XmipJourney::from_record(&record.body).expect("a Journey");
+        assert_eq!(journey.state, XmipJourneyState::Active, "still to be sent");
         let message = journey.messages()[0];
         let chunk = storage.read_chunk(message.stream_id, 0).expect("read");
         assert_eq!(chunk.expect("its Stream").bytes, b"order 1");
@@ -165,7 +165,7 @@ fn what_cannot_be_read_or_moved_is_read_again_from_its_place_and_nothing_is_pass
             pick_up(runtime, pickup, one).expect("picked up");
         }
         assert_eq!(queue(storage.as_ref()), (0, Vec::new()), "both moved on");
-        let ids: Vec<JourneyId> = last.iter().map(|one| one.held.hold.journey).collect();
+        let ids: Vec<XmipJourneyId> = last.iter().map(|one| one.held.hold.journey).collect();
         assert_eq!(waiting_to_send(runtime), ids, "in the order they were held");
     });
 }

@@ -5,9 +5,9 @@
 use std::io::{self, Read, Write};
 
 use codec::encoding::Encoding;
-use message::{Message, MessageCreationSource, MessageSection};
-use stream::Stream;
-use xcore::{MessageId, SectionId, StreamId, Word};
+use message::{XmipMessage, XmipMessageCreationSource, XmipMessageSection};
+use stream::XmipStream;
+use xcore::{SectionId, Word, XmipMessageId, XmipStreamId};
 
 use super::{Action, Check, Contracts};
 use crate::budget::Ceiling;
@@ -53,7 +53,7 @@ impl Check {
     }
 
     /// `source` as a step reads it: in UTF-8 where it says an encoding.
-    fn text<'a>(&self, source: &'a Stream) -> Result<&'a Stream, Refused> {
+    fn text<'a>(&self, source: &'a XmipStream) -> Result<&'a XmipStream, Refused> {
         source
             .utf8()
             .map_err(|refused| match (refused, source.encoding()) {
@@ -69,9 +69,9 @@ impl Check {
     fn apply(
         &self,
         runtime: &Runtime<'_>,
-        message: Message,
+        message: XmipMessage,
         ceiling: Ceiling,
-    ) -> Result<Message, Refused> {
+    ) -> Result<XmipMessage, Refused> {
         let source = &message.sections()[0].stream;
         let changed = match self.action.as_ref() {
             Action::Prepare(_) | Action::Debatch(_) => return Ok(message),
@@ -94,7 +94,7 @@ impl Check {
                 let context = message
                     .context()
                     .following([(unit.property().clone(), value)]);
-                return Ok(message.assigned(MessageId::new(runtime.ids.next_u128()), context));
+                return Ok(message.assigned(XmipMessageId::new(runtime.ids.next_u128()), context));
             }
             #[cfg(feature = "dynamic-loading")]
             Action::Promoted(unit) => {
@@ -112,7 +112,7 @@ impl Check {
                     return Err(self.refused());
                 }
                 let context = message.context().following(values);
-                return Ok(message.assigned(MessageId::new(runtime.ids.next_u128()), context));
+                return Ok(message.assigned(XmipMessageId::new(runtime.ids.next_u128()), context));
             }
             Action::Transform(unit, _, media) => {
                 let media = media.map(Word::known);
@@ -128,7 +128,7 @@ impl Check {
                     return Ok(message);
                 }
                 let mut rewrite =
-                    path::Rewriting::of(source, StreamId::new(runtime.ids.next_u128()));
+                    path::Rewriting::of(source, XmipStreamId::new(runtime.ids.next_u128()));
                 demote::apply_to_structure(
                     message.context(),
                     &mut rewrite,
@@ -147,9 +147,9 @@ impl Check {
         &self,
         unit: &dyn transform::Transform,
         runtime: &Runtime<'_>,
-        (message, media): (&Message, Option<Word>),
+        (message, media): (&XmipMessage, Option<Word>),
         ceiling: Ceiling,
-    ) -> Result<Stream, Refused> {
+    ) -> Result<XmipStream, Refused> {
         let mut output = Output::new(ceiling);
         let mut input = self
             .text(&message.sections()[0].stream)?
@@ -157,25 +157,25 @@ impl Check {
             .map_err(|_private| self.refused())?;
         unit.transform(message, &mut input, &mut output)
             .map_err(|_private| self.refused())?;
-        let stream = StreamId::new(runtime.ids.next_u128());
+        let stream = XmipStreamId::new(runtime.ids.next_u128());
         let encoding = made(&output.bytes);
-        Ok(Stream::new(stream, output.bytes, media).written_in(encoding))
+        Ok(XmipStream::new(stream, output.bytes, media).written_in(encoding))
     }
 }
 
 /// `message` with `content` as its one Section.
-fn rewritten(runtime: &Runtime<'_>, message: &Message, content: Stream) -> Message {
-    let section = MessageSection {
+fn rewritten(runtime: &Runtime<'_>, message: &XmipMessage, content: XmipStream) -> XmipMessage {
+    let section = XmipMessageSection {
         section_id: SectionId::new(runtime.ids.next_u128()),
         name: None,
         stream: content,
         contract: None,
     };
     message.transformed(
-        MessageId::new(runtime.ids.next_u128()),
+        XmipMessageId::new(runtime.ids.next_u128()),
         vec![section],
         message.shared_context(),
-        MessageCreationSource::Transformation,
+        XmipMessageCreationSource::Transformation,
     )
 }
 
@@ -208,10 +208,10 @@ impl Contracts {
     pub(crate) fn prepare(
         &self,
         runtime: &Runtime<'_>,
-        (mut source, mut head): (Stream, Head),
+        (mut source, mut head): (XmipStream, Head),
         private: Option<&crate::message_path::Source>,
         ceiling: Ceiling,
-    ) -> Result<(Stream, Head), Box<Arrived>> {
+    ) -> Result<(XmipStream, Head), Box<Arrived>> {
         for check in &self.0 {
             let Action::Prepare(unit) = check.action.as_ref() else {
                 break;
@@ -223,7 +223,7 @@ impl Contracts {
             };
             let mut output = crate::ledger::Sink::new(
                 runtime.storage.as_ref(),
-                StreamId::new(runtime.ids.next_u128()),
+                XmipStreamId::new(runtime.ids.next_u128()),
                 runtime.chunk,
                 ceiling.bytes(),
             )
@@ -251,10 +251,10 @@ impl Contracts {
     pub(crate) fn process(
         &self,
         runtime: &Runtime<'_>,
-        mut message: Message,
+        mut message: XmipMessage,
         private: Option<&crate::message_path::Source>,
         ceiling: Ceiling,
-    ) -> Result<Message, Box<Arrived>> {
+    ) -> Result<XmipMessage, Box<Arrived>> {
         if self.0.is_empty() {
             return Ok(message);
         }
@@ -280,10 +280,10 @@ impl Contracts {
     pub(crate) fn sent(
         &self,
         runtime: &Runtime<'_>,
-        message: &Message,
+        message: &XmipMessage,
         said: Option<Encoding>,
         ceiling: Ceiling,
-    ) -> Result<Stream, Unsent> {
+    ) -> Result<XmipStream, Unsent> {
         let refused = |reason: Refused| Unsent {
             retryable: false,
             detail: reason.to_string(),
@@ -314,8 +314,8 @@ impl Contracts {
             said
         };
         let content = |bytes, media: Option<Word>| {
-            let stream = StreamId::new(runtime.ids.next_u128());
-            Stream::new(stream, bytes, media)
+            let stream = XmipStreamId::new(runtime.ids.next_u128());
+            XmipStream::new(stream, bytes, media)
         };
         let whole = content(whole.bytes, media).written_in(encoding);
         let mut message = rewritten(runtime, message, whole);
@@ -349,10 +349,10 @@ impl Contracts {
 /// `message`, its one Section's text in the encoding it leaves in.
 fn encoded(
     runtime: &Runtime<'_>,
-    message: Message,
+    message: XmipMessage,
     said: Option<Encoding>,
     ceiling: Ceiling,
-) -> Result<Message, Unsent> {
+) -> Result<XmipMessage, Unsent> {
     let Some(leaving) = Leaving::of(said, &message) else {
         return Ok(message);
     };
@@ -367,14 +367,14 @@ fn encoded(
         Unsent { retryable, detail }
     })?;
     let media = made.shared_media_type();
-    let stream = StreamId::new(runtime.ids.next_u128());
-    let content = Stream::new(stream, output.bytes, media).written_in(Some(leaving.to));
+    let stream = XmipStreamId::new(runtime.ids.next_u128());
+    let content = XmipStream::new(stream, output.bytes, media).written_in(Some(leaving.to));
     Ok(rewritten(runtime, &message, content))
 }
 
 fn keep(
     runtime: &Runtime<'_>,
-    payload: &Stream,
+    payload: &XmipStream,
     private: Option<&crate::message_path::Source>,
 ) -> Result<(), Box<Arrived>> {
     let mut bytes = payload.reader().map_err(|why| {

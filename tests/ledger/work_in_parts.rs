@@ -10,12 +10,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use expression::Expression;
-use message::Message;
+use message::XmipMessage;
 use persist::storage::XmipStorage;
 use process::program::Call;
 use receive::ReceivedStream;
 use route::{Subscriber, Subscription};
-use xcore::{IdGenerator, JourneyId, MessageId, ScalarValue};
+use xcore::{IdGenerator, ScalarValue, XmipJourneyId, XmipMessageId};
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::{ReceiveCycle, Runtime, carry};
 use xmip_core_runtime::pickup::Pickup;
@@ -108,16 +108,19 @@ impl WorkUnits for Checking {
     fn call(
         &self,
         call: &Call,
-        message: &Message,
+        message: &XmipMessage,
         ids: &dyn IdGenerator,
-    ) -> Result<Vec<Message>, Thrown> {
+    ) -> Result<Vec<XmipMessage>, Thrown> {
         if self.broken.load(Ordering::Acquire) {
             return Err(Thrown {
                 code: "offline".to_string(),
                 reason: format!("the unit '{}' cannot reach its stock", call.unit),
             });
         }
-        let checked = message.assigned(MessageId::new(ids.next_u128()), message.shared_context());
+        let checked = message.assigned(
+            XmipMessageId::new(ids.next_u128()),
+            message.shared_context(),
+        );
         Ok(vec![checked])
     }
 
@@ -166,7 +169,7 @@ pub(super) fn carried(
     on: (&Runtime<'_>, &Pickup, &ReceiveGate),
     order: &str,
     lines: u32,
-) -> JourneyId {
+) -> XmipJourneyId {
     let (runtime, pickup, gate) = on;
     let text = format!("{order}: {lines} line(s)");
     let stream = ReceivedStream::new(Cursor::new(text.into_bytes()), "tcp://127.0.0.1:1")

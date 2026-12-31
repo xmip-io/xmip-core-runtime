@@ -13,8 +13,8 @@
 
 use std::time::Duration;
 
-use journey::Journey;
-use message::Message;
+use journey::XmipJourney;
+use message::XmipMessage;
 use persist::storage::{Claim, HandOn, XmipStorage};
 use route::{Gathering, Subscriber};
 
@@ -39,7 +39,7 @@ pub enum Placing {
 pub fn heading(
     storage: &dyn XmipStorage,
     configured: (&str, &Sends, &Gathering),
-    (journey, message, to): (&mut Journey, &Message, &Subscriber),
+    (journey, message, to): (&mut XmipJourney, &XmipMessage, &Subscriber),
     claimed: (&Claim, Duration),
 ) -> Result<Placing, String> {
     let (_, sends, _) = configured;
@@ -65,7 +65,7 @@ pub fn heading(
 /// places there: its Send Port Group's for its delivery, or its point names
 /// a set and it holds no place yet.
 #[must_use]
-pub fn waits_for_places(sends: &Sends, journey: &Journey, to: &Subscriber) -> bool {
+pub fn waits_for_places(sends: &Sends, journey: &XmipJourney, to: &Subscriber) -> bool {
     super::waits_for_group(sends, journey)
         || (journey.sequences.is_empty() && !points_of(sends, to).is_empty())
 }
@@ -82,7 +82,7 @@ pub fn waits_for_places(sends: &Sends, journey: &Journey, to: &Subscriber) -> bo
 pub fn take_late(
     storage: &dyn XmipStorage,
     (cluster, sends, gathering): (&str, &Sends, &Gathering),
-    (journey, message, to): (&mut Journey, &Message, &Subscriber),
+    (journey, message, to): (&mut XmipJourney, &XmipMessage, &Subscriber),
     (claim, lease): (&Claim, Duration),
 ) -> Result<bool, String> {
     if !waits_for_places(sends, journey, to) {

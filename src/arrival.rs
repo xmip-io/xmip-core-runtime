@@ -40,7 +40,7 @@
 //! whole_chunks`, else its byte budget; the owner, 2026-12-02: *I thought
 //! we solved larger messages than available memory. Streams, read in chunks
 //! and storage*). The kept Stream is read whole to that and no further
-//! (`stream::Stream::whole_within`): a message identifier reading its
+//! (`stream::XmipStream::whole_within`): a message identifier reading its
 //! envelope that asks for it whole above the ceiling is refused, and the
 //! arrival with it, in words, before its sender is told.
 //!
@@ -64,11 +64,11 @@ use identity::authenticate::authenticate;
 use identity::authenticate::mechanism;
 use identity::authorize::{Action, Attempt, authorize};
 use identity::identify::{IdentifyError, Presented, StreamArrival, identify_transport};
-use journey::{Journey, JourneyMessageRef};
-use message::{Message, MessageSection};
+use journey::{XmipJourney, XmipJourneyMessageRef};
+use message::{XmipMessage, XmipMessageSection};
 use receive::ReceivedStream;
 use route::{Dispatch, Promoted};
-use xcore::{JourneyId, MessageId, SectionId, StreamId};
+use xcore::{SectionId, XmipJourneyId, XmipMessageId, XmipStreamId};
 
 use crate::generation::ReceivedWork;
 use crate::message_path::Runtime;
@@ -112,7 +112,7 @@ use propagated::{media_type, proofs, propagated};
 /// and finishes before Message creation, so **Xmip never parses content from an
 /// unauthorized sender** — and the type system carries that rather than the
 /// comment, because the transport gate is handed a [`StreamArrival`] and only the
-/// content's gate is handed the Xmip Stream, and neither a [`Message`].
+/// content's gate is handed the Xmip Stream, and neither a [`XmipMessage`].
 #[must_use]
 pub fn arrive(runtime: &Runtime<'_>, gate: &ReceiveGate, received: ReceivedStream) -> Arrived {
     arriving(runtime, gate, received, None, None, &mut None)
@@ -123,7 +123,7 @@ pub(crate) fn arriving(
     gate: &ReceiveGate,
     mut received: ReceivedStream,
     pickup: Option<&crate::pickup::Pickup>,
-    reserved: Option<MessageId>,
+    reserved: Option<XmipMessageId>,
     source: &mut Option<crate::message_path::Source>,
 ) -> Arrived {
     let now = runtime.clock.unix_timestamp_nanos();
@@ -221,7 +221,7 @@ pub(crate) fn arriving(
     // and a step that must hold it whole holds it only up to the Location's
     // ceiling: above it, the Stream is never read whole (`unreadable`), and
     // a Location that takes no large Messages reads no further (`keep`).
-    let stream_id = StreamId::new(runtime.ids.next_u128());
+    let stream_id = XmipStreamId::new(runtime.ids.next_u128());
     let (original, received_bytes, digest) = match keep(
         runtime,
         gate,
@@ -275,14 +275,14 @@ pub(crate) fn arriving(
     // A clone shares the content: what a gate could not read is asked of it.
     let kept = stream.clone();
     let context = of_message(&stream);
-    let section = MessageSection {
+    let section = XmipMessageSection {
         section_id: SectionId::new(runtime.ids.next_u128()),
         name: None,
         stream,
         contract: None,
     };
-    let message_id = reserved.unwrap_or_else(|| MessageId::new(runtime.ids.next_u128()));
-    let message = Message::received(message_id, vec![section], context, runtime.treatment);
+    let message_id = reserved.unwrap_or_else(|| XmipMessageId::new(runtime.ids.next_u128()));
+    let message = XmipMessage::received(message_id, vec![section], context, runtime.treatment);
     if let Some(record) = source {
         record.scope(runtime.work.cluster(), gate, facts.accountable().party_id);
     }
@@ -321,7 +321,7 @@ pub(crate) fn arriving(
 fn routed(
     runtime: &Runtime<'_>,
     gate: &ReceiveGate,
-    message: Message,
+    message: XmipMessage,
     received_bytes: u64,
     facts: IdentityFacts,
 ) -> Arrived {
@@ -344,11 +344,12 @@ fn routed(
 
     // The Journey opens here and not before. Everything above could have
     // refused, and a refused arrival has no line of execution to record.
-    let journey =
-        Journey::new(JourneyId::new(runtime.ids.next_u128())).holding(JourneyMessageRef {
+    let journey = XmipJourney::new(XmipJourneyId::new(runtime.ids.next_u128())).holding(
+        XmipJourneyMessageRef {
             message_id: message.message_id(),
             stream_id: payload.id(),
-        });
+        },
+    );
 
     let work = ReceivedWork { journey, message };
     let routing = runtime.route(&promoted, length);
@@ -377,7 +378,11 @@ fn routed(
 /// bytes are refused, bare or prefixed (ADR-0046, amended 2026-09-24). Of a
 /// `large` Message, nothing that would hold its content whole is read
 /// (`route::Gathering::promote_large`; open problem 256).
-fn promoted(runtime: &Runtime<'_>, message: &Message, large: bool) -> Result<Promoted, Refused> {
+fn promoted(
+    runtime: &Runtime<'_>,
+    message: &XmipMessage,
+    large: bool,
+) -> Result<Promoted, Refused> {
     let gathering = runtime.gathering;
     if large {
         gathering.promote_large(message)
@@ -413,8 +418,8 @@ mod tests {
     use expression::Expression;
     use identity::authenticate::{Acceptance, Authenticator, Refusal};
     use identity::authorize::Authorizer;
-    use identity::identify::{StreamIdentifier, TransportIdentifier};
-    use message::MessageTreatment;
+    use identity::identify::{TransportIdentifier, XmipStreamIdentifier};
+    use message::XmipMessageTreatment;
     use party::{Identity, Party, PartyKind};
     use route::{Gathering, Subscriber, Subscription, publish};
     use send::SendLevel;
@@ -480,12 +485,15 @@ mod tests {
     /// which is the point of running it as a separate gate.
     struct ReadsInterchange;
 
-    impl StreamIdentifier for ReadsInterchange {
+    impl XmipStreamIdentifier for ReadsInterchange {
         fn mechanism(&self) -> Mechanism {
             stand_in::edi_x12_interchange()
         }
 
-        fn identify(&self, stream: &stream::Stream) -> Result<Option<Presented>, IdentifyError> {
+        fn identify(
+            &self,
+            stream: &stream::XmipStream,
+        ) -> Result<Option<Presented>, IdentifyError> {
             let bytes = stream.load()?;
             let text = str::from_utf8(bytes).map_err(|why| IdentifyError {
                 message: format!("the interchange envelope is not text: {why}"),
@@ -664,7 +672,7 @@ mod tests {
             subscriptions,
             // Leaked: a test's Runtime borrows it for the test's length.
             gathering: Box::leak(Box::new(Gathering::of(&[], subscriptions))),
-            treatment: MessageTreatment::default(),
+            treatment: XmipMessageTreatment::default(),
             sends,
             send: crate::fixture::send_step(crate::ledger::in_memory()),
             work: crate::fixture::work_step(crate::ledger::in_memory()),
@@ -896,7 +904,7 @@ settings={delimiter="<>",max_records=100,max_record_bytes=4}
                 .filter(|&n| {
                     engine
                         .storage
-                        .read_stream(StreamId::new(u128::from(n)))
+                        .read_stream(XmipStreamId::new(u128::from(n)))
                         .expect("read")
                         .is_some()
                 })
@@ -954,7 +962,7 @@ settings={delimiter="<>",max_records=100,max_record_bytes=4}
                 assert_eq!(
                     engine
                         .storage
-                        .read_stream(StreamId::new(id))
+                        .read_stream(XmipStreamId::new(id))
                         .expect("read")
                         .is_some(),
                     expected == 0
@@ -1842,7 +1850,7 @@ filter = "xmip.party = '{party}'"
         )];
 
         let envelope = ReadsInterchange;
-        let identifiers: [&dyn StreamIdentifier; 1] = [&envelope];
+        let identifiers: [&dyn XmipStreamIdentifier; 1] = [&envelope];
 
         let mut engine = runtime(
             &ids,
@@ -1910,7 +1918,7 @@ filter = "xmip.party = '{party}'"
         let subscriptions = subscribed_to_party_x();
 
         let envelope = ReadsInterchange;
-        let identifiers: [&dyn StreamIdentifier; 1] = [&envelope];
+        let identifiers: [&dyn XmipStreamIdentifier; 1] = [&envelope];
 
         let mut engine = runtime(
             &ids,
@@ -2047,7 +2055,7 @@ filter = "xmip.party = '{party}'"
         )];
 
         let envelope = ReadsInterchange;
-        let identifiers: [&dyn StreamIdentifier; 1] = [&envelope];
+        let identifiers: [&dyn XmipStreamIdentifier; 1] = [&envelope];
 
         let mut engine = runtime(
             &ids,
@@ -2158,11 +2166,11 @@ filter = "xmip.party = '{party}'"
         let context = context::Context::new()
             .with_value("Blob", xcore::ScalarValue::Binary(vec![0, 1, 2]))
             .with_value("Note", xcore::ScalarValue::Null);
-        let message = Message::received(
-            MessageId::new(1),
+        let message = XmipMessage::received(
+            XmipMessageId::new(1),
             Vec::new(),
             context,
-            MessageTreatment::default(),
+            XmipMessageTreatment::default(),
         );
 
         let nowhere = Sends::default();

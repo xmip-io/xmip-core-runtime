@@ -198,7 +198,7 @@ fn failover(
         std::slice::from_ref(&pair.listed[survivor]),
         &pair.authority.identity("node"),
     );
-    let id = xcore::JourneyId::new(700);
+    let id = xcore::XmipJourneyId::new(700);
     let refusal = only
         .claim(id, "isolated", 3, Duration::from_secs(60))
         .expect_err("one remaining disk cannot acknowledge a write");
@@ -333,7 +333,7 @@ fn losing_the_witness_fences_the_writer_until_arbitration_returns() {
     }
     assert!(
         store
-            .claim(xcore::JourneyId::new(701), "no-witness", 1, STARTED)
+            .claim(xcore::XmipJourneyId::new(701), "no-witness", 1, STARTED)
             .is_err()
     );
     let restarted = serve(TcpListener::bind(address).expect("same witness"));
@@ -341,7 +341,7 @@ fn losing_the_witness_fences_the_writer_until_arbitration_returns() {
     let reconnected = pair.connect();
     assert!(
         reconnected
-            .claim(xcore::JourneyId::new(701), "reconnected", 2, STARTED)
+            .claim(xcore::XmipJourneyId::new(701), "reconnected", 2, STARTED)
             .expect("recovered grant")
             .is_some()
     );
@@ -357,14 +357,14 @@ fn snapshot(primary: &mut ChildProcess) -> u64 {
 
 #[test]
 fn a_new_history_after_blackout_reuses_matching_records_on_both_disks() {
-    use persist::storage::StreamChunk;
-    use xcore::StreamId;
+    use persist::storage::XmipStreamChunk;
+    use xcore::XmipStreamId;
 
     let place = directory("incremental");
     let mut before = Pair::open(&place);
     before.settled();
-    let chunk = |index| StreamChunk {
-        stream: StreamId::new(900),
+    let chunk = |index| XmipStreamChunk {
+        stream: XmipStreamId::new(900),
         index,
         bytes: vec![u8::try_from(index).expect("byte"); 64 * 1024],
     };

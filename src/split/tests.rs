@@ -1,29 +1,29 @@
 use std::assert_matches;
 
 use context::Context;
-use message::{Message, MessageCreationSource, MessageSection, MessageTreatment};
-use stream::Stream;
-use xcore::{IdGenerator, MessageId, ScalarValue, SectionId, StreamId, UuidV7Generator};
+use message::{XmipMessage, XmipMessageCreationSource, XmipMessageSection, XmipMessageTreatment};
+use stream::XmipStream;
+use xcore::{IdGenerator, ScalarValue, SectionId, UuidV7Generator, XmipMessageId, XmipStreamId};
 
 use super::{DEBATCH_COUNT, DEBATCH_MESSAGE, DEBATCH_POSITION, Splitting, whole};
 use crate::fixture::Lines;
 
-fn received(ids: UuidV7Generator, bytes: &[u8]) -> Message {
-    let section = MessageSection {
+fn received(ids: UuidV7Generator, bytes: &[u8]) -> XmipMessage {
+    let section = XmipMessageSection {
         section_id: SectionId::new(ids.next_u128()),
         name: None,
-        stream: Stream::new(StreamId::new(ids.next_u128()), bytes.to_vec(), None),
+        stream: XmipStream::new(XmipStreamId::new(ids.next_u128()), bytes.to_vec(), None),
         contract: None,
     };
-    Message::received(
-        MessageId::new(ids.next_u128()),
+    XmipMessage::received(
+        XmipMessageId::new(ids.next_u128()),
         vec![section],
         Context::new().with_value("Client", ScalarValue::Text("C-1".into())),
-        MessageTreatment::default(),
+        XmipMessageTreatment::default(),
     )
 }
 
-fn text(section: &MessageSection) -> String {
+fn text(section: &XmipMessageSection) -> String {
     let bytes = section.stream.load().expect("the Ledger reads it");
     String::from_utf8(bytes.to_vec()).expect("text")
 }
@@ -41,7 +41,7 @@ fn a_message_split_whole_makes_a_part_per_record_in_order_each_kept_together() {
     let texts: Vec<String> = parts.iter().map(|p| text(&p.sections()[0])).collect();
     assert_eq!(texts, ["one", "two", "three"]);
     for (part, position) in parts.iter().zip(1..) {
-        assert_eq!(part.created_by(), MessageCreationSource::Debatch);
+        assert_eq!(part.created_by(), XmipMessageCreationSource::Debatch);
         assert_eq!(part.previous_message_id(), Some(from.message_id()));
         let context = part.context();
         assert_eq!(

@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use abi::ffi::{ContentContext, ContentSink, Reader, Slice, Str, status};
 use context::Context;
-use message::Message;
+use message::XmipMessage;
 use node::Stage;
 use prepare::{Prepare, PrepareError};
 use transform::{Transform, TransformError};
@@ -224,7 +224,7 @@ impl Prepare for ContentStep {
 impl Transform for ContentStep {
     fn transform(
         &self,
-        message: &Message,
+        message: &XmipMessage,
         input: &mut dyn Read,
         output: &mut dyn Write,
     ) -> Result<(), TransformError> {

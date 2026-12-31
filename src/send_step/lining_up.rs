@@ -4,11 +4,11 @@
 //! once the Publication is written.
 
 use context::IdentityFacts;
-use journey::Journey;
+use journey::XmipJourney;
 use persist::storage::{Claim, Durable, Hold};
 use route::Subscriber;
 use xcore::clock::nanos;
-use xcore::{IdGenerator, JourneyId};
+use xcore::{IdGenerator, XmipJourneyId};
 
 use super::admission::{Owned, Places};
 use super::{Departure, SendStep, Steps, sequential};
@@ -23,10 +23,10 @@ use crate::sending::Sends;
 #[derive(Debug, Default)]
 pub struct LinedUp {
     /// Each Message lined up, by its Journey, and the queue it waits in.
-    pub queued: Vec<(JourneyId, u128)>,
+    pub queued: Vec<(XmipJourneyId, u128)>,
     /// The claimed ones, by Journey: where each leads, its queue, its claim
     /// and the lane it is sent in.
-    pub(super) claimed: Vec<(JourneyId, Subscriber, u128, Claim, Lane)>,
+    pub(super) claimed: Vec<(XmipJourneyId, Subscriber, u128, Claim, Lane)>,
     /// The places in the Send pool admitted for them, in each lane.
     pub(super) admitted: Places,
     /// When it was lined up, before its Publication was asked, on the
@@ -39,7 +39,7 @@ impl LinedUp {
     /// it, at the end of its queue: beside each the places it holds and the
     /// `identity` it arrived with ([`crate::sequence::Kept::bound`]).
     #[must_use]
-    pub fn holds(&self, departing: &[(&Journey, &Subscriber)], identity: &[u8]) -> Vec<Hold> {
+    pub fn holds(&self, departing: &[(&XmipJourney, &Subscriber)], identity: &[u8]) -> Vec<Hold> {
         self.queued
             .iter()
             .zip(departing)
@@ -76,7 +76,7 @@ impl SendStep {
     pub fn line_up(
         &self,
         sends: &Sends,
-        departing: &[(&Journey, &Subscriber)],
+        departing: &[(&XmipJourney, &Subscriber)],
         ids: &dyn IdGenerator,
     ) -> LinedUp {
         // A Send Port an operator paused claims nothing new: what is bound
@@ -131,7 +131,7 @@ impl SendStep {
     pub fn handed(
         &self,
         lined: LinedUp,
-        journeys: &[Journey],
+        journeys: &[XmipJourney],
         work: &ReceivedWork,
         facts: &IdentityFacts,
         durable: &Durable,

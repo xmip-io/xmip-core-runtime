@@ -12,7 +12,7 @@ use link::Link;
 use std::path::Path;
 use std::thread;
 use std::time::Instant;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 fn worker(root: &Path, index: usize) -> (String, ChildProcess) {
     let mut store = ChildProcess::start("blackout-store", &root.join(index.to_string()));
@@ -98,7 +98,7 @@ fn writes(pair: &Pair<'_>, round: u128, allowed: Option<usize>) {
             scope.spawn(move || {
                 let key = 1000 + round * 2 + index as u128;
                 start.wait();
-                match store.claim(JourneyId::new(key), "partition", key, STARTED) {
+                match store.claim(XmipJourneyId::new(key), "partition", key, STARTED) {
                     Ok(Some(_)) => true,
                     Ok(None) => panic!("unexpected existing claim"),
                     Err(error) => {

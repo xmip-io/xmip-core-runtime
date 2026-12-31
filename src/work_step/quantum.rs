@@ -95,7 +95,7 @@ struct Offering<'p, 'scope, 'env> {
     running: (&'env Running, usize),
     share: usize,
     sequenced: bool,
-    seen: HashSet<xcore::JourneyId>,
+    seen: HashSet<xcore::XmipJourneyId>,
 }
 
 impl Offering<'_, '_, '_> {

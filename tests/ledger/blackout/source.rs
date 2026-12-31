@@ -75,7 +75,7 @@ fn queue_redelivery_survives_receiver_and_storage_process_loss() {
         assert_eq!(retry.cycle(), ReceiveCycle::Completed);
         assert_eq!(retry.journeys.len(), 0);
         pending.acknowledge(Verdict::Failed).expect("lost reply");
-        assert_eq!(waiting(runtime), [xcore::JourneyId::new(id)]);
+        assert_eq!(waiting(runtime), [xcore::XmipJourneyId::new(id)]);
     });
     drop(storage);
     again.blackout();
@@ -84,7 +84,7 @@ fn queue_redelivery_survives_receiver_and_storage_process_loss() {
     reopened.settled();
     let storage = reopened.connect();
     on_runtime(&storage, 2, |runtime, pickup, gate| {
-        let original = [xcore::JourneyId::new(id)];
+        let original = [xcore::XmipJourneyId::new(id)];
         assert_eq!(waiting(runtime), original);
         let queue = SqliteTransport::new(place.join("inbox.sqlite"));
         let (input, key, ack) = row(&queue);
@@ -123,18 +123,19 @@ fn queue_redelivery_survives_receiver_and_storage_process_loss() {
 #[test]
 fn ordered_checkpoint_and_journey_survive_both_storage_processes_dying() {
     use persist::storage::{
-        Receipt, ReceiveInput, ReceiveStreams, StreamChunk, StreamDigest, StreamRecord,
+        Receipt, ReceiveInput, XmipReceiveStreams, XmipStreamChunk, XmipStreamDigest,
+        XmipStreamRecord,
     };
     let place = directory("ordered-checkpoint");
     let mut pair = Pair::open(&place);
     pair.settled();
     let storage = pair.connect();
-    let stream = xcore::StreamId::new(1);
+    let stream = xcore::XmipStreamId::new(1);
     let bytes = b"order".to_vec();
-    let mut digest = StreamDigest::default();
+    let mut digest = XmipStreamDigest::default();
     digest.update(&bytes);
     let digest = digest.finish();
-    let record = StreamRecord {
+    let record = XmipStreamRecord {
         stream,
         chunks: 1,
         length: 5,
@@ -143,7 +144,7 @@ fn ordered_checkpoint_and_journey_survive_both_storage_processes_dying() {
     };
     storage
         .receive_input(ReceiveInput::Append(
-            StreamChunk {
+            XmipStreamChunk {
                 stream,
                 index: 0,
                 bytes,
@@ -154,7 +155,7 @@ fn ordered_checkpoint_and_journey_survive_both_storage_processes_dying() {
     let mut publication = persist::fixture::crowd::publication(1..2);
     publication.message.facts.stream = Some(1);
     let scope = [7; 32];
-    let input = ReceiveStreams {
+    let input = XmipReceiveStreams {
         original: stream,
         converted: None,
         received: None,
@@ -186,7 +187,7 @@ fn ordered_checkpoint_and_journey_survive_both_storage_processes_dying() {
     assert_eq!(storage.read_checkpoint([8; 32]).expect("unrelated"), None);
     assert!(
         storage
-            .read_journey(xcore::JourneyId::new(1))
+            .read_journey(xcore::XmipJourneyId::new(1))
             .expect("read")
             .is_some()
     );

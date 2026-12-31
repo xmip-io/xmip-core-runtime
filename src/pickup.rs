@@ -353,7 +353,7 @@ mod tests {
     use std::time::Duration;
 
     use action::Act;
-    use journey::Journey;
+    use journey::XmipJourney;
     use observe::PauseState;
 
     use super::*;
@@ -386,7 +386,7 @@ mod tests {
     }
 
     fn deliver(pickup: &Pickup, released: &Released) {
-        let journey = Journey::new(released.held.hold.journey);
+        let journey = XmipJourney::new(released.held.hold.journey);
         pickup.delivered(released, &journey).expect("delivered");
     }
 

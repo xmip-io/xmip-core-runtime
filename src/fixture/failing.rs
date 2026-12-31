@@ -13,7 +13,7 @@ use xcore::lock::Locked;
 
 use persist::PersistError;
 use persist::storage::{Durable, XmipStorage};
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 mod storage;
 
@@ -94,7 +94,7 @@ pub struct Failing {
     taken: Mutex<BTreeMap<Operation, Vec<Duration>>>,
     /// When each hand-on the Storage beneath took was answered — durable —
     /// by its Journey, in the order answered.
-    handed_on: Mutex<Vec<(JourneyId, Instant)>>,
+    handed_on: Mutex<Vec<(XmipJourneyId, Instant)>>,
 }
 
 impl fmt::Debug for Failing {
@@ -127,7 +127,7 @@ impl Failing {
     /// Journey, in the order answered: what a timing program measures the
     /// next send of a sequence from.
     #[must_use]
-    pub fn handed_on(&self) -> Vec<(JourneyId, Instant)> {
+    pub fn handed_on(&self) -> Vec<(XmipJourneyId, Instant)> {
         self.handed_on.locked().clone()
     }
 

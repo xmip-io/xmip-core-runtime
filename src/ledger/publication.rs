@@ -7,13 +7,13 @@
 
 use std::fmt::{self, Display};
 
-use journey::{ChainCause, Journey, JourneyMessageRef, Received};
-use message::Message;
+use journey::{ChainCause, Received, XmipJourney, XmipJourneyMessageRef};
+use message::XmipMessage;
 use persist::storage::{AuditEntry, Durable, Hold, Hop, Publication, Step, XmipStorage};
 use route::{Promoted, Routing, Subscriber};
 use xaudit::audit_record::{AuditRecord, Properties};
 use xaudit::origin::Origin;
-use xcore::{AuditId, Clock, ExecutionPhase, IdGenerator, JourneyId, Severity};
+use xcore::{AuditId, Clock, ExecutionPhase, IdGenerator, Severity, XmipJourneyId};
 
 use crate::dead_message::{self, Unmatched};
 use crate::pickup::{Holding, Pickup, Versions};
@@ -26,7 +26,7 @@ use crate::sending::Sends;
 /// sent — those this node claimed among them — and when it is durable.
 #[derive(Debug)]
 pub struct Published {
-    pub journeys: Vec<Journey>,
+    pub journeys: Vec<XmipJourney>,
     pub holding: Holding,
     pub lined: LinedUp,
     /// Waited on before the receive cycle ends and before a far end sees a
@@ -62,7 +62,7 @@ impl fmt::Debug for Publisher<'_> {
 /// no Application of this node declares.
 #[derive(Clone, Debug)]
 pub struct Opened {
-    pub journey: Journey,
+    pub journey: XmipJourney,
     pub subscription: String,
     pub to: Subscriber,
     /// The Send Port Group it was opened through, where its Subscription
@@ -89,7 +89,7 @@ pub(crate) fn through(destination: &Subscriber) -> Option<String> {
 pub(crate) fn opened(
     routing: &Routing,
     pickup: &Pickup,
-    held: JourneyMessageRef,
+    held: XmipJourneyMessageRef,
     ids: &dyn IdGenerator,
 ) -> Vec<Opened> {
     let mut opened = Vec::new();
@@ -102,7 +102,7 @@ pub(crate) fn opened(
         let group = through(&matched.destination);
         let open = |cause: ChainCause, group: Option<String>, to: Subscriber| {
             let mut journey =
-                Journey::matched(JourneyId::new(ids.next_u128()), cause).holding(held);
+                XmipJourney::matched(XmipJourneyId::new(ids.next_u128()), cause).holding(held);
             journey.pending_publisher = Some(pickup.node().to_string());
             if let Subscriber::SendPort(port) = &to {
                 journey.send_port = Some(port.clone());
@@ -153,7 +153,7 @@ pub fn publish(
     publisher: &Publisher<'_>,
     pickup: &Pickup,
     (location, received): (&str, (Received, Vec<Hold>)),
-    (message, promoted): (&Message, &Promoted),
+    (message, promoted): (&XmipMessage, &Promoted),
     routing: &Routing,
     unmatched: &Unmatched<'_>,
     body: impl FnOnce() -> Vec<u8>,
@@ -175,12 +175,12 @@ pub(crate) fn plan(
     publisher: &Publisher<'_>,
     pickup: &Pickup,
     (location, received): (&str, (Received, Vec<Hold>)),
-    (message, promoted): (&Message, &Promoted),
+    (message, promoted): (&XmipMessage, &Promoted),
     routing: &Routing,
     unmatched: &Unmatched<'_>,
     body: impl FnOnce() -> Vec<u8>,
 ) -> Result<(Publication, Published), String> {
-    let held = JourneyMessageRef {
+    let held = XmipJourneyMessageRef {
         message_id: message.message_id(),
         stream_id: message.sections()[0].stream.id(),
     };
@@ -315,7 +315,7 @@ pub(crate) fn commit(
 fn audited(
     (ids, clock, origin): (&dyn IdGenerator, &dyn Clock, &Origin),
     location: &str,
-    message: &Message,
+    message: &XmipMessage,
     opened: &[Opened],
     versions: &Versions,
 ) -> AuditEntry {
@@ -346,7 +346,7 @@ fn audited(
 /// string first (`xaudit::audit_record::Properties`; 2026-11-14).
 struct Said<'a> {
     location: &'a str,
-    message: &'a Message,
+    message: &'a XmipMessage,
     opened: &'a [Opened],
     versions: &'a Versions,
 }
@@ -402,9 +402,9 @@ impl<'a, T: Display, F: Fn(&'a Opened) -> Option<T>> Display for Listed<'a, F> {
 mod tests {
     use super::*;
     use context::Context;
-    use message::{MessageSection, MessageTreatment};
-    use stream::Stream;
-    use xcore::{MessageId, SectionId, StreamId};
+    use message::{XmipMessageSection, XmipMessageTreatment};
+    use stream::XmipStream;
+    use xcore::{SectionId, XmipMessageId, XmipStreamId};
 
     struct At(i128);
 
@@ -427,7 +427,7 @@ mod tests {
     fn opened(id: u128, cause: ChainCause) -> Opened {
         Opened {
             subscription: cause.subscription_id.clone(),
-            journey: Journey::matched(JourneyId::new(id), cause),
+            journey: XmipJourney::matched(XmipJourneyId::new(id), cause),
             to: Subscriber::SendPort("Billing".to_string()),
             group: None,
         }
@@ -448,17 +448,17 @@ mod tests {
             process: 42,
             location: Some(here()),
         };
-        let section = MessageSection {
+        let section = XmipMessageSection {
             section_id: SectionId::new(6),
             name: None,
-            stream: Stream::new(StreamId::new(9), b"<Order/>".to_vec(), None),
+            stream: XmipStream::new(XmipStreamId::new(9), b"<Order/>".to_vec(), None),
             contract: None,
         };
-        let message = Message::received(
-            MessageId::new(5),
+        let message = XmipMessage::received(
+            XmipMessageId::new(5),
             vec![section],
             Context::new(),
-            MessageTreatment::default(),
+            XmipMessageTreatment::default(),
         );
         let said = (
             &Minted(3) as &dyn IdGenerator,

@@ -12,17 +12,17 @@
 //! Storage counts a Stream's, or a Send Port Group delivery's, open
 //! Journeys by it (`crate::ledger::journey_record`).
 
-use journey::{Journey, JourneyState};
+use journey::{XmipJourney, XmipJourneyState};
 
 /// Whether a Journey in `state` lets go of a place it holds in a sequence
 /// whose point `skips` a failure: once it completed or was dismissed, and
 /// once it failed where its point skips; never while it is under way,
 /// waits or is retried.
 #[must_use]
-pub const fn lets_go(state: JourneyState, skips: bool) -> bool {
+pub const fn lets_go(state: XmipJourneyState, skips: bool) -> bool {
     match state {
-        JourneyState::Completed | JourneyState::Dismissed => true,
-        JourneyState::Failed => skips,
+        XmipJourneyState::Completed | XmipJourneyState::Dismissed => true,
+        XmipJourneyState::Failed => skips,
         _ => false,
     }
 }
@@ -32,7 +32,7 @@ pub const fn lets_go(state: JourneyState, skips: bool) -> bool {
 /// leave by — that it lets go of in the state it is in ([`lets_go`]), by
 /// their queues.
 #[must_use]
-pub fn let_go(journey: &Journey) -> Vec<u128> {
+pub fn let_go(journey: &XmipJourney) -> Vec<u128> {
     journey
         .sequences
         .iter()

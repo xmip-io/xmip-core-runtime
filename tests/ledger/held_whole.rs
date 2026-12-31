@@ -26,8 +26,8 @@ use xcore::lock::Locked;
 
 use audit_file::FileSink;
 use expression::Expression;
-use identity::identify::{IdentifyError, Presented, StreamIdentifier};
-use journey::JourneyState;
+use identity::identify::{IdentifyError, Presented, XmipStreamIdentifier};
+use journey::XmipJourneyState;
 use path::{Namespaces, PathEngine};
 use path_dot::DotLanguage;
 use receive::ReceivedStream;
@@ -166,12 +166,12 @@ fn a_message_over_the_ceiling_of_a_step_holding_it_whole_is_refused_before_it_is
 /// interchange's does: a step that holds it whole.
 struct ReadsWhole;
 
-impl StreamIdentifier for ReadsWhole {
+impl XmipStreamIdentifier for ReadsWhole {
     fn mechanism(&self) -> Mechanism {
         xcore::mechanism::stand_in::edi_x12_interchange()
     }
 
-    fn identify(&self, stream: &stream::Stream) -> Result<Option<Presented>, IdentifyError> {
+    fn identify(&self, stream: &stream::XmipStream) -> Result<Option<Presented>, IdentifyError> {
         stream.load()?;
         Ok(None)
     }
@@ -192,7 +192,7 @@ fn refused_before_told(lane: Lane, words: &str) {
     let subscriptions = by_content();
     let told = Arc::new(Mutex::new(Vec::new()));
     let arrived = Mutex::new(Vec::new());
-    let reads: [&dyn StreamIdentifier; 1] = [&ReadsWhole];
+    let reads: [&dyn XmipStreamIdentifier; 1] = [&ReadsWhole];
     let ended = on_runtime_with(&storage, CHUNK, &subscriptions, |runtime, pickup, gate| {
         let gathering = reading_content(&subscriptions);
         let runtime = Runtime {
@@ -324,7 +324,7 @@ fn a_send_that_gathers_takes_a_message_at_the_ceiling_and_fails_one_over_in_word
                 told.wait_for(at, "completed");
                 told.wait_for(over, "failed");
                 let failed = journey(storage.as_ref(), over);
-                assert_eq!(failed.state, JourneyState::Failed);
+                assert_eq!(failed.state, XmipJourneyState::Failed);
                 let said = &failed.entries().last().expect("its send").outcome;
                 let words = format!("{} bytes is over the {chunk} bytes", chunk + 1);
                 assert!(said.contains(&words), "{said}");

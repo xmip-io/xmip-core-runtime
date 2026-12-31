@@ -20,13 +20,14 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use action::{Act, MESSAGE};
-use journey::{Journey, JourneyMessageRef};
+use journey::{XmipJourney, XmipJourneyMessageRef};
 use persist::storage::{AuditEntry, DeadEntry, Replay, Replayed, dead_message_queue};
 use route::Promoted;
 use xaudit::audit_record::AuditRecord;
 use xcore::told::told;
 use xcore::{
-    AuditId, Clock, ExecutionPhase, IdGenerator, MessageId, Severity, SystemClock, UuidV7Generator,
+    AuditId, Clock, ExecutionPhase, IdGenerator, Severity, SystemClock, UuidV7Generator,
+    XmipMessageId,
 };
 
 use super::Pickup;
@@ -36,7 +37,7 @@ use crate::dead_message;
 pub const PUBLISHED: u32 = 100;
 
 /// The refusal of a Replay of what the queue of `node` never kept.
-fn never(node: &str, id: MessageId) -> String {
+fn never(node: &str, id: XmipMessageId) -> String {
     format!("REFUSED: the Dead Message Queue of {node} never kept a Message {id}")
 }
 
@@ -46,7 +47,7 @@ impl Pickup {
     ///
     /// # Errors
     /// In words, where Xmip Storage did not answer.
-    pub fn dead_messages(&self, most: u32) -> Result<(u64, Vec<observe::DeadMessage>), String> {
+    pub fn dead_messages(&self, most: u32) -> Result<(u64, Vec<observe::XmipDeadMessage>), String> {
         let queue = dead_message_queue(&self.node);
         let read = self
             .storage
@@ -72,7 +73,7 @@ impl Pickup {
             clippy::map_err_ignore,
             reason = "the refusal says the text names no Message, all the parse failure knows"
         )]
-        let id = MessageId::from_str(message)
+        let id = XmipMessageId::from_str(message)
             .map_err(|_| format!("REFUSED: '{message}' names no Message"))?;
         let queue = dead_message_queue(node);
         let entry = match self.storage.read_dead_message(queue, id) {
@@ -111,12 +112,12 @@ impl Pickup {
         let routing =
             crate::sending::large_only((&promoted, &subscriptions), length, self.ceiling, takes);
         let ids = UuidV7Generator;
-        let held = JourneyMessageRef {
+        let held = XmipJourneyMessageRef {
             message_id: id,
             stream_id: entry.stream,
         };
         let opened = crate::ledger::opened(&routing, self, held, &ids);
-        let journeys: Vec<Journey> = opened.iter().map(|o| o.journey.clone()).collect();
+        let journeys: Vec<XmipJourney> = opened.iter().map(|o| o.journey.clone()).collect();
         if journeys.is_empty() {
             let why: Vec<String> = routing
                 .declines()
@@ -148,7 +149,7 @@ impl Pickup {
         };
         let mut audit = self.replayed_record(id, &journeys, who, &ids);
         let referred = |stream| crate::ledger::Chunks::referred(&self.storage, stream);
-        let message = match message::Message::from_record(&record.body, referred) {
+        let message = match message::XmipMessage::from_record(&record.body, referred) {
             Ok(message) => message,
             Err(error) => return Err(self.not_replayed(id, &error.to_string())),
         };
@@ -182,8 +183,8 @@ impl Pickup {
     /// 2026-10-01), in the audit capability's own form.
     fn replayed_record(
         &self,
-        id: MessageId,
-        journeys: &[Journey],
+        id: XmipMessageId,
+        journeys: &[XmipJourney],
         who: &str,
         ids: &dyn IdGenerator,
     ) -> AuditEntry {
@@ -212,7 +213,7 @@ impl Pickup {
         crate::ledger::audit_entry(record)
     }
 
-    fn replay_versions(&self, journeys: &[Journey], properties: &mut BTreeMap<String, String>) {
+    fn replay_versions(&self, journeys: &[XmipJourney], properties: &mut BTreeMap<String, String>) {
         let mut names = String::new();
         let mut versions = String::new();
         for (index, journey) in journeys.iter().enumerate() {
@@ -232,7 +233,7 @@ impl Pickup {
         properties.insert("subscription_set_version".into(), self.versions.set.clone());
     }
 
-    fn audited_replay(&self, id: MessageId, who: &str, opened: usize, said: &str) {
+    fn audited_replay(&self, id: XmipMessageId, who: &str, opened: usize, said: &str) {
         let Some(audit) = &self.audit else {
             return;
         };
@@ -257,14 +258,14 @@ impl Pickup {
     }
 
     /// Whether the Message `message` has a Journey now, in the words its
-    /// type's state is said in (`action::MESSAGE`): `no Journey`
+    /// type's state is said in (`action::MESSAGE`): `no XmipJourney`
     /// while this node's Dead Message Queue keeps it, `has Journeys` once a
     /// Replay opened them; none where the queue never kept it.
     ///
     /// # Errors
     /// FAILED where Xmip Storage did not answer.
     pub fn journeys_of(&self, message: &str) -> Result<Option<&'static str>, String> {
-        let Ok(id) = MessageId::from_str(message) else {
+        let Ok(id) = XmipMessageId::from_str(message) else {
             return Ok(None);
         };
         match self
@@ -279,7 +280,7 @@ impl Pickup {
     }
 
     /// FAILED, said and audited: nothing of the Replay was written.
-    fn not_replayed(&self, id: MessageId, problem: &str) -> String {
+    fn not_replayed(&self, id: XmipMessageId, problem: &str) -> String {
         self.failed(&MESSAGE.audit(Act::Replay), problem);
         format!("FAILED: the Message {id} is not replayed: Xmip Storage did not answer: {problem}")
     }

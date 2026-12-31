@@ -3,12 +3,12 @@
 //! subscriptions export's tests in xmip-core-operate take both from here.
 
 use expression::Expression;
-use journey::{Journey, JourneyMessageRef};
+use journey::{XmipJourney, XmipJourneyMessageRef};
 use persist::storage::{
-    AuditEntry, AuditFacts, MessageFacts, MessageRecord, Publication, XmipStorage,
+    AuditEntry, AuditFacts, Publication, XmipMessageFacts, XmipMessageRecord, XmipStorage,
 };
 use route::{Promoted, Subscriber, publish};
-use xcore::{AuditId, IdGenerator, MessageId, StreamId, UuidV7Generator};
+use xcore::{AuditId, IdGenerator, UuidV7Generator, XmipMessageId, XmipStreamId};
 
 use crate::pickup::Pickup;
 
@@ -41,19 +41,19 @@ pub fn published(
 ) -> Result<usize, String> {
     let ids = UuidV7Generator;
     let routing = publish(&Promoted::new(), subscriptions);
-    let message = MessageId::new(ids.next_u128());
-    let held = JourneyMessageRef {
+    let message = XmipMessageId::new(ids.next_u128());
+    let held = XmipJourneyMessageRef {
         message_id: message,
-        stream_id: StreamId::new(ids.next_u128()),
+        stream_id: XmipStreamId::new(ids.next_u128()),
     };
     let opened = crate::ledger::opened(&routing, pickup, held, &ids);
-    let journeys: Vec<Journey> = opened.iter().map(|o| o.journey.clone()).collect();
+    let journeys: Vec<XmipJourney> = opened.iter().map(|o| o.journey.clone()).collect();
     let holding = pickup.holding(&opened, &Promoted::new(), || body.as_bytes().to_vec());
     let publication = Publication {
-        message: MessageRecord {
+        message: XmipMessageRecord {
             message,
             body: Vec::new(),
-            facts: MessageFacts::default(),
+            facts: XmipMessageFacts::default(),
         },
         journeys: journeys.iter().map(crate::ledger::journey_record).collect(),
         held: holding.holds().to_vec(),

@@ -6,14 +6,14 @@ mod through;
 use allowance::Allowance;
 use context::IdentityFacts;
 use framing::{Framing, read, visit};
-use message::{Message, MessageSection};
-use persist::storage::{StreamChunk, XmipStorage};
+use message::{XmipMessage, XmipMessageSection};
+use persist::storage::{XmipStorage, XmipStreamChunk};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 pub(super) use through::{streamed, through};
-use xcore::{MessageId, Outcomes, SectionId, StreamId};
+use xcore::{Outcomes, SectionId, XmipMessageId, XmipStreamId};
 
 use crate::ledger::{Chunks, Kept};
 use crate::message_path::Runtime;
@@ -23,11 +23,11 @@ use crate::split::{self, Record, Records, Split};
 
 /// Temporary ownership ends in the same writer stage that publishes the batch.
 pub struct Staged {
-    pub(crate) parent: MessageId,
+    pub(crate) parent: XmipMessageId,
     storage: Arc<dyn XmipStorage>,
     pub(crate) summary: Option<through::Summary>,
     streams: Vec<Kept>,
-    memory: Option<Vec<stream::Stream>>,
+    memory: Option<Vec<stream::XmipStream>>,
     finished: AtomicBool,
     allowance: Allowance,
     started: Instant,
@@ -73,14 +73,17 @@ impl Staged {
         Ok(())
     }
 
-    pub(crate) fn inline(&self) -> Result<Vec<StreamChunk>, String> {
+    pub(crate) fn inline(&self) -> Result<Vec<XmipStreamChunk>, String> {
         self.memory.iter().flatten().map(inline_chunk).collect()
     }
 
     /// The Work Process has finished using these children. Transfer one
     /// at a time into its final write, keeping the in-memory mode marker
     /// so cleanup never tries to discard them from the Ledger.
-    pub(crate) fn drain_inline(&mut self, records: &mut Vec<StreamChunk>) -> Result<(), String> {
+    pub(crate) fn drain_inline(
+        &mut self,
+        records: &mut Vec<XmipStreamChunk>,
+    ) -> Result<(), String> {
         if let Some(memory) = &mut self.memory {
             records.reserve(memory.len());
             for stream in std::mem::take(memory) {
@@ -99,14 +102,14 @@ impl Staged {
     pub(crate) fn committed(&self) {
         self.finished.store(true, Ordering::Release);
     }
-    fn save(&mut self, stream: StreamId, bytes: Vec<u8>) -> Result<(), String> {
+    fn save(&mut self, stream: XmipStreamId, bytes: Vec<u8>) -> Result<(), String> {
         let length = bytes.len() as u64;
         if self.memory.is_some() {
             self.charge(
                 bytes
                     .len()
                     .saturating_mul(2)
-                    .saturating_add(size_of::<stream::Stream>()),
+                    .saturating_add(size_of::<stream::XmipStream>()),
             )?;
         }
         self.streams.push(Kept {
@@ -115,13 +118,13 @@ impl Staged {
             chunks: 1,
         });
         if let Some(memory) = &mut self.memory {
-            memory.push(stream::Stream::new(stream, bytes, None));
+            memory.push(stream::XmipStream::new(stream, bytes, None));
             return Ok(());
         }
         self.storage
             .stage_record(
                 self.parent,
-                StreamChunk {
+                XmipStreamChunk {
                     stream,
                     index: 0,
                     bytes,
@@ -151,8 +154,8 @@ impl Staged {
     }
 }
 
-fn inline_chunk(stream: &stream::Stream) -> Result<StreamChunk, String> {
-    Ok(StreamChunk {
+fn inline_chunk(stream: &stream::XmipStream) -> Result<XmipStreamChunk, String> {
+    Ok(XmipStreamChunk {
         stream: stream.id(),
         index: 0,
         bytes: stream.load().map_err(|why| why.to_string())?.to_vec(),
@@ -166,7 +169,7 @@ impl Drop for Staged {
 }
 
 impl Staged {
-    pub(crate) fn new(runtime: &Runtime<'_>, parent: &Message) -> Self {
+    pub(crate) fn new(runtime: &Runtime<'_>, parent: &XmipMessage) -> Self {
         Self {
             parent: parent.message_id(),
             storage: Arc::clone(runtime.storage),
@@ -183,10 +186,10 @@ impl Staged {
         &mut self,
         runtime: &Runtime<'_>,
         gate: Option<&ReceiveGate>,
-        parent: &Message,
+        parent: &XmipMessage,
         splitter: &mut dyn Split,
         unit: Option<&str>,
-        mut accept: impl FnMut(Message, &Self) -> Result<(), String>,
+        mut accept: impl FnMut(XmipMessage, &Self) -> Result<(), String>,
     ) -> Result<Result<(), Outcomes>, String> {
         let window = runtime.budget.chunk.min(self.allowance.left() / 2);
         let small = parent.length() <= gate.map_or(window, |g| window.min(g.ceiling.bytes()));
@@ -220,7 +223,7 @@ impl Staged {
                 );
                 continue;
             }
-            let section = MessageSection {
+            let section = XmipMessageSection {
                 section_id: SectionId::new(runtime.ids.next_u128()),
                 name: None,
                 stream: self.memory.as_ref().map_or_else(
@@ -295,14 +298,18 @@ impl Staged {
 
 // A validator or routing expression may have materialized the payload.
 // Keep only a Ledger reader after each phase.
-fn fresh(runtime: &Runtime<'_>, message: &Message, stage: &Staged) -> Result<Message, String> {
+fn fresh(
+    runtime: &Runtime<'_>,
+    message: &XmipMessage,
+    stage: &Staged,
+) -> Result<XmipMessage, String> {
     let length = message.length();
     let record = message.record();
     stage.charge(record.len())?;
     if stage.memory.is_some() {
         return Ok(message.clone());
     }
-    Message::from_record(&record, |id| {
+    XmipMessage::from_record(&record, |id| {
         Ok((
             length,
             Arc::new(Chunks::of(Arc::clone(runtime.storage), id, length)),
@@ -315,7 +322,7 @@ pub(super) fn receive(
     runtime: &Runtime<'_>,
     gate: &ReceiveGate,
     debatching: &Debatching,
-    parent: &Message,
+    parent: &XmipMessage,
     received_bytes: u64,
     facts: &IdentityFacts,
 ) -> Arrived {

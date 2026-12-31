@@ -133,7 +133,7 @@ use crate::queue_watch::QueueWatch;
 use crate::scope_pause::ScopePause;
 use crate::sending::{Destination, Sends, queue};
 use crate::sequence::Heads;
-use crate::stream_share::StreamShare;
+use crate::stream_share::XmipStreamShare;
 use crate::tuning::Tuning;
 
 mod admission;
@@ -173,7 +173,7 @@ use admission::Owned;
 pub use departure::{Departure, Settled};
 pub use dispatch::dispatch;
 pub use failed::FailedPage;
-pub use figures::{FAILED_WINDOW, FailedMessage, PortFigures};
+pub use figures::{FAILED_WINDOW, PortFigures, XmipFailedMessage};
 pub use found::{Found, read};
 pub use lining_up::LinedUp;
 pub use pass::{Ended, send};
@@ -221,7 +221,7 @@ pub struct SendStep {
     wake: Wake,
     /// The Streams its departures read now, each chunk read once for every
     /// departure of a Stream keeping up.
-    share: StreamShare,
+    share: XmipStreamShare,
     /// Its watch on its queues, and on what a Message it passed over waits
     /// on, stopped as it closes (`crate::queue_watch`).
     watch: QueueWatch,
@@ -274,7 +274,7 @@ impl SendStep {
             receipts_at: None,
             preference: None,
             node: node.to_string(),
-            share: StreamShare::new(
+            share: XmipStreamShare::new(
                 Arc::clone(&storage),
                 tuning.stream_stall,
                 Arc::clone(&clock),
@@ -352,7 +352,7 @@ impl SendStep {
     /// The Streams its departures read now, each read once for every
     /// departure of it keeping up (`crate::stream_share`).
     #[must_use]
-    pub const fn share(&self) -> &StreamShare {
+    pub const fn share(&self) -> &XmipStreamShare {
         &self.share
     }
 

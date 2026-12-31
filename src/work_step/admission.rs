@@ -21,7 +21,7 @@
 //! it stayed owned here and every read passed it over until the node
 //! restarted.
 
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use super::quantum::Quantum;
 use super::{State, WorkStep};
@@ -43,7 +43,7 @@ pub(super) enum Admitted<'a> {
 /// audited and left to its claim's lapse, so a later read takes it up.
 pub(super) struct Owning<'a> {
     step: &'a WorkStep,
-    journey: JourneyId,
+    journey: XmipJourneyId,
     /// Its Work Process, by its place in `WorkStep::running`.
     at: usize,
     /// How many turns this node had written as it was admitted.
@@ -123,7 +123,7 @@ impl WorkStep {
     /// reads on.
     fn disown(
         &self,
-        journey: JourneyId,
+        journey: XmipJourneyId,
         at: usize,
         (done, since): (bool, u64),
         queued: Option<&Queued>,
@@ -202,7 +202,7 @@ impl WorkStep {
     /// own catch: counted and audited at the stage `process`, its claim, if
     /// one was taken, left to lapse, and what was taken up, `queued`, taken
     /// up again in the next round.
-    fn unwinding(&self, journey: JourneyId, at: usize, queued: Option<Queued>) {
+    fn unwinding(&self, journey: XmipJourneyId, at: usize, queued: Option<Queued>) {
         {
             let mut state = self.lock();
             state.unwound += 1;
@@ -309,7 +309,7 @@ mod tests {
     /// The Message of the Journey `id`, held at `held_unix_nanos`.
     fn held(id: u128, held_unix_nanos: u64) -> Queued {
         Queued {
-            journey: JourneyId::new(id),
+            journey: XmipJourneyId::new(id),
             at: (0, 0),
             since: i64::try_from(held_unix_nanos).expect("a timestamp"),
             places: Vec::new(),

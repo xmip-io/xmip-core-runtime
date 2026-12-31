@@ -52,17 +52,17 @@ pub use head::{
     HeadRead, Stands, behind, heads, held_by, may_go, read_head, stands, stream_heads, waits_on,
 };
 pub use heads::{Heads, Met, Positions, TakenUp};
-use journey::{Journey, Received, Sequenced};
+use journey::{Received, Sequenced, XmipJourney};
 pub use kept::{Kept, streamed};
 pub use late::{Placing, heading, take_late, waits_for_places};
 pub use let_go::{let_go, lets_go};
 pub use queued::Queued;
 
 use crate::ledger::Opened;
-use message::Message;
+use message::XmipMessage;
 use persist::storage::{Hold, named};
 use route::Promoted;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use crate::sending::{Destination, Sends};
 use crate::work_step::{KeyWord, ResolvedSet};
@@ -144,19 +144,19 @@ impl Point {
         &self,
         cluster: &str,
         member: u128,
-        (journey, promoted): (&Journey, &Promoted),
+        (journey, promoted): (&XmipJourney, &Promoted),
     ) -> Result<Hold, String> {
         let key = self.set.text(journey, promoted, self.at(journey))?;
         let (queue, text) = self.queue(cluster, &key);
         Ok(Hold {
             queue,
-            journey: JourneyId::new(member),
+            journey: XmipJourneyId::new(member),
             body: text.into_bytes(),
         })
     }
 
     /// The Work Process the key of `journey` reads at this point.
-    fn at<'a>(&'a self, journey: &'a Journey) -> &'a str {
+    fn at<'a>(&'a self, journey: &'a XmipJourney) -> &'a str {
         match self.kind {
             PointKind::WorkProcess => &self.name,
             _ => journey.current_work_process.as_deref().unwrap_or_default(),
@@ -174,7 +174,7 @@ impl Point {
 pub fn received(
     cluster: &str,
     (location, port, points): (&str, &str, &[Point]),
-    (message, promoted): (&Message, &Promoted),
+    (message, promoted): (&XmipMessage, &Promoted),
 ) -> Result<(Received, Vec<Hold>), String> {
     let origin = message.message_id().value();
     let mut received = Received {
@@ -186,7 +186,7 @@ pub fn received(
             .iter()
             .any(|point| point.on_failure == OnFailure::Skip),
     };
-    let probe = Journey::new(JourneyId::new(0)).received_as(received.clone());
+    let probe = XmipJourney::new(XmipJourneyId::new(0)).received_as(received.clone());
     let mut places = Vec::with_capacity(points.len());
     for point in points {
         let place = point.place(cluster, origin, (&probe, promoted))?;
@@ -232,7 +232,7 @@ pub fn places(
 pub fn placed(
     cluster: &str,
     points: &[&Point],
-    journey: &mut Journey,
+    journey: &mut XmipJourney,
     promoted: &Promoted,
 ) -> Result<Vec<Hold>, String> {
     let mut places = Vec::with_capacity(points.len());

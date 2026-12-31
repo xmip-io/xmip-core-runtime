@@ -3,30 +3,30 @@
 use super::{Carried, Pickup, ReceiveGate, ReceivedStream, Runtime, carry_reserved};
 use codec::digest::Sha256;
 use persist::storage::{
-    BatchInput, Claim, Durable, Receipt, ReceiveInput, ReceiveStreams, SourceWrite, StreamChunk,
-    StreamRecord, XmipStorage,
+    BatchInput, Claim, Durable, Receipt, ReceiveInput, SourceWrite, XmipReceiveStreams,
+    XmipStorage, XmipStreamChunk, XmipStreamRecord,
 };
 use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 use transport::arrived::Record;
-use xcore::StreamId;
+use xcore::XmipStreamId;
 
 pub(crate) struct Source {
     pub(super) checkpoint: Option<Box<([u8; 32], String)>>,
     /// The Message its transport's claim named, for recovery to ask about.
-    pub(super) reserved: Option<xcore::MessageId>,
+    pub(super) reserved: Option<xcore::XmipMessageId>,
     /// The transport's record key, and once its Location and its Party are
     /// known the receipt it is kept by.
     record: Option<Record>,
     receipt: Option<Receipt>,
     digest: [u8; 32],
     storage: Arc<dyn XmipStorage>,
-    writing: Cell<Option<StreamId>>,
-    original: Cell<Option<StreamId>>,
+    writing: Cell<Option<XmipStreamId>>,
+    original: Cell<Option<XmipStreamId>>,
     complete: bool,
     renewed: Cell<Option<std::time::Instant>>,
-    payload: Cell<Option<(StreamId, [u8; 32])>>,
+    payload: Cell<Option<(XmipStreamId, [u8; 32])>>,
 }
 
 impl Source {
@@ -114,7 +114,7 @@ impl Source {
         Ok(())
     }
 
-    fn discard(&self, id: StreamId) {
+    fn discard(&self, id: XmipStreamId) {
         // Only a private marker permits deletion. A lost reply leaves a
         // durable cursor for maintenance, even when interrupted mid-page.
         while let Some(true) = xcore::told::told(
@@ -125,8 +125,8 @@ impl Source {
 
     pub(crate) fn append(
         &self,
-        chunk: StreamChunk,
-        end: Option<StreamRecord>,
+        chunk: XmipStreamChunk,
+        end: Option<XmipStreamRecord>,
     ) -> Result<(), persist::PersistError> {
         self.progress()?;
         let id = chunk.stream;
@@ -148,9 +148,9 @@ impl Source {
 
     /// The Streams `write` publishes, where the original is whole in the
     /// Ledger.
-    fn streams(&self, write: &SourceWrite) -> Option<ReceiveStreams> {
+    fn streams(&self, write: &SourceWrite) -> Option<XmipReceiveStreams> {
         let single = matches!(write, SourceWrite::One(_));
-        self.original.get().map(|original| ReceiveStreams {
+        self.original.get().map(|original| XmipReceiveStreams {
             checkpoint: self.checkpoint.clone(),
             original,
             converted: if single { self.payload.get() } else { None },

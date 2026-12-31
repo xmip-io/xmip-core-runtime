@@ -6,9 +6,9 @@ use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
-use super::{ExecutionId, JourneyId, MessageId, Progress, Receipt, SendStep, Version};
+use super::{ExecutionId, Progress, Receipt, SendStep, Version, XmipJourneyId, XmipMessageId};
 
-fn name(id: JourneyId, receipt: &Receipt) -> String {
+fn name(id: XmipJourneyId, receipt: &Receipt) -> String {
     let Version {
         message,
         queue,
@@ -24,12 +24,12 @@ fn name(id: JourneyId, receipt: &Receipt) -> String {
     )
 }
 
-fn decode(text: &str) -> Option<(JourneyId, Receipt)> {
+fn decode(text: &str) -> Option<(XmipJourneyId, Receipt)> {
     let mut fields = text.strip_prefix("v1-")?.split('-');
     let number = |word| u128::from_str_radix(word, 16).ok();
-    let id = JourneyId::new(number(fields.next()?)?);
+    let id = XmipJourneyId::new(number(fields.next()?)?);
     let version = Version {
-        message: MessageId::new(number(fields.next()?)?),
+        message: XmipMessageId::new(number(fields.next()?)?),
         queue: number(fields.next()?)?,
         last: match fields.next()? {
             "none" => None,
@@ -50,7 +50,7 @@ fn decode(text: &str) -> Option<(JourneyId, Receipt)> {
     (name(id, &receipt) == text).then_some((id, receipt))
 }
 
-pub(super) fn keep(folder: &Path, id: JourneyId, receipt: &Receipt) -> io::Result<()> {
+pub(super) fn keep(folder: &Path, id: XmipJourneyId, receipt: &Receipt) -> io::Result<()> {
     fs::create_dir_all(folder)?;
     file::synced::directory(folder)?;
     let path = folder.join(name(id, receipt));
@@ -62,7 +62,7 @@ pub(super) fn keep(folder: &Path, id: JourneyId, receipt: &Receipt) -> io::Resul
     file::synced::directory(&path)
 }
 
-pub(super) fn remove(folder: &Path, id: JourneyId, receipt: &Receipt) -> io::Result<()> {
+pub(super) fn remove(folder: &Path, id: XmipJourneyId, receipt: &Receipt) -> io::Result<()> {
     let path = folder.join(name(id, receipt));
     match fs::remove_file(&path) {
         Ok(()) => file::synced::directory(&path),
@@ -125,9 +125,9 @@ mod tests {
     #[test]
     fn only_a_confirmed_matching_version_survives_restart_until_retired() {
         let data = Folder::new("pending-send");
-        let id = JourneyId::new(1);
+        let id = XmipJourneyId::new(1);
         let version = Version {
-            message: MessageId::new(2),
+            message: XmipMessageId::new(2),
             queue: 3,
             last: Some(ExecutionId::new(4)),
         };
@@ -158,7 +158,7 @@ mod tests {
                 ..version
             },
             Version {
-                message: MessageId::new(5),
+                message: XmipMessageId::new(5),
                 ..version
             },
         ] {

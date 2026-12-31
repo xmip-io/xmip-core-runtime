@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use journey::JourneyState;
+use journey::XmipJourneyState;
 use transport::TransportError;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xmip_core_runtime::fixture::{FarEnd, Operation};
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::carry;
@@ -88,14 +88,14 @@ fn retry_only_completion_after_the_destination_confirms() {
                 failing.heal();
                 told.wait_for(id, "completed");
                 let sent = journey(storage.as_ref(), id);
-                assert_eq!(sent.state, JourneyState::Completed);
+                assert_eq!(sent.state, XmipJourneyState::Completed);
                 let sends = sent.entries().iter().filter(|e| e.action == "send");
                 assert_eq!(sends.count(), 1, "the pass written, alone");
                 assert_eq!(took(&taken), ["order 1"]);
                 assert_eq!(sent.attempts.tries, 1);
                 let figures = &runtime.send.figures()["Out"];
                 assert_eq!((figures.sent, figures.sent_streams), (1, 1));
-                assert_eq!(waiting(runtime), [] as [JourneyId; 0]);
+                assert_eq!(waiting(runtime), [] as [XmipJourneyId; 0]);
             });
         },
     );

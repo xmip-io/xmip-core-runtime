@@ -13,9 +13,9 @@ use std::sync::Arc;
 
 use identity::authenticate::{Authenticator, PartyRegistry};
 use identity::authorize::Authorizer;
-use identity::identify::{StreamIdentifier, TransportIdentifier};
-use journey::Journey;
-use message::MessageTreatment;
+use identity::identify::{TransportIdentifier, XmipStreamIdentifier};
+use journey::XmipJourney;
+use message::XmipMessageTreatment;
 use persist::storage::XmipStorage;
 use receive::ReceivedStream;
 use route::{Gathering, Subscription};
@@ -49,7 +49,7 @@ pub struct Runtime<'a> {
     /// does not compile (ADR-0066 clause 1); a gathering used without asking
     /// refuses each Message at arrival instead.
     pub gathering: &'a Gathering,
-    pub treatment: MessageTreatment,
+    pub treatment: XmipMessageTreatment,
 
     /// The node's Send Locations, each with the transport built for it once,
     /// by the Send Port name routing resolves, and its Send Ports' policy.
@@ -76,7 +76,7 @@ pub struct Runtime<'a> {
     /// The first gate again, after one does. ADR-0013 runs it twice because the
     /// two layers become readable at different moments, not because they are two
     /// different questions.
-    pub stream_identifiers: &'a [&'a dyn StreamIdentifier],
+    pub stream_identifiers: &'a [&'a dyn XmipStreamIdentifier],
 
     /// The policies consulted before any work is done, at every point.
     pub policies: &'a [&'a dyn Authorizer],
@@ -163,7 +163,7 @@ pub struct Carried {
     pub held: usize,
     /// The Journeys its Publication wrote to the Ledger, one per matched
     /// Subscription; none where it was refused, failed or matched nothing.
-    pub journeys: Vec<Journey>,
+    pub journeys: Vec<XmipJourney>,
 }
 
 mod crossing;
@@ -218,7 +218,7 @@ pub(crate) fn carry_reserved(
     pickup: &Pickup,
     gate: &ReceiveGate,
     received: ReceivedStream,
-    reserved: Option<xcore::MessageId>,
+    reserved: Option<xcore::XmipMessageId>,
     record: Option<transport::arrived::Record>,
     checkpoint: Option<Box<([u8; 32], String)>>,
 ) -> Carried {

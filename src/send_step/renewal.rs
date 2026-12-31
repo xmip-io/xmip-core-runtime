@@ -24,7 +24,7 @@
 //! claim in Xmip Storage, which decides. Until 2026-10-06 every renewal's
 //! answer was dropped, and a node that had lost its claim went on sending.
 
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xcore::clock::{between, nanos};
 
 use super::figures::at;
@@ -78,7 +78,7 @@ impl SendStep {
     /// now: owned,
     /// its claim not found another's, and confirmed within a lease.
     #[must_use]
-    pub fn holds(&self, id: JourneyId) -> bool {
+    pub fn holds(&self, id: XmipJourneyId) -> bool {
         let now = self.clock.monotonic_nanos();
         self.lock()
             .owned
@@ -89,7 +89,7 @@ impl SendStep {
     /// Whether a renewal found the claim on the Message of the Journey `id`
     /// another's.
     #[must_use]
-    pub fn is_lost(&self, id: JourneyId) -> bool {
+    pub fn is_lost(&self, id: XmipJourneyId) -> bool {
         self.lock()
             .owned
             .get(&id)
@@ -255,7 +255,7 @@ mod tests {
 
     fn claim(token: u128) -> Claim {
         Claim {
-            journey: JourneyId::new(7),
+            journey: XmipJourneyId::new(7),
             holder: configure::fixture::test_cluster().node_scope(0),
             token,
             until_unix_nanos: 0,
@@ -273,7 +273,7 @@ mod tests {
             at: None,
             kept: None,
         };
-        step.lock().owned.insert(JourneyId::new(7), owned);
+        step.lock().owned.insert(XmipJourneyId::new(7), owned);
     }
 
     #[test]
@@ -288,7 +288,7 @@ mod tests {
         step.renewed(&old, asked, Renewed::Lost);
         step.renewed(&old, asked, Renewed::Unanswered("late".to_string()));
 
-        let id = JourneyId::new(7);
+        let id = XmipJourneyId::new(7);
         assert!(!step.is_lost(id), "the new claim is not marked lost");
         assert!(step.holds(id), "the new claim still holds");
         let owned = step.lock().owned[&id].clone();
@@ -301,7 +301,7 @@ mod tests {
     #[test]
     fn a_renewer_that_begins_after_its_claims_were_taken_renews_them_at_once() {
         let step = step();
-        let id = JourneyId::new(7);
+        let id = XmipJourneyId::new(7);
         let holder = configure::fixture::test_cluster().node_scope(0);
         let taken = step.storage.claim(id, &holder, 1, step.lease);
         let taken = taken.expect("asked").expect("taken");
@@ -334,7 +334,7 @@ mod tests {
     #[test]
     fn a_renewal_keeps_a_later_deadline_it_knew() {
         let step = step();
-        let id = JourneyId::new(7);
+        let id = XmipJourneyId::new(7);
         let kept = leases_on(&step, 10);
         owning(&step, claim(1));
         step.lock().owned.get_mut(&id).expect("owned").standing = Standing::confirmed(kept);

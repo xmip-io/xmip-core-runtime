@@ -3,7 +3,7 @@
 
 use context::property::{ARRIVING, MISALIGNED, PARTY, PAYLOAD_ENCODING, claim, word};
 use context::{AuthenticatedIdentity, Context, IdentityFacts};
-use stream::Stream;
+use stream::XmipStream;
 use xcore::{Arriving, Layer, ScalarValue};
 
 /// The most values [`with_sender`] writes: each layer's six, how it arrived,
@@ -52,7 +52,7 @@ pub(super) fn with_sender(context: &Context, arriving: Arriving, facts: &Identit
 /// context property of the Stream, and the encoding its text arrived in, where
 /// anything said one, which a send without one of its own writes
 /// (`crate::encoding`).
-pub(super) fn of_message(stream: &Stream) -> Context {
+pub(super) fn of_message(stream: &XmipStream) -> Context {
     let encoding = stream
         .encoding()
         .map(|encoding| (PAYLOAD_ENCODING, ScalarValue::Text(encoding.name().into())));

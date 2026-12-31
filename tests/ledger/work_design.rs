@@ -14,7 +14,7 @@ use process::{Compiled, DesignFormat, Flow, NoResources};
 use process_bpmn::Bpmn;
 use receive::ReceivedStream;
 use route::{Subscriber, Subscription};
-use xcore::{JourneyId, ScalarValue};
+use xcore::{ScalarValue, XmipJourneyId};
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::{ReceiveCycle, Runtime, carry};
 use xmip_core_runtime::pickup::Pickup;
@@ -155,7 +155,7 @@ pub(super) fn carried_to(
     gate: &ReceiveGate,
     name: &str,
     who: &str,
-) -> JourneyId {
+) -> XmipJourneyId {
     let mut open = gate.clone();
     open.points.clear();
     carried_through(on, &open, name, (who, &format!("{who} for {name}")))
@@ -169,7 +169,7 @@ pub(super) fn carried_through(
     gate: &ReceiveGate,
     name: &str,
     (who, text): (&str, &str),
-) -> JourneyId {
+) -> XmipJourneyId {
     let received = from_client(who, text).with_header(
         "http",
         "x-route",
@@ -279,7 +279,7 @@ pub(super) fn published_to(storage: &Arc<dyn XmipStorage>, port: &str) -> Vec<Ve
                 .read_journey(held.hold.journey)
                 .expect("read")
                 .expect("its Journey");
-            let journey = journey::Journey::from_record(&journey.body).expect("a Journey");
+            let journey = journey::XmipJourney::from_record(&journey.body).expect("a Journey");
             let message = journey.messages().last().expect("a Message").message_id;
             let message = xmip_core_runtime::ledger::read_message(storage, message)
                 .expect("read")

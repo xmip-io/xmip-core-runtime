@@ -17,7 +17,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use journey::JourneyState;
+use journey::XmipJourneyState;
 use process::Refused;
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::sequence::OnFailure;
@@ -76,7 +76,7 @@ fn failing(how: Failing) -> Running {
 /// client failing as `on_failure` says and its first turn as `how` says,
 /// and its queue turned: the first written Failed and kept in the failed
 /// index, and the second's state.
-fn after_a_failed_turn(how: Failing, on_failure: OnFailure) -> JourneyState {
+fn after_a_failed_turn(how: Failing, on_failure: OnFailure) -> XmipJourneyState {
     let storage = memory();
     let routes = routes_to(&[ORDERED]);
     let node = sequenced(counted_node(), ORDERED, on_failure);
@@ -86,7 +86,7 @@ fn after_a_failed_turn(how: Failing, on_failure: OnFailure) -> JourneyState {
         let next = carried_to((works, pickup), gate, ORDERED, "A");
         let turned = turn_due(works, pickup);
         let state = journey(storage.as_ref(), failed).state;
-        assert_eq!(state, JourneyState::Failed, "{how:?}: {turned:?}");
+        assert_eq!(state, XmipJourneyState::Failed, "{how:?}: {turned:?}");
         let queue = works.work.running()[0].queue;
         let kept = storage.read_failed(queue, 0, 10).expect("read").failed;
         let kept: Vec<_> = kept.iter().map(|entry| entry.journey).collect();
@@ -99,7 +99,7 @@ fn after_a_failed_turn(how: Failing, on_failure: OnFailure) -> JourneyState {
 fn a_failed_turn_under_skip_lets_the_next_of_its_key_complete() {
     for how in EVERY {
         let next = after_a_failed_turn(how, OnFailure::Skip);
-        assert_eq!(next, JourneyState::Completed, "{how:?}");
+        assert_eq!(next, XmipJourneyState::Completed, "{how:?}");
     }
 }
 
@@ -107,6 +107,6 @@ fn a_failed_turn_under_skip_lets_the_next_of_its_key_complete() {
 fn a_failed_turn_under_block_keeps_the_next_of_its_key_waiting() {
     for how in EVERY {
         let next = after_a_failed_turn(how, OnFailure::Block);
-        assert_eq!(next, JourneyState::Active, "{how:?}");
+        assert_eq!(next, XmipJourneyState::Active, "{how:?}");
     }
 }

@@ -17,7 +17,7 @@
 //! failed it, and nothing the turn made, so an operator's Resume takes the
 //! turn again from there and no Message it published goes out twice.
 
-use journey::{Journey, JourneyEntry, JourneyState};
+use journey::{XmipJourney, XmipJourneyEntry, XmipJourneyState};
 use persist::storage::{
     Claim, Failure, HandOn, Hop, InstanceKey, InstanceRecord, InstanceWrite, Step, Turn, Wait,
 };
@@ -45,7 +45,7 @@ impl Taking<'_> {
         now: i128,
     ) -> super::Prepared {
         let queue = self.running.queue;
-        let mut journey: Journey = work.journey;
+        let mut journey: XmipJourney = work.journey;
         journey.current_work_process = Some(self.running.name.clone());
         let failed = matches!(ended, Some(Outcome::Failed { .. }));
         let mut made = if failed {
@@ -73,14 +73,14 @@ impl Taking<'_> {
         let due = instance.next_due().filter(|_| ended.is_none());
         match (ended, due) {
             (Some(Outcome::Failed { code, reason }), _) => {
-                journey.state = JourneyState::Failed;
+                journey.state = XmipJourneyState::Failed;
                 hand_on.failed = Some(Failure {
                     queue,
                     reason: format!("{} threw {code}: {reason}", self.running.name),
                 });
             }
             (_, Some(due)) => {
-                journey.state = JourneyState::Waiting;
+                journey.state = XmipJourneyState::Waiting;
                 let after = u64::try_from(due.saturating_sub(now)).unwrap_or(0);
                 hand_on.waits = Some(Wait {
                     queue,
@@ -88,7 +88,7 @@ impl Taking<'_> {
                 });
             }
             _ => {
-                journey.state = JourneyState::Completed;
+                journey.state = XmipJourneyState::Completed;
                 hand_on.leaves.push(queue);
             }
         }
@@ -169,7 +169,11 @@ pub(in crate::work_step) const fn entry(
 }
 
 /// The hand-on of `journey` under `claim`, with what the turn `made`.
-pub(in crate::work_step) fn hand_on(claim: &Claim, journey: &Journey, mut made: Made) -> HandOn {
+pub(in crate::work_step) fn hand_on(
+    claim: &Claim,
+    journey: &XmipJourney,
+    mut made: Made,
+) -> HandOn {
     HandOn {
         claim: claim.clone(),
         result: journey_record(journey),
@@ -199,22 +203,22 @@ pub(in crate::work_step) const TIMER_FAILED: &str = "work_timer_failed";
 fn failed(
     (runtime, running): (&Runtime<'_>, &Running),
     claim: &Claim,
-    mut journey: Journey,
+    mut journey: XmipJourney,
     why: &str,
 ) -> Turned {
-    if journey.state == JourneyState::Waiting
+    if journey.state == XmipJourneyState::Waiting
         && let Some(message) = journey.messages().last().copied()
     {
-        let entry = JourneyEntry {
+        let entry = XmipJourneyEntry {
             execution_id: xcore::ExecutionId::new(runtime.ids.next_u128()),
             message_id: message.message_id,
             action: TIMER_FAILED.to_string(),
             outcome: why.to_string(),
             timestamp_unix_nanos: runtime.clock.unix_timestamp_nanos(),
         };
-        journey = journey.append(entry, JourneyState::Failed);
+        journey = journey.append(entry, XmipJourneyState::Failed);
     } else {
-        journey.state = JourneyState::Failed;
+        journey.state = XmipJourneyState::Failed;
     }
     journey.current_work_process = Some(running.name.clone());
     let mut hand_on = hand_on(claim, &journey, Made::default());
@@ -242,13 +246,13 @@ fn failed(
 pub(super) fn panicked(
     runtime: &Runtime<'_>,
     running: &Running,
-    (id, claim): (xcore::JourneyId, &Claim),
+    (id, claim): (xcore::XmipJourneyId, &Claim),
     said: &str,
 ) -> Turned {
     let why = format!("its turn panicked: {said}");
     let read = runtime.storage.read_journey(id);
     let journey = match read {
-        Ok(Some(record)) => Journey::from_record(&record.body).map_err(|e| e.to_string()),
+        Ok(Some(record)) => XmipJourney::from_record(&record.body).map_err(|e| e.to_string()),
         Ok(None) => Err("the Ledger holds no such Journey".to_string()),
         Err(not) => Err(not.to_string()),
     };

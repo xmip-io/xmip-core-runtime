@@ -21,10 +21,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use journey::JourneyState;
+use journey::XmipJourneyState;
 use persist::storage::{Ask, Query, Step, XmipStorage};
 use transport::TransportError;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xmip_core_runtime::fixture::{Answer, Failing, FarEnd, Operation};
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::carry;
@@ -75,7 +75,7 @@ fn failing_over(first: FarEnd, second: FarEnd) -> Sender {
 
 /// The Message of the Journey `id` taken up by another node once its claim lapsed on
 /// `clock`: moved on past every renewal that lands meanwhile.
-fn taken_over(clock: &Pinned, storage: &dyn XmipStorage, id: JourneyId) {
+fn taken_over(clock: &Pinned, storage: &dyn XmipStorage, id: XmipJourneyId) {
     let other = configure::fixture::test_cluster().node_scope(1);
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -94,7 +94,7 @@ fn taken_over(clock: &Pinned, storage: &dyn XmipStorage, id: JourneyId) {
 
 /// The Send Port and the Send Location the Message of the Journey `id` was
 /// sent through, as its hops keep them.
-pub(super) fn sent_through(storage: &dyn XmipStorage, id: JourneyId) -> Vec<(String, String)> {
+pub(super) fn sent_through(storage: &dyn XmipStorage, id: XmipJourneyId) -> Vec<(String, String)> {
     let message = journey(storage, id).messages()[0].message_id.value();
     let query = Query {
         ask: Ask::HopsOf { message },
@@ -283,7 +283,10 @@ fn a_renewal_storage_does_not_answer_is_shown_and_stops_attempts_after_a_lease()
                 told.wait_for(id, "completed");
                 id
             });
-            assert_eq!(journey(storage.as_ref(), id).state, JourneyState::Completed);
+            assert_eq!(
+                journey(storage.as_ref(), id).state,
+                XmipJourneyState::Completed
+            );
             assert_eq!(
                 sent_through(storage.as_ref(), id),
                 [("Out".to_string(), "Second".to_string())],

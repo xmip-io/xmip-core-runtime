@@ -6,26 +6,26 @@ use super::super::send_group::to_both;
 use super::super::sending::{dispatching, journey, order, refusing, taking, took, waiting_in};
 use super::{Pair, Route, XmipStorage, directory};
 use action::Act;
-use journey::JourneyState;
+use journey::XmipJourneyState;
 use persist::storage::dead_message_queue;
 use xcore::lock::Locked;
-use xcore::{JourneyId, MessageId};
+use xcore::{XmipJourneyId, XmipMessageId};
 use xmip_core_runtime::fixture::FarEnd;
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::{ReceiveCycle, carry};
 
 struct Expected {
-    deliveries: Vec<(JourneyId, String)>,
-    dead: Vec<MessageId>,
+    deliveries: Vec<(XmipJourneyId, String)>,
+    dead: Vec<XmipMessageId>,
 }
 
 impl Expected {
-    fn outstanding(&self, storage: &dyn XmipStorage) -> Vec<JourneyId> {
+    fn outstanding(&self, storage: &dyn XmipStorage) -> Vec<XmipJourneyId> {
         let mut missing = Vec::new();
         for (id, port) in &self.deliveries {
             let item = journey(storage, *id);
             assert_eq!(item.send_port.as_ref(), Some(port));
-            if item.state != JourneyState::Completed {
+            if item.state != XmipJourneyState::Completed {
                 missing.push(*id);
             }
         }
@@ -113,7 +113,10 @@ fn every_destination_must_complete_even_after_partial_failure_and_blackouts() {
                 "Archive dispatcher ready",
             );
             for id in &failed {
-                assert_eq!(journey(storage.as_ref(), *id).state, JourneyState::Failed);
+                assert_eq!(
+                    journey(storage.as_ref(), *id).state,
+                    XmipJourneyState::Failed
+                );
                 runtime
                     .send
                     .act(&id.to_string(), Act::Resume, "operator")
@@ -122,7 +125,7 @@ fn every_destination_must_complete_even_after_partial_failure_and_blackouts() {
             }
         });
         for port in ["Out", "Archive"] {
-            assert_eq!(waiting_in(runtime, port), [] as [JourneyId; 0]);
+            assert_eq!(waiting_in(runtime, port), [] as [XmipJourneyId; 0]);
         }
     });
     assert_eq!(took(&duplicate), [] as [String; 0]);

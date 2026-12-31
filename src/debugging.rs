@@ -26,12 +26,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::Duration;
 
-use debugger::{Change, PausedJourney, Read, Standing, Watch};
-use journey::Journey;
+use debugger::{Change, Read, Standing, Watch, XmipPausedJourney};
+use journey::XmipJourney;
 use persist::storage::{Position, Waiter, Watched, XmipStorage, named};
 use route::{Gathering, Promoted};
 use xaudit::program_audit::ProgramAudit;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xcore::lock::{Locked, ReadWriteLocked};
 use xcore::told::told;
 
@@ -239,7 +239,7 @@ impl Debugging {
     /// Whether the Ledger holds the Journey `journey`.
     fn written(&self, journey: u128) -> Result<bool, String> {
         self.storage
-            .read_journey(JourneyId::new(journey))
+            .read_journey(XmipJourneyId::new(journey))
             .map(|found| found.is_some())
             .map_err(|why| why.to_string())
     }
@@ -268,7 +268,7 @@ impl Reaching {
     /// it. One Xmip Storage did not answer for passes, and is audited.
     pub(crate) fn paused(
         &self,
-        (name, journey): (&str, &Journey),
+        (name, journey): (&str, &XmipJourney),
         promoted: &Promoted,
         kept: &[u8],
     ) -> Option<PausedHere> {
@@ -277,20 +277,20 @@ impl Reaching {
             subscription: name,
             journey: id,
             from: [
-                journey.previous_journey_id().map(JourneyId::value),
+                journey.previous_journey_id().map(XmipJourneyId::value),
                 journey.received().map(|received| received.origin),
             ],
         };
         let message = journey.messages().last();
         for breakpoint in self.watch.reached(at, promoted) {
-            let paused = PausedJourney {
+            let paused = XmipPausedJourney {
                 journey: id,
                 breakpoint,
                 message: message.map_or(0, |held| held.message_id.value()),
                 node: self.debugging.node.clone(),
                 subscription: name.to_string(),
                 kept: kept.to_vec(),
-                ..PausedJourney::default()
+                ..XmipPausedJourney::default()
             };
             let asked = Change::Pause(paused);
             match self.debugging.storage.change_debugger(&asked) {

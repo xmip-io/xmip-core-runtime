@@ -49,7 +49,7 @@ fn preference_tracks_the_selected_cluster_and_fences_old_claims() {
     };
     refresh(0);
     assert!(!policy.sends("Ship") && !policy.processes("Prepare"));
-    let id = xcore::JourneyId::new(1);
+    let id = xcore::XmipJourneyId::new(1);
     let lease = Duration::from_secs(8);
     let held = storage
         .claim(id, &higher.node, 1, lease)

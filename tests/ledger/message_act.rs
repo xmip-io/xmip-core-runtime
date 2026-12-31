@@ -24,10 +24,10 @@ use std::sync::{Arc, mpsc};
 use action::Act;
 use audit_file::FileSink;
 use configure::OnFailure;
-use journey::JourneyState;
+use journey::XmipJourneyState;
 use transport::TransportError;
 use xaudit::program_audit::ProgramAudit;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xmip_core_runtime::fixture::{Answer, FarEnd, Operation};
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::carry;
@@ -84,11 +84,11 @@ fn a_resume_sends_a_failed_message_again_once_its_fault_is_fixed_and_is_audited(
                 assert!(said.contains("resumed by alice"), "{said}");
                 told.wait_for(id, "completed");
                 let sent = journey(storage.as_ref(), id);
-                assert_eq!(sent.state, JourneyState::Completed);
+                assert_eq!(sent.state, XmipJourneyState::Completed);
                 let acts: Vec<&str> = sent.entries().iter().map(|e| e.action.as_str()).collect();
                 assert_eq!(acts, ["send", "resume", "send"], "its history kept");
                 assert_eq!(took(&taken), ["order 1"]);
-                assert_eq!(waiting(runtime), [] as [JourneyId; 0]);
+                assert_eq!(waiting(runtime), [] as [XmipJourneyId; 0]);
 
                 let again = runtime.send.act(&id.to_string(), Act::Resume, "alice");
                 assert_matches!(
@@ -96,7 +96,7 @@ fn a_resume_sends_a_failed_message_again_once_its_fault_is_fixed_and_is_audited(
                     Err(said) if said.starts_with("REFUSED") && said.contains("Failed"),
                     "a Completed Journey is not resumed"
                 );
-                let none = JourneyId::new(7).to_string();
+                let none = XmipJourneyId::new(7).to_string();
                 let unknown = runtime.send.act(&none, Act::Dismiss, "alice");
                 assert_matches!(unknown, Err(said) if said.contains("no Journey"));
             });
@@ -110,14 +110,14 @@ fn a_resume_sends_a_failed_message_again_once_its_fault_is_fixed_and_is_audited(
 
 /// Six orders through a Sequential `Out` that blocks, the third refused
 /// until `act` is taken on it: what the far end took, and the Journey.
-fn blocked_then(act: Act) -> (Vec<String>, JourneyState, Vec<JourneyId>) {
+fn blocked_then(act: Act) -> (Vec<String>, XmipJourneyState, Vec<XmipJourneyId>) {
     let storage = memory();
     let fixed = Arc::new(AtomicBool::new(false));
     let (far, taken) = FarEnd::answering(broken_for(3, &fixed));
     let sequential = out(|port| {
         in_order(OnFailure::Block)(port);
     });
-    let mut state = JourneyState::Active;
+    let mut state = XmipJourneyState::Active;
     let mut left = Vec::new();
     on_node(
         &storage,
@@ -125,7 +125,7 @@ fn blocked_then(act: Act) -> (Vec<String>, JourneyState, Vec<JourneyId>) {
         sender(node(), far, sequential),
         |runtime, pickup, gate| {
             dispatching(runtime, |told| {
-                let ids: Vec<JourneyId> = (1..=6)
+                let ids: Vec<XmipJourneyId> = (1..=6)
                     .map(|n| carry(runtime, pickup, gate, order(n)).journeys[0].journey_id())
                     .collect();
                 told.wait_for(ids[2], "failed");
@@ -166,8 +166,8 @@ fn a_resume_of_a_message_a_sequential_port_blocks_behind_keeps_its_order() {
     let (took, state, left) = blocked_then(Act::Resume);
     let all: Vec<String> = (1..=6).map(|n| format!("order {n}")).collect();
     assert_eq!(took, all, "in order, from it");
-    assert_eq!(state, JourneyState::Completed);
-    assert_eq!(left, [] as [JourneyId; 0]);
+    assert_eq!(state, XmipJourneyState::Completed);
+    assert_eq!(left, [] as [XmipJourneyId; 0]);
 }
 
 #[test]
@@ -177,7 +177,11 @@ fn a_dismiss_ends_a_failed_message_dismissed_and_lets_its_sequence_go() {
         took,
         ["order 1", "order 2", "order 4", "order 5", "order 6"]
     );
-    assert_eq!(state, JourneyState::Dismissed, "a decision, not a failure");
+    assert_eq!(
+        state,
+        XmipJourneyState::Dismissed,
+        "a decision, not a failure"
+    );
     assert!(left.is_empty(), "out of its queue");
 }
 

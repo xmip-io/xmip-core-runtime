@@ -10,10 +10,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use configure::{OnFailure, Retry};
-use journey::JourneyState;
+use journey::XmipJourneyState;
 use route::Subscriber;
 use transport::TransportError;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xmip_core_runtime::fixture::FarEnd;
 use xmip_core_runtime::ledger::CHUNK;
 use xmip_core_runtime::message_path::{ReceiveCycle, carry};
@@ -41,7 +41,7 @@ fn a_send_that_fails_is_written_failed_with_why_and_its_sender_was_acknowledged(
                 told.wait_for(id, "failed");
 
                 let failed = journey(storage.as_ref(), id);
-                assert_eq!(failed.state, JourneyState::Failed);
+                assert_eq!(failed.state, XmipJourneyState::Failed);
                 let said = &failed.entries().last().expect("its send").outcome;
                 assert!(said.contains("the far end refused it"), "{said}");
                 let message = failed.messages()[0].message_id;
@@ -80,9 +80,12 @@ fn a_send_that_succeeds_is_written_completed_and_leaves_its_queue() {
                 let carried = carry(runtime, pickup, gate, order(1));
                 let id = carried.journeys[0].journey_id();
                 told.wait_for(id, "completed");
-                assert_eq!(journey(storage.as_ref(), id).state, JourneyState::Completed);
+                assert_eq!(
+                    journey(storage.as_ref(), id).state,
+                    XmipJourneyState::Completed
+                );
                 assert_eq!(took(&taken), ["order 1"]);
-                assert_eq!(waiting(runtime), [] as [JourneyId; 0]);
+                assert_eq!(waiting(runtime), [] as [XmipJourneyId; 0]);
                 assert_eq!(runtime.send.figures()["Out"].sent, 1);
                 assert_eq!(runtime.send.figures()["Out"].sent_bytes, 7, "order 1");
             });
@@ -115,7 +118,7 @@ fn a_send_port_with_retry_off_tries_a_retryable_failure_once_and_fails_it() {
                 let id = carry(runtime, pickup, gate, order(1)).journeys[0].journey_id();
                 told.wait_for(id, "failed");
                 let failed = journey(storage.as_ref(), id);
-                assert_eq!(failed.state, JourneyState::Failed);
+                assert_eq!(failed.state, XmipJourneyState::Failed);
                 assert_eq!(failed.attempts.tries, 1, "tried once");
                 let recorded = failed.entries().iter().filter(|e| e.action == "send");
                 assert_eq!(recorded.count(), 1, "one try recorded, never Recovering");
@@ -150,7 +153,7 @@ fn a_retry_waiting_for_its_backoff_holds_no_thread_no_claim_and_no_place() {
                 let waits = carried.journeys[0].journey_id();
                 told.wait_for(waits, "waiting");
                 let recovering = journey(storage.as_ref(), waits);
-                assert_eq!(recovering.state, JourneyState::Recovering);
+                assert_eq!(recovering.state, XmipJourneyState::Recovering);
                 let said = &recovering.entries().last().expect("its try").outcome;
                 assert!(said.contains("tried again in"), "{said}");
                 assert_eq!(runtime.send.figures()["Out"].waiting, 1);
@@ -218,7 +221,7 @@ fn a_retry_due_is_tried_again_on_the_active_location_and_sent() {
                 assert_eq!((figures.retry_attempts, figures.retry_successes), (2, 1));
                 assert_eq!(took(&taken), ["order 1"]);
                 let sent = journey(storage.as_ref(), id);
-                assert_eq!(sent.state, JourneyState::Completed);
+                assert_eq!(sent.state, XmipJourneyState::Completed);
                 let acts: Vec<&str> = sent.entries().iter().map(|e| e.action.as_str()).collect();
                 assert_eq!(acts, ["send", "send", "send"], "each try recorded");
             });
@@ -249,7 +252,7 @@ fn in_sequence(on_failure: OnFailure, count: u32, refused: u32) -> Vec<String> {
         sending,
         |runtime, pickup, gate| {
             dispatching(runtime, |told| {
-                let ids: Vec<JourneyId> = (1..=count)
+                let ids: Vec<XmipJourneyId> = (1..=count)
                     .map(|number| {
                         carry(runtime, pickup, gate, order(number)).journeys[0].journey_id()
                     })
@@ -266,7 +269,7 @@ fn in_sequence(on_failure: OnFailure, count: u32, refused: u32) -> Vec<String> {
                     until(|| Instant::now() >= scans, "a few scans");
                     assert_eq!(waiting(runtime), ids[blocked..], "blocked behind it");
                     let failed = journey(storage.as_ref(), ids[blocked]);
-                    assert_eq!(failed.state, JourneyState::Failed);
+                    assert_eq!(failed.state, XmipJourneyState::Failed);
                 } else {
                     for (place, id) in ids.iter().enumerate() {
                         if Some(place) != failing {
@@ -360,6 +363,6 @@ fn a_retry_count_is_kept_in_the_ledger_and_survives_a_restart() {
         "counted on from the Ledger"
     );
     let failed = journey(storage.as_ref(), id);
-    assert_eq!(failed.state, JourneyState::Failed);
+    assert_eq!(failed.state, XmipJourneyState::Failed);
     assert_eq!(failed.attempts.tries, 3);
 }

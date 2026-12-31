@@ -3,12 +3,12 @@ use std::time::Instant;
 
 use persist::fixture::Memory;
 use persist::storage::{
-    AuditEntry, AuditFacts, Embedded, HandOn, Hold, JourneyFacts, JourneyRecord, MessageFacts,
-    MessageRecord, Publication,
+    AuditEntry, AuditFacts, Embedded, HandOn, Hold, Publication, XmipJourneyFacts,
+    XmipJourneyRecord, XmipMessageFacts, XmipMessageRecord,
 };
 use secret::{Held, KekName};
 use xcore::lock::Locked;
-use xcore::{AuditId, JourneyId, MessageId, SystemClock};
+use xcore::{AuditId, SystemClock, XmipJourneyId, XmipMessageId};
 
 use super::*;
 use crate::fixture::{Failing, Operation};
@@ -28,17 +28,17 @@ fn storage() -> Arc<dyn XmipStorage> {
 
 /// The Message numbered `id` published, its Journey held in `queue`.
 fn publish(storage: &dyn XmipStorage, queue: u128, id: u128) {
-    let journey = JourneyId::new(id);
+    let journey = XmipJourneyId::new(id);
     let published = storage.publish(Publication {
-        message: MessageRecord {
-            message: MessageId::new(id),
+        message: XmipMessageRecord {
+            message: XmipMessageId::new(id),
             body: Vec::new(),
-            facts: MessageFacts::default(),
+            facts: XmipMessageFacts::default(),
         },
-        journeys: vec![JourneyRecord {
+        journeys: vec![XmipJourneyRecord {
             journey,
             body: Vec::new(),
-            facts: JourneyFacts::default(),
+            facts: XmipJourneyFacts::default(),
         }],
         held: vec![Hold {
             queue,
@@ -63,13 +63,13 @@ fn publish(storage: &dyn XmipStorage, queue: u128, id: u128) {
 /// it: its place there let go of.
 fn taken_out(storage: &dyn XmipStorage, queue: u128, id: u128) {
     let holder = configure::fixture::test_cluster().node_scope(0);
-    let claim = storage.claim(JourneyId::new(id), &holder, id, Duration::from_secs(30));
+    let claim = storage.claim(XmipJourneyId::new(id), &holder, id, Duration::from_secs(30));
     let handed = storage.hand_on(HandOn {
         claim: claim.expect("asked").expect("claimed"),
-        result: JourneyRecord {
-            journey: JourneyId::new(id),
+        result: XmipJourneyRecord {
+            journey: XmipJourneyId::new(id),
             body: Vec::new(),
-            facts: JourneyFacts::default(),
+            facts: XmipJourneyFacts::default(),
         },
         messages: Vec::new(),
         next: Vec::new(),
