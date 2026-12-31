@@ -65,7 +65,7 @@ use transport::error::TransportError;
 use transport::{Outgoing, outgoing::Delivery};
 use xcore::{XmipStreamId, clock::between, spent::on_io};
 
-use crate::encoding::Leaving;
+use crate::encoding::{Leaving, made_measured};
 use crate::generation::ReceivedWork;
 use crate::message_path::Runtime;
 use crate::presenting::Presentation;
@@ -315,15 +315,18 @@ fn depart_one(
     // Text its Send Location wants in another encoding is written so as it
     // is read, its length — and that it can be written so at all — known
     // before the far end sees a byte. Every other Message goes as it is.
+    // What is made is measured whole, for the entry to prove what left.
     let leaving = Leaving::of(said, &work.message).filter(|_| made.is_none());
-    let length = match (&leaving, &made) {
-        (Some(leaving), _) => match leaving.length(share, sections) {
-            Ok(length) => length,
-            Err((retryable, detail)) => return Some(Departed::unsent(to, retryable, detail)),
-        },
-        (None, Some((_, made))) => made.length(),
-        (None, None) => length,
+    let told = match (&leaving, &made) {
+        (Some(leaving), _) => Some(leaving.measured(share, sections)),
+        (None, Some((_, made))) => Some(made_measured(made)),
+        (None, None) => None,
     };
+    let told = match told.transpose() {
+        Ok(told) => told,
+        Err((retryable, detail)) => return Some(Departed::unsent(to, retryable, detail)),
+    };
+    let length = told.map_or(length, |(length, _)| length);
     // Prepared, it leaves as another Stream of the same Message; transformed,
     // as another Message.
     let made_as = match (&made, &leaving) {
@@ -334,11 +337,15 @@ fn depart_one(
         )),
         (None, None) => None,
     };
-    if let (Some((message, made)), Some(first)) = (made_as, sections.first()) {
+    if let (Some((message, made)), Some((length, digest)), Some(first)) =
+        (made_as, told, sections.first())
+    {
         prepared.push(Prepared {
             message,
             taken: first.stream().id(),
             made,
+            length,
+            digest,
         });
     }
     let key = work.journey.journey_id().to_string();

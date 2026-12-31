@@ -169,7 +169,7 @@ fn a_read_that_failed_is_told_as_itself_and_never_as_the_encodings() {
     let leaving = Leaving::of(Some(Encoding::UTF_16LE), &made).expect("another encoding");
     // Never written to the Ledger, which is where a share reads.
     let (retryable, said) = leaving
-        .length(&share(), made.sections())
+        .measured(&share(), made.sections())
         .expect_err("nothing is kept");
     assert!(!retryable && said.contains("in the Ledger"), "{said}");
 }

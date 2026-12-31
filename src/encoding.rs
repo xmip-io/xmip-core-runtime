@@ -21,9 +21,11 @@
 use std::io::{self, Read};
 
 use codec::CodecError;
+use codec::digest::{SHA256_LENGTH, Sha256};
 use codec::encoding::{Encoding, Translated, Translator, declared, marked};
 use context::property::PAYLOAD_ENCODING;
 use message::{XmipMessage, XmipMessageSection};
+use stream::XmipStream;
 use xcore::ScalarValue;
 
 use crate::stream_share::XmipStreamShare;
@@ -111,6 +113,26 @@ pub(crate) fn made(bytes: &[u8]) -> Option<Encoding> {
         .or_else(|| str::from_utf8(bytes).is_ok().then_some(Encoding::UTF_8))
 }
 
+/// How many bytes a stream made for a far end is, and their SHA-256 digest:
+/// what its entry proves it by, for its bytes are not kept.
+pub(crate) type Measured = (u64, [u8; SHA256_LENGTH]);
+
+/// What `content` gives, read through once and held nowhere.
+pub(crate) fn measured(mut content: impl Read) -> io::Result<Measured> {
+    let mut digest = Sha256::new();
+    let length = io::copy(&mut content, &mut digest)?;
+    Ok((length, digest.finish()))
+}
+
+/// What a step `made`, measured.
+///
+/// # Errors
+/// Why it cannot be read, and that another try may.
+pub(crate) fn made_measured(made: &XmipStream) -> Result<Measured, (bool, String)> {
+    let told = made.reader().and_then(measured);
+    told.map_err(|why| (true, why.to_string()))
+}
+
 /// How a Message's content is written anew as it leaves.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Leaving {
@@ -176,18 +198,17 @@ impl Leaving {
         Box::new(Translated::new(content, translator))
     }
 
-    /// How many bytes [`Leaving::reader`] gives, read through once and held
-    /// nowhere.
+    /// How many bytes [`Leaving::reader`] gives and their digest, read
+    /// through once and held nowhere.
     ///
     /// # Errors
     /// Why it cannot be written so, and whether another try may.
-    pub(crate) fn length(
+    pub(crate) fn measured(
         &self,
         share: &XmipStreamShare,
         sections: &[XmipMessageSection],
-    ) -> Result<u64, (bool, String)> {
-        let counted = io::copy(&mut self.reader(share, sections), &mut io::sink());
-        counted.map_err(|why| self.failed(&why))
+    ) -> Result<Measured, (bool, String)> {
+        measured(self.reader(share, sections)).map_err(|why| self.failed(&why))
     }
 
     /// Whether another try may come to something else after `why`, and why

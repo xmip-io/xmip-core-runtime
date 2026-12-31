@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use file::temporary::Folder;
-use journey::{XmipJourney, XmipJourneyEntry};
+use journey::{Prepared, XmipJourney, XmipJourneyEntry};
 use net::fixture::unheld;
 use node::Stage;
 use persist::storage::{Ask, Query, Span, XmipStorage};
@@ -80,8 +80,12 @@ fn a_bound_location_decodes_and_a_send_port_transforms_what_its_location_encodes
 }
 
 /// The Xmip Journey of one Message carried by a node of `design`, and the
-/// entry of its send, as Xmip Storage keeps them.
-fn evidence(name: &str, design: impl Fn(&str, &str) -> String) -> (XmipJourney, XmipJourneyEntry) {
+/// entry of its send, as Xmip Storage keeps them, and the bytes the far end
+/// took.
+fn evidence(
+    name: &str,
+    design: impl Fn(&str, &str) -> String,
+) -> (XmipJourney, XmipJourneyEntry, Vec<u8>) {
     let folder = Folder::new(name);
     let far = TcpTransport::loopback();
     let (listener, target) = far.bind().expect("destination");
@@ -93,7 +97,7 @@ fn evidence(name: &str, design: impl Fn(&str, &str) -> String) -> (XmipJourney, 
     let order = coded(Stage::Send, b"<Order><Customer>A</Customer></Order>");
     deliver(&TcpTransport::loopback(), &receive, &order);
     let arrived = far.accept_one(&listener).expect("sent").taken();
-    arrived.expect("read");
+    let took = arrived.expect("read").bytes;
     assert_eq!(running.stop().sent, 1);
     let sent = Query {
         ask: Ask::MessagesInState {
@@ -114,14 +118,22 @@ fn evidence(name: &str, design: impl Fn(&str, &str) -> String) -> (XmipJourney, 
     (
         XmipJourney::from_record(&journey.body).expect("a Xmip Journey"),
         XmipJourneyEntry::from_record(&sent.body).expect("an entry"),
+        took,
     )
+}
+
+/// The entry has the length and the digest of what the far end took (the
+/// owner, 2026-12-31).
+fn proves(left: Prepared, took: &[u8]) {
+    assert_eq!(left.length, took.len() as u64);
+    assert_eq!(left.digest, codec::digest::sha256(took));
 }
 
 /// The owner, 2026-10-09: the Xmip Message is the same before and after a
 /// Preparation, and its Xmip Stream is another.
 #[test]
 fn a_preparation_is_told_as_another_stream_of_the_same_message() {
-    let (journey, sent) = evidence("runtime-prepared", |receive, far| {
+    let (journey, sent, took) = evidence("runtime-prepared", |receive, far| {
         design(receive, far).replace("transform = \"ToJson\"", "")
     });
     let [left] = sent.prepared[..] else {
@@ -130,11 +142,12 @@ fn a_preparation_is_told_as_another_stream_of_the_same_message() {
     assert_eq!(left.message, journey.opened_over().message_id);
     assert_eq!(left.taken, journey.opened_over().stream_id);
     assert_ne!(left.made, left.taken);
+    proves(left, &took);
 }
 
 #[test]
 fn a_transformation_at_a_send_port_is_told_as_another_message() {
-    let (journey, sent) = evidence("runtime-transformed", design);
+    let (journey, sent, took) = evidence("runtime-transformed", design);
     let [left] = sent.prepared[..] else {
         panic!("one far end, not {:?}", sent.prepared);
     };
@@ -145,6 +158,7 @@ fn a_transformation_at_a_send_port_is_told_as_another_message() {
         journey.opened_over(),
         "it stands where it stood"
     );
+    proves(left, &took);
 }
 
 #[test]

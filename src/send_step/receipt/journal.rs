@@ -6,79 +6,86 @@ use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
-use journey::Prepared;
-use xcore::XmipStreamId;
+use codec::cursor::Cursor;
+use codec::field::{optional, read_optional};
+use codec::form::Form;
+use codec::writer::ByteWriter;
+use codec::{CodecError, base64};
+use journey::{Attempts, Prepared};
 
 use super::{ExecutionId, Progress, Receipt, SendStep, Version, XmipJourneyId, XmipMessageId};
 
+/// What a receipt's name opens with, the number of its form in it.
+const OPENS: &str = "v3-";
+
+/// A receipt as its file's name says it: its form in the base 64 of names,
+/// which leaves room for it within the 255 characters a file's name may have.
+struct Named {
+    id: XmipJourneyId,
+    version: Version,
+    attempts: Attempts,
+    /// What left for the far end that took it, where a step made it.
+    prepared: Option<Prepared>,
+}
+
+impl Form for Named {
+    fn write(&self, out: &mut Vec<u8>) {
+        out.u128_be(self.id.value())
+            .u128_be(self.version.message.value())
+            .u128_be(self.version.queue);
+        optional(out, self.version.last, |out, entry| {
+            out.u128_be(entry.value());
+        });
+        out.varint(u64::from(self.attempts.location))
+            .varint(u64::from(self.attempts.tries));
+        optional(out, self.prepared, |out, one| one.write(out));
+    }
+
+    fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
+        Ok(Self {
+            id: XmipJourneyId::new(cursor.u128_be()?),
+            version: Version {
+                message: XmipMessageId::new(cursor.u128_be()?),
+                queue: cursor.u128_be()?,
+                last: read_optional(cursor, |c| Ok(ExecutionId::new(c.u128_be()?)))?,
+            },
+            attempts: Attempts {
+                location: count(cursor)?,
+                tries: count(cursor)?,
+            },
+            prepared: read_optional(cursor, Prepared::read)?,
+        })
+    }
+}
+
+fn count(cursor: &mut Cursor<'_>) -> codec::Result<u32> {
+    u32::try_from(cursor.varint()?).map_err(|why| CodecError::new(why.to_string()))
+}
+
 fn name(id: XmipJourneyId, receipt: &Receipt) -> String {
-    let Version {
-        message,
-        queue,
-        last,
-    } = receipt.version;
-    let last = last.map_or_else(|| "none".into(), |entry| format!("{:x}", entry.value()));
-    // The Stream the far end took, where one was prepared for it, and the
-    // Message, where it is another than the one sent.
-    let prepared = receipt.progress.prepared.last().map_or_else(
-        || "none".into(),
-        |one| {
-            let streams = format!("{:x}.{:x}", one.taken.value(), one.made.value());
-            if one.message == message {
-                streams
-            } else {
-                format!("{streams}.{:x}", one.message.value())
-            }
-        },
-    );
-    format!(
-        "v2-{:x}-{:x}-{queue:x}-{last}-{}-{}-{prepared}",
-        id.value(),
-        message.value(),
-        receipt.progress.location,
-        receipt.progress.tries
-    )
+    let named = Named {
+        id,
+        version: receipt.version,
+        attempts: receipt.progress.attempts(),
+        prepared: receipt.progress.prepared.last().copied(),
+    };
+    format!("{OPENS}{}", base64::encode_url_unpadded(&named.bytes()))
 }
 
 fn decode(text: &str) -> Option<(XmipJourneyId, Receipt)> {
-    let mut fields = text.strip_prefix("v2-")?.split('-');
-    let number = |word| u128::from_str_radix(word, 16).ok();
-    let id = XmipJourneyId::new(number(fields.next()?)?);
-    let version = Version {
-        message: XmipMessageId::new(number(fields.next()?)?),
-        queue: number(fields.next()?)?,
-        last: match fields.next()? {
-            "none" => None,
-            word => Some(ExecutionId::new(number(word)?)),
-        },
-    };
-    let progress = Progress {
-        sent: true,
-        location: fields.next()?.parse().ok()?,
-        tries: fields.next()?.parse().ok()?,
-        prepared: match fields.next()? {
-            "none" => Vec::new(),
-            said => {
-                let mut ids = said.split('.').map(number);
-                let (taken, made) = (ids.next()??, ids.next()??);
-                let left = ids
-                    .next()
-                    .map_or(Some(version.message), |id| id.map(XmipMessageId::new))?;
-                vec![Prepared {
-                    message: left,
-                    taken: XmipStreamId::new(taken),
-                    made: XmipStreamId::new(made),
-                }]
-            }
-        },
-        ..Progress::default()
-    };
+    let bytes = base64::decode_url(text.strip_prefix(OPENS)?).ok()?;
+    let named = Named::read(&mut Cursor::new(&bytes)).ok()?;
     let receipt = Receipt {
-        version,
-        progress,
+        version: named.version,
+        progress: Progress {
+            sent: true,
+            prepared: named.prepared.into_iter().collect(),
+            ..Progress::of(named.attempts)
+        },
         departed: Vec::new(),
     };
-    (name(id, &receipt) == text).then_some((id, receipt))
+    // A name with more in it than a receipt says is no receipt.
+    (name(named.id, &receipt) == text).then_some((named.id, receipt))
 }
 
 pub(super) fn keep(folder: &Path, id: XmipJourneyId, receipt: &Receipt) -> io::Result<()> {
@@ -137,26 +144,65 @@ mod tests {
     use super::*;
     use crate::send_step::fixture::step;
     use file::temporary::Folder;
+    use xcore::XmipStreamId;
+
+    /// A Message sent as another, transformed and prepared.
+    fn transformed() -> Prepared {
+        Prepared {
+            message: XmipMessageId::new(6),
+            taken: XmipStreamId::new(4),
+            made: XmipStreamId::new(5),
+            length: u64::MAX,
+            digest: [0xff; 32],
+        }
+    }
+
+    /// A receipt with the longest name there is.
+    fn longest() -> (XmipJourneyId, Receipt) {
+        let receipt = Receipt {
+            version: Version {
+                message: XmipMessageId::new(u128::MAX),
+                queue: u128::MAX,
+                last: Some(ExecutionId::new(u128::MAX)),
+            },
+            progress: Progress {
+                location: u32::MAX as usize,
+                tries: u32::MAX,
+                prepared: vec![transformed()],
+                ..Progress::default()
+            },
+            departed: Vec::new(),
+        };
+        (XmipJourneyId::new(u128::MAX), receipt)
+    }
 
     #[test]
     fn a_malformed_confirmation_cannot_authorize_skipping_delivery() {
         let data = Folder::new("invalid-send");
         let folder = data.join("pending-sends");
         fs::create_dir(&folder).expect("folder");
-        let marker = folder.join("v2-1-2-3-none-0-1-none");
+        let marker = folder.join(name(longest().0, &longest().1));
         fs::write(&marker, b"unexpected contents").expect("corrupt marker");
         let mut sender = step();
         let why = sender.restore_receipts(&data).expect_err("invalid record");
         assert_eq!(why.kind(), ErrorKind::InvalidData);
         assert!(marker.exists());
-        assert!(decode("v2-1-2-3-none-0-1-none-extra").is_none());
-        assert!(decode("v2-1-2-3-none-0-1-4.5").is_some());
-        let (_, transformed) = decode("v2-1-2-3-none-0-1-4.5.6").expect("another Message");
-        assert_eq!(
-            transformed.progress.prepared[0].message,
-            XmipMessageId::new(6)
-        );
-        assert!(decode("v2-1-2-3-none-0-1-4.5.6.7").is_none());
+    }
+
+    #[test]
+    fn what_left_is_read_back_from_a_name_every_file_system_takes() {
+        let (id, receipt) = longest();
+        let said = name(id, &receipt);
+        assert!(said.len() <= 255, "{} characters", said.len());
+        let (read, back) = decode(&said).expect("a receipt");
+        assert_eq!(read, id);
+        assert_eq!(back.progress.prepared, [transformed()]);
+        let bytes = base64::decode_url(&said[OPENS.len()..]).expect("base 64");
+        let (short, long) = (&bytes[..bytes.len() - 1], [&bytes[..], &[0]].concat());
+        for wrong in [short, &long] {
+            let wrong = format!("{OPENS}{}", base64::encode_url_unpadded(wrong));
+            assert!(decode(&wrong).is_none(), "{wrong}");
+        }
     }
 
     #[test]
@@ -173,11 +219,7 @@ mod tests {
         let mut progress = Progress {
             location: 2,
             tries: 3,
-            prepared: vec![Prepared {
-                message: version.message,
-                taken: XmipStreamId::new(8),
-                made: XmipStreamId::new(9),
-            }],
+            prepared: vec![transformed()],
             ..Progress::default()
         };
         first.remember(id, version, &progress, &[]);
