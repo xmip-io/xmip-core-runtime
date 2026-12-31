@@ -59,7 +59,7 @@ impl Debugging {
                 "a resumed Journey's claim given back as it was not moved on",
             )
         };
-        let work = match read(runtime, id, &paused.kept) {
+        let mut work = match read(runtime, id, &paused.kept) {
             Ok(Found::Waiting(found)) => found.0,
             Ok(Found::Unreadable(why)) => {
                 given_back();
@@ -91,7 +91,8 @@ impl Debugging {
         // Its Subscription's queue too, where a held Message paused as it
         // was picked up and the write that took it from there was not taken.
         let held = named(&of_subscription(&paused.node, &paused.subscription));
-        let mut moved = moved_on(claim.clone(), &work.journey, onward);
+        let journey = (&mut work.journey, "debugger.resume");
+        let mut moved = moved_on(runtime, claim.clone(), journey, onward);
         moved.leaves = vec![self.queue, held];
         match runtime.storage.hand_on(moved) {
             Ok((true, _)) => {}
@@ -158,7 +159,7 @@ fn destination(
     pickup: &Pickup,
     subscription: &str,
 ) -> Option<Subscriber> {
-    let process = || journey.cause()?.work_process.clone();
+    let process = || journey.cause().work_process.clone();
     journey
         .send_port
         .clone()

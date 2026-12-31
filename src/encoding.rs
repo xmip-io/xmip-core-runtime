@@ -130,8 +130,8 @@ impl Leaving {
     /// Send Location names one.
     pub(crate) fn of(said: Option<Encoding>, message: &XmipMessage) -> Option<Self> {
         let sections = message.sections();
-        let first = sections.first()?.stream.encoding();
-        let mixed = sections.iter().any(|one| one.stream.encoding() != first);
+        let first = sections.first()?.stream().encoding();
+        let mixed = sections.iter().any(|one| one.stream().encoding() != first);
         if first.is_none() && !mixed && said.is_none() {
             return None;
         }
@@ -142,7 +142,7 @@ impl Leaving {
             to,
             mixed,
             xml: sections.first().is_some_and(|one| {
-                let media = one.stream.media_type();
+                let media = one.stream().media_type();
                 media.is_some_and(codec::mime::is_xml)
             }),
         })
@@ -250,7 +250,7 @@ impl Read for Each<'_> {
             let Some(next) = self.waiting.next() else {
                 return Ok(0);
             };
-            self.current = Some(next.stream.utf8_reader()?);
+            self.current = Some(next.stream().utf8_reader()?);
         }
     }
 }

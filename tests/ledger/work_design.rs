@@ -275,12 +275,8 @@ pub(super) fn published_to(storage: &Arc<dyn XmipStorage>, port: &str) -> Vec<Ve
     let held = storage.read_held(out, 0, 100).expect("read").held;
     held.iter()
         .map(|held| {
-            let journey = storage
-                .read_journey(held.hold.journey)
-                .expect("read")
-                .expect("its Journey");
-            let journey = journey::XmipJourney::from_record(&journey.body).expect("a Journey");
-            let message = journey.messages().last().expect("a Message").message_id;
+            let journey = super::sending::journey(storage.as_ref(), held.hold.journey);
+            let message = journey.message().message_id;
             let message = xmip_core_runtime::ledger::read_message(storage, message)
                 .expect("read")
                 .expect("its Message");
@@ -290,7 +286,7 @@ pub(super) fn published_to(storage: &Arc<dyn XmipStorage>, port: &str) -> Vec<Ve
                 .map(|section| {
                     let mut text = String::new();
                     std::io::Read::read_to_string(
-                        &mut section.stream.reader().expect("its Stream"),
+                        &mut section.stream().reader().expect("its Stream"),
                         &mut text,
                     )
                     .expect("text");

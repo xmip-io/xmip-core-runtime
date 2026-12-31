@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use configure::{DesignedSendPort, OnFailure, SendPortGroup};
-use journey::{XmipJourney, XmipJourneyEntry, XmipJourneyState};
+use journey::{XmipJourneyEntry, XmipJourneyStanding, XmipJourneyState};
 use persist::EncryptedStore;
 use persist::fixture::Memory;
 use persist::storage::{Embedded, HandOn, XmipStorage};
@@ -19,7 +19,7 @@ use secret::{Held, KekName};
 use transport::TransportError;
 use xcore::lock::Locked;
 use xcore::wake::Watched;
-use xcore::{Clock, ExecutionId, XmipJourneyId, XmipMessageId};
+use xcore::{Clock, ExecutionId, XmipJourneyId};
 use xmip_core_runtime::fixture::{Answer, Failing, FarEnd};
 use xmip_core_runtime::message_path::Runtime;
 use xmip_core_runtime::send_step::{Departure, Ended, dispatch};
@@ -101,19 +101,13 @@ pub(crate) fn sent_elsewhere(storage: &dyn XmipStorage, queue: u128, id: XmipJou
         .claim(id, &other, id.value() ^ 0x5eed, PATIENCE)
         .expect("asked")
         .expect("free");
-    let sent = journey(storage, id).append(
-        XmipJourneyEntry {
-            execution_id: ExecutionId::new(1),
-            message_id: XmipMessageId::new(0),
-            action: "send".to_string(),
-            outcome: format!("sent by {other}"),
-            timestamp_unix_nanos: 1,
-        },
-        XmipJourneyState::Completed,
-    );
+    let before = journey(storage, id);
+    let mut step = before.step(ExecutionId::new(1), "send", 1);
+    step.outcome = format!("sent by {other}");
+    step.state = XmipJourneyState::Completed;
     let hand_on = HandOn {
         claim,
-        result: xmip_core_runtime::fixture::journey_record(&sent),
+        result: xmip_core_runtime::fixture::entered(&before, step).1,
         messages: Vec::new(),
         next: Vec::new(),
         leaves: vec![queue],
@@ -340,13 +334,18 @@ pub(crate) fn dispatching<T>(runtime: &Runtime<'_>, run: impl FnOnce(&Told) -> T
     })
 }
 
-/// The Journey `id` as the Ledger keeps it.
-pub(crate) fn journey(storage: &dyn XmipStorage, id: XmipJourneyId) -> XmipJourney {
-    let record = storage
-        .read_journey(id)
-        .expect("read")
-        .expect("in the Ledger");
-    XmipJourney::from_record(&record.body).expect("a Journey")
+/// Where the Journey `id` stands, as the Ledger keeps it.
+pub(crate) fn journey(storage: &dyn XmipStorage, id: XmipJourneyId) -> XmipJourneyStanding {
+    xmip_core_runtime::fixture::standing(storage, id)
+}
+
+/// Every entry of the Journey `id`, as the Ledger keeps them, in order.
+pub(crate) fn entries(storage: &dyn XmipStorage, id: XmipJourneyId) -> Vec<XmipJourneyEntry> {
+    let entry = |number| storage.read_journey_entry(id, number).expect("read");
+    (1..)
+        .map_while(entry)
+        .map(|entry| XmipJourneyEntry::from_record(&entry.body).expect("an entry"))
+        .collect()
 }
 
 /// The Messages waiting in `Out`'s queue, oldest first.

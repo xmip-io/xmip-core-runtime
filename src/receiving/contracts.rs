@@ -15,6 +15,7 @@ use crate::execution_tree::ExecutionTree;
 
 mod debatching;
 mod execute;
+mod leaving;
 mod opening;
 
 pub(crate) use debatching::Debatching;
@@ -182,10 +183,7 @@ impl Contracts {
         let streams = checks
             .debatching()
             .is_some_and(|debatch| debatch.delimited().is_some())
-            && !checks
-                .0
-                .iter()
-                .any(|check| matches!(check.action.as_ref(), Action::Prepare(_)));
+            && !checks.0.iter().any(Check::prepares);
         if lane == Lane::Large && !checks.is_empty() && !streams {
             return Err(format!("{at} needs streaming steps for large Messages"));
         }

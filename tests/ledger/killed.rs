@@ -64,7 +64,7 @@ fn a_message_acknowledged_before_the_kill_is_in_the_ledger_after_it() {
         let expected = format!("order {}", one.number);
         assert_eq!(
             message.sections()[0]
-                .stream
+                .stream()
                 .load()
                 .expect("the Ledger reads it"),
             expected.as_bytes()
@@ -76,11 +76,8 @@ fn a_message_acknowledged_before_the_kill_is_in_the_ledger_after_it() {
                 .expect("read")
                 .unwrap_or_else(|| panic!("the Journey of Message {} lost", one.number));
             let journey = XmipJourney::from_record(&record.body).expect("the Journey reads back");
-            assert_eq!(journey.messages()[0].message_id, one.message);
-            assert_eq!(
-                journey.cause().map(|cause| cause.subscription_id.as_str()),
-                Some("onward")
-            );
+            assert_eq!(journey.opened_over().message_id, one.message);
+            assert_eq!(journey.cause().subscription_id, "onward");
         }
     }
     drop(node);

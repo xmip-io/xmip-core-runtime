@@ -17,9 +17,10 @@
 //! failed it, and nothing the turn made, so an operator's Resume takes the
 //! turn again from there and no Message it published goes out twice.
 
-use journey::{XmipJourney, XmipJourneyEntry, XmipJourneyState};
+use journey::{XmipJourneyStanding, XmipJourneyState};
 use persist::storage::{
     Claim, Failure, HandOn, Hop, InstanceKey, InstanceRecord, InstanceWrite, Step, Turn, Wait,
+    XmipJourneyEntryRecord,
 };
 use process::{Handled, Handling, Instance, Outcome, form};
 use xcore::told::told;
@@ -28,7 +29,7 @@ use super::super::acts::Made;
 use super::super::running::Running;
 use super::{Taking, Turned};
 use crate::generation::ReceivedWork;
-use crate::ledger::journey_record;
+use crate::ledger::entered;
 use crate::message_path::Runtime;
 use crate::sequence::let_go;
 
@@ -45,8 +46,12 @@ impl Taking<'_> {
         now: i128,
     ) -> super::Prepared {
         let queue = self.running.queue;
-        let mut journey: XmipJourney = work.journey;
-        journey.current_work_process = Some(self.running.name.clone());
+        let journey = work.journey;
+        let execution = xcore::ExecutionId::new(self.runtime.ids.next_u128());
+        let mut step = journey.step(execution, TURNED, now);
+        step.work_process = Some(self.running.name.clone());
+        // Only this write, once it is taken, takes the Message up.
+        step.taken_up = true;
         let failed = matches!(ended, Some(Outcome::Failed { .. }));
         let mut made = if failed {
             Made::default()
@@ -55,15 +60,6 @@ impl Taking<'_> {
         };
         self.staged.append(&mut made.staged);
         self.published = std::mem::take(&mut made.plan.pickups);
-        let mut hand_on = hand_on(&self.claim, &journey, made);
-        // The turn is a step its Message took, kept as its hop on this node
-        // (open problem 445).
-        hand_on.hop = Some(Hop {
-            step: Step::WorkProcessed,
-            node: self.claim.holder.clone(),
-            definition: self.running.name.clone(),
-            port: String::new(),
-        });
         let handled = journey.journey_id().value();
         std::mem::take(&mut self.history).apply(&mut instance, now, handled, failed);
         if failed {
@@ -71,29 +67,47 @@ impl Taking<'_> {
             instance.handled(entry(now, Handling::Failed, message, handled));
         }
         let due = instance.next_due().filter(|_| ended.is_none());
+        let (mut failure, mut waits, mut leaves) = (None, None, Vec::new());
         match (ended, due) {
             (Some(Outcome::Failed { code, reason }), _) => {
-                journey.state = XmipJourneyState::Failed;
-                hand_on.failed = Some(Failure {
+                step.state = XmipJourneyState::Failed;
+                step.outcome = format!("{} threw {code}: {reason}", self.running.name);
+                failure = Some(Failure {
                     queue,
-                    reason: format!("{} threw {code}: {reason}", self.running.name),
+                    reason: step.outcome.clone(),
                 });
             }
             (_, Some(due)) => {
-                journey.state = XmipJourneyState::Waiting;
+                step.state = XmipJourneyState::Waiting;
                 let after = u64::try_from(due.saturating_sub(now)).unwrap_or(0);
-                hand_on.waits = Some(Wait {
+                step.outcome = format!("waits at {} until it is due", self.running.name);
+                waits = Some(Wait {
                     queue,
                     after_nanos: after,
                 });
             }
             _ => {
-                journey.state = XmipJourneyState::Completed;
-                hand_on.leaves.push(queue);
+                step.state = XmipJourneyState::Completed;
+                step.outcome = format!("taken by {}", self.running.name);
+                leaves.push(queue);
             }
         }
-        hand_on.leaves.extend(let_go(&journey));
-        hand_on.result = journey_record(&journey);
+        let (journey, result) = entered(&journey, step);
+        leaves.extend(let_go(&journey));
+        let hand_on = HandOn {
+            failed: failure,
+            waits,
+            leaves,
+            // The turn is a step its Message took, kept as its hop on this
+            // node (open problem 445).
+            hop: Some(Hop {
+                step: Step::WorkProcessed,
+                node: self.claim.holder.clone(),
+                definition: self.running.name.clone(),
+                port: String::new(),
+            }),
+            ..hand_on(&self.claim, result, made)
+        };
         let correlations: Vec<u128> = instance
             .keys
             .iter()
@@ -146,9 +160,10 @@ impl Taking<'_> {
 
     /// `work` written Failed with `why`, kept in its queue for an operator,
     /// nothing the turn made with it.
-    pub(super) fn fail(&mut self, work: Box<ReceivedWork>, why: &str) -> Turned {
+    pub(super) fn fail(&mut self, work: &ReceivedWork, why: &str) -> Turned {
         self.made = Made::default();
-        failed((self.runtime, self.running), &self.claim, work.journey, why)
+        let at = (self.runtime, self.running);
+        failed(at, &self.claim, (&work.journey, true), why)
     }
 }
 
@@ -168,15 +183,16 @@ pub(in crate::work_step) const fn entry(
     }
 }
 
-/// The hand-on of `journey` under `claim`, with what the turn `made`.
+/// The hand-on under `claim` that writes `result`, its Journey's next entry,
+/// with what the turn `made`.
 pub(in crate::work_step) fn hand_on(
     claim: &Claim,
-    journey: &XmipJourney,
+    result: XmipJourneyEntryRecord,
     mut made: Made,
 ) -> HandOn {
     HandOn {
         claim: claim.clone(),
-        result: journey_record(journey),
+        result,
         messages: made.finish_records(),
         next: made.plan.opened,
         leaves: Vec::new(),
@@ -191,6 +207,9 @@ pub(in crate::work_step) fn hand_on(
     }
 }
 
+/// What a turn's entry of its Journey is of.
+const TURNED: &str = "turn";
+
 /// A refusal or panic leaves no new Instance history. Keep the event
 /// on the failed Journey in the same write so Resume can repeat it.
 pub(in crate::work_step) const TIMER_FAILED: &str = "work_timer_failed";
@@ -199,29 +218,27 @@ pub(in crate::work_step) const TIMER_FAILED: &str = "work_timer_failed";
 /// `claim`, kept in its queue for an operator: `Failed` where written,
 /// waiting where its claim was another's — a turn whose write landed ended
 /// its claim, so nothing written is overwritten — and unwritten where Xmip
-/// Storage did not take it.
+/// Storage did not take it. Whether this takes the Message up is the
+/// caller's to say: one that panicked is not.
 fn failed(
     (runtime, running): (&Runtime<'_>, &Running),
     claim: &Claim,
-    mut journey: XmipJourney,
+    (journey, taken_up): (&XmipJourneyStanding, bool),
     why: &str,
 ) -> Turned {
-    if journey.state == XmipJourneyState::Waiting
-        && let Some(message) = journey.messages().last().copied()
-    {
-        let entry = XmipJourneyEntry {
-            execution_id: xcore::ExecutionId::new(runtime.ids.next_u128()),
-            message_id: message.message_id,
-            action: TIMER_FAILED.to_string(),
-            outcome: why.to_string(),
-            timestamp_unix_nanos: runtime.clock.unix_timestamp_nanos(),
-        };
-        journey = journey.append(entry, XmipJourneyState::Failed);
+    let action = if journey.state() == XmipJourneyState::Waiting {
+        TIMER_FAILED
     } else {
-        journey.state = XmipJourneyState::Failed;
-    }
-    journey.current_work_process = Some(running.name.clone());
-    let mut hand_on = hand_on(claim, &journey, Made::default());
+        TURNED
+    };
+    let execution = xcore::ExecutionId::new(runtime.ids.next_u128());
+    let mut step = journey.step(execution, action, runtime.clock.unix_timestamp_nanos());
+    step.outcome = why.to_string();
+    step.state = XmipJourneyState::Failed;
+    step.work_process = Some(running.name.clone());
+    step.taken_up |= taken_up;
+    let (journey, result) = entered(journey, step);
+    let mut hand_on = hand_on(claim, result, Made::default());
     hand_on.failed = Some(Failure {
         queue: running.queue,
         reason: why.to_string(),
@@ -250,14 +267,14 @@ pub(super) fn panicked(
     said: &str,
 ) -> Turned {
     let why = format!("its turn panicked: {said}");
-    let read = runtime.storage.read_journey(id);
+    let read = runtime.storage.read_journey_standing(id);
     let journey = match read {
-        Ok(Some(record)) => XmipJourney::from_record(&record.body).map_err(|e| e.to_string()),
+        Ok(Some(kept)) => crate::ledger::standing(&kept).map_err(|e| e.to_string()),
         Ok(None) => Err("the Ledger holds no such Journey".to_string()),
         Err(not) => Err(not.to_string()),
     };
     let unread = match journey {
-        Ok(journey) => match failed((runtime, running), claim, journey, &why) {
+        Ok(journey) => match failed((runtime, running), claim, (&journey, false), &why) {
             Turned::Unwritten(not) => not,
             turned => return turned,
         },

@@ -99,7 +99,7 @@ fn a_message_its_publication_hands_on_waits_for_another_nodes_hand_on_ahead_to_b
             assert!(!gate.points.is_empty(), "the Location's own sequence");
             dispatching(first, |first_told| {
                 let ahead = carry(first, pickup, gate, order(0)).journeys[0].clone();
-                let received = ahead.received().expect("received here");
+                let received = ahead.received.as_ref().expect("received here");
                 let (sequence, origin) = (received.sequences[0], received.origin);
                 until(|| first_asked.locked().len() == 1, "the first in its send");
                 on_working_node(

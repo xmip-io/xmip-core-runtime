@@ -5,11 +5,11 @@
 //! first*). A queue that could not be read is read again [`AGAIN`] later on
 //! the node's Clock (ADR-0068, amendment 2026-11-15).
 
-use journey::XmipJourney;
+use journey::{XmipJourneyStanding, XmipJourneyState};
 use persist::storage::{HandOn, Held};
 use route::Subscriber;
-use xcore::IdGenerator;
 use xcore::clock::{between, nanos};
+use xcore::{Clock as _, IdGenerator};
 
 use super::{AGAIN, Pickup};
 use crate::pickup::state::Entry;
@@ -125,7 +125,7 @@ impl Pickup {
         });
     }
 
-    /// `released` let go of for good, written as `journey` left it, out of
+    /// `released` let go of for good, its `journey` written Completed, out of
     /// its queue in one hand-on under a claim: a held Message its holder
     /// carried on by a way of its own.
     ///
@@ -133,7 +133,25 @@ impl Pickup {
     /// In words, where Xmip Storage did not take it or another holds its
     /// claim: it is still held, and the holder reads it again
     /// ([`Pickup::again`]).
-    pub fn delivered(&self, released: &Released, journey: &XmipJourney) -> Result<(), String> {
+    pub fn delivered(
+        &self,
+        released: &Released,
+        journey: &XmipJourneyStanding,
+    ) -> Result<(), String> {
+        let left = vec![released.held.hold.queue];
+        self.written(released, (journey, XmipJourneyState::Completed), left)?;
+        self.moved(released, None);
+        Ok(())
+    }
+
+    /// The next entry of `journey`, saying it stands in `state`, written in
+    /// one hand-on under a claim that leaves the queues `leaves`.
+    fn written(
+        &self,
+        released: &Released,
+        (journey, state): (&XmipJourneyStanding, XmipJourneyState),
+        leaves: Vec<u128>,
+    ) -> Result<(), String> {
         let id = released.held.hold.journey;
         let token = xcore::UuidV7Generator.next_u128();
         let lease = crate::send_step::SEND_LEASE;
@@ -142,12 +160,16 @@ impl Pickup {
             .claim(id, &self.node, token, lease)
             .map_err(|error| error.to_string())?
             .ok_or_else(|| format!("the Message of the Journey {id} is claimed by another"))?;
+        let execution = xcore::ExecutionId::new(xcore::UuidV7Generator.next_u128());
+        let now = xcore::SystemClock.unix_timestamp_nanos();
+        let mut step = journey.step(execution, "carry_on", now);
+        step.state = state;
         let let_go = HandOn {
             claim,
-            result: crate::ledger::journey_record(journey),
+            result: crate::ledger::entered(journey, step).1,
             messages: Vec::new(),
             next: Vec::new(),
-            leaves: vec![released.held.hold.queue],
+            leaves,
             queued: Vec::new(),
             requeued: Vec::new(),
             failed: None,
@@ -158,10 +180,7 @@ impl Pickup {
             hop: None,
         };
         match self.storage.hand_on(let_go) {
-            Ok((true, _)) => {
-                self.moved(released, None);
-                Ok(())
-            }
+            Ok((true, _)) => Ok(()),
             Ok((false, _)) => Err(format!(
                 "the claim on the Message of the Journey {id} lapsed"
             )),
@@ -169,18 +188,16 @@ impl Pickup {
         }
     }
 
-    /// `released` could not be carried on by its holder: written as
-    /// `journey` left it, Failed, and still held, its Message with it,
+    /// `released` could not be carried on by its holder: its `journey`
+    /// written Failed, and still held, its Message with it,
     /// until a resume reads its queue again.
     ///
     /// # Errors
     /// In words, where Xmip Storage did not take it: the holder reads it
     /// again ([`Pickup::again`]).
-    pub fn kept(&self, released: &Released, journey: &XmipJourney) -> Result<(), String> {
-        let record = crate::ledger::journey_record(journey);
-        self.storage
-            .write_journey(&record)
-            .map_err(|error| error.to_string())?;
+    pub fn kept(&self, released: &Released, journey: &XmipJourneyStanding) -> Result<(), String> {
+        let failed = (journey, XmipJourneyState::Failed);
+        self.written(released, failed, Vec::new())?;
         self.passed(released);
         Ok(())
     }

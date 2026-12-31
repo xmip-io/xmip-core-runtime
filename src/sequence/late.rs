@@ -13,10 +13,11 @@
 
 use std::time::Duration;
 
-use journey::XmipJourney;
+use journey::XmipJourneyStanding;
 use message::XmipMessage;
 use persist::storage::{Claim, HandOn, XmipStorage};
 use route::{Gathering, Subscriber};
+use xcore::{Clock as _, ExecutionId, IdGenerator as _, SystemClock, UuidV7Generator};
 
 use super::points_of;
 use crate::sending::Sends;
@@ -39,7 +40,7 @@ pub enum Placing {
 pub fn heading(
     storage: &dyn XmipStorage,
     configured: (&str, &Sends, &Gathering),
-    (journey, message, to): (&mut XmipJourney, &XmipMessage, &Subscriber),
+    (journey, message, to): (&mut XmipJourneyStanding, &XmipMessage, &Subscriber),
     claimed: (&Claim, Duration),
 ) -> Result<Placing, String> {
     let (_, sends, _) = configured;
@@ -65,14 +66,14 @@ pub fn heading(
 /// places there: its Send Port Group's for its delivery, or its point names
 /// a set and it holds no place yet.
 #[must_use]
-pub fn waits_for_places(sends: &Sends, journey: &XmipJourney, to: &Subscriber) -> bool {
+pub fn waits_for_places(sends: &Sends, journey: &XmipJourneyStanding, to: &Subscriber) -> bool {
     super::waits_for_group(sends, journey)
-        || (journey.sequences.is_empty() && !points_of(sends, to).is_empty())
+        || (journey.sequences().is_empty() && !points_of(sends, to).is_empty())
 }
 
 /// `journey`'s places at `to` — its Send Port Group's alone where it has
-/// not taken that yet — taken now under `claim` in one write — the
-/// Journey told them, the claim kept a `lease` on — where it still waits
+/// not taken that yet — taken now under `claim` in one write — an
+/// entry of the Journey saying so, the claim kept a `lease` on — where it still waits
 /// for them ([`waits_for_places`]) and its Stream heads its end-to-end
 /// sequences, as the caller has asked. `false` where the claim was not its
 /// holder's any more: nothing written.
@@ -82,21 +83,34 @@ pub fn waits_for_places(sends: &Sends, journey: &XmipJourney, to: &Subscriber) -
 pub fn take_late(
     storage: &dyn XmipStorage,
     (cluster, sends, gathering): (&str, &Sends, &Gathering),
-    (journey, message, to): (&mut XmipJourney, &XmipMessage, &Subscriber),
+    (journey, message, to): (&mut XmipJourneyStanding, &XmipMessage, &Subscriber),
     (claim, lease): (&Claim, Duration),
 ) -> Result<bool, String> {
     if !waits_for_places(sends, journey, to) {
         return Ok(true);
     }
     let promoted = gathering.promote(message).map_err(|why| why.to_string())?;
-    let mut placed = journey.clone();
-    let queued = match super::group_placed(cluster, sends, &mut placed, &promoted)? {
-        Some(place) => vec![place],
-        None => super::placed(cluster, &points_of(sends, to), &mut placed, &promoted)?,
+    let execution = ExecutionId::new(UuidV7Generator.next_u128());
+    let mut step = journey.step(execution, "place", SystemClock.unix_timestamp_nanos());
+    let read = (&*journey).into();
+    // One that has its Group's place asks for its own.
+    let group = journey.group.as_ref();
+    let group = group.filter(|_| journey.group_queue().is_none());
+    let queued = if let Some(place) = super::group_placed(cluster, sends, group, read, &promoted)? {
+        step.group_queue = Some(place.queue);
+        vec![place]
+    } else {
+        let points = points_of(sends, to);
+        let member = journey.journey_id().value();
+        let places = super::placed(cluster, &points, member, read, &promoted)?;
+        step.sequences = super::sequenced(&points, &places);
+        places
     };
+    step.outcome = format!("took {} place(s) at {}", queued.len(), to.name());
+    let (placed, result) = crate::ledger::entered(journey, step);
     let hand_on = HandOn {
         claim: claim.clone(),
-        result: crate::ledger::journey_record(&placed),
+        result,
         messages: Vec::new(),
         next: Vec::new(),
         leaves: Vec::new(),

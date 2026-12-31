@@ -91,7 +91,7 @@ use reading::Reading;
 
 pub use dispatch::{dispatch, turn_due};
 pub use instances::{INSTANCE_PAGE, INSTANCE_WINDOW, described};
-pub use keys::{KeyWord, ResolvedSet, shown};
+pub use keys::{KeyWord, Keyed, ResolvedSet, shown};
 #[cfg(feature = "dynamic-loading")]
 pub use opened::opened;
 pub use path::{MESSAGE_HOPS, SETTLING, hop};

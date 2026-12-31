@@ -29,7 +29,7 @@
 use std::str::FromStr;
 
 use action::{Act, JOURNEY};
-use journey::{XmipJourney, XmipJourneyState};
+use journey::{XmipJourneyStanding, XmipJourneyState};
 use persist::storage::{HandOn, Hold};
 use route::Subscriber;
 use xcore::told::told;
@@ -37,7 +37,7 @@ use xcore::{IdGenerator, UuidV7Generator, XmipJourneyId};
 
 use super::SendStep;
 use crate::journey_act::{Acting, acted, claimed_by_another, dismissed, failed};
-use crate::ledger::journey_record;
+use crate::ledger::entered;
 
 impl SendStep {
     /// Resume or dismiss the Message whose Journey is `journey`, by `who`,
@@ -57,8 +57,8 @@ impl SendStep {
         let id = XmipJourneyId::from_str(journey)
             .map_err(|_| format!("REFUSED: '{journey}' names no Journey"))?;
         let acting = self.acting();
-        let (seen, kept) = acting.kept(act, id)?;
-        if act == Act::Dismiss && kept.state == XmipJourneyState::Dismissed {
+        let kept = acting.kept(act, id)?;
+        if act == Act::Dismiss && kept.state() == XmipJourneyState::Dismissed {
             return Ok(format!(
                 "The Message of the Journey {id} was dismissed already"
             ));
@@ -66,7 +66,7 @@ impl SendStep {
         let (port, blocks) = self.taken_by(id, &kept)?;
         // Prepare outside the lease. The comparison under the claim below
         // rejects this work if another operator acted in the meantime.
-        let queued = if act == Act::Resume && kept.sequences.iter().any(|s| s.skips) {
+        let queued = if act == Act::Resume && kept.sequences().iter().any(|s| s.skips) {
             self.rejoin(&port, &kept)
                 .map_err(|why| acting.not_done(act, id, &why))?
         } else {
@@ -80,7 +80,7 @@ impl SendStep {
         };
         // What was read before the claim may be another writer's past: read
         // again under it, the one writer now, and act only on what it saw.
-        if let Err(refused) = acting.unchanged(act, id, &seen) {
+        if let Err(refused) = acting.unchanged(act, id, &kept) {
             told(
                 self.storage.release(&claim),
                 "the claim of an operator's act refused given back",
@@ -97,10 +97,10 @@ impl SendStep {
             _ => dismissed(id, who),
         };
         let resume = act == Act::Resume;
-        let after = acted(kept, act, &said);
+        let (after, result) = entered(&kept, acted(&kept, act, &said));
         let hand_on = HandOn {
             claim: claim.clone(),
-            result: journey_record(&after),
+            result,
             messages: Vec::new(),
             next: Vec::new(),
             // Dismissed, it lets go of its queue and of its places in its
@@ -155,7 +155,11 @@ impl SendStep {
     /// The Send Port the Message of `kept` waits in, and whether a Message
     /// of it that failed blocks its sequence: refused, in words, where `kept` has not
     /// failed or this node does not send its Port.
-    fn taken_by(&self, id: XmipJourneyId, kept: &XmipJourney) -> Result<(String, bool), String> {
+    fn taken_by(
+        &self,
+        id: XmipJourneyId,
+        kept: &XmipJourneyStanding,
+    ) -> Result<(String, bool), String> {
         failed(id, kept)?;
         let Some(port) = kept.send_port.clone() else {
             return Err(format!(
@@ -207,7 +211,7 @@ impl Skipping {
 }
 
 impl SendStep {
-    fn rejoin(&self, port: &str, journey: &XmipJourney) -> Result<Vec<Hold>, String> {
+    fn rejoin(&self, port: &str, journey: &XmipJourneyStanding) -> Result<Vec<Hold>, String> {
         let changed = || format!("the skipped sequences of Send Port {port} have changed");
         let set = self
             .lock()
@@ -218,8 +222,8 @@ impl SendStep {
         let promoted = if set.keys.properties().next().is_none() {
             route::Promoted::new()
         } else {
-            let last = journey.messages().last().ok_or("no Message to resume")?;
-            let message = crate::ledger::read_message(&self.storage, last.message_id)?
+            let held = journey.message().message_id;
+            let message = crate::ledger::read_message(&self.storage, held)?
                 .ok_or("the Message to resume is missing")?;
             set.keys.promote(&message).map_err(|why| why.to_string())?
         };
@@ -227,9 +231,9 @@ impl SendStep {
         let holds = set
             .points
             .iter()
-            .map(|point| point.place(&self.cluster, member, (journey, &promoted)))
+            .map(|point| point.place(&self.cluster, member, (journey.into(), &promoted)))
             .collect::<Result<Vec<_>, _>>()?;
-        let skipped = journey.sequences.iter().filter(|s| s.skips);
+        let skipped = journey.sequences().iter().filter(|s| s.skips);
         if skipped
             .map(|s| s.queue)
             .ne(holds.iter().map(|hold| hold.queue))

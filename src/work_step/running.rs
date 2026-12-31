@@ -5,7 +5,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use journey::XmipJourney;
+use journey::XmipJourneyStanding;
 use message::XmipMessage;
 use persist::storage::{InstanceRecord, XmipStorage, named};
 use process::Flow;
@@ -218,13 +218,13 @@ impl Running {
     /// A route technology refused the Message, in words.
     pub(crate) fn keys(
         &self,
-        journey: &XmipJourney,
+        journey: &XmipJourneyStanding,
         message: &XmipMessage,
     ) -> Result<Vec<(u32, String)>, String> {
         let promoted = promoted(&self.gathering, message)?;
         let mut keys = Vec::new();
         for (number, set) in self.sets.iter().enumerate() {
-            if let Ok(key) = set.text(journey, &promoted, &self.name) {
+            if let Ok(key) = set.text(journey.into(), &promoted, &self.name) {
                 keys.push((u32::try_from(number).unwrap_or(u32::MAX), key));
             }
         }

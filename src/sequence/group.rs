@@ -16,14 +16,15 @@
 //! still open and lets the place go with the last
 //! (`persist::storage`'s origin, `XmipJourneyFacts::group_delivery`).
 
-use journey::{GroupDelivery, XmipJourney};
+use journey::{GroupDelivery, XmipJourneyStanding};
 use persist::storage::{Hold, XmipStorage};
 use route::{Promoted, Subscriber};
 use xcore::IdGenerator;
 
 use super::{OnFailure, Point, PointKind, heads};
-use crate::ledger::Opened;
+use crate::ledger::Opening;
 use crate::sending::Sends;
+use crate::work_step::Keyed;
 
 /// The Send Port Group `name`'s sequence, where it names a Correlation.
 fn point<'a>(sends: &'a Sends, name: &str) -> Option<&'a Point> {
@@ -33,11 +34,11 @@ fn point<'a>(sends: &'a Sends, name: &str) -> Option<&'a Point> {
         .find(|point| point.kind == PointKind::SendPortGroup && point.name == name)
 }
 
-/// Each delivery among `opened` by a Send Port Group naming a Correlation
+/// Each delivery among those of `opening` by a Send Port Group naming a Correlation
 /// told to its members: one delivery for the Journeys one Subscription
 /// opened through the Group, its identifier minted by `ids`, every member
 /// knowing every other.
-pub fn delivered(sends: &Sends, opened: &mut [Opened], ids: &dyn IdGenerator) {
+pub fn delivered(sends: &Sends, opened: &mut [Opening], ids: &dyn IdGenerator) {
     let mut at = 0;
     while at < opened.len() {
         let one = &opened[at];
@@ -68,29 +69,33 @@ pub fn delivered(sends: &Sends, opened: &mut [Opened], ids: &dyn IdGenerator) {
     }
 }
 
-/// The place `journey`'s delivery takes in its Group's sequence for its
-/// key, read from `promoted`, the Journey told it: nothing where it is no
-/// Group's member or has its place.
+/// The place the delivery `group` takes in its Group's sequence for its key,
+/// read from `read`, a member Journey, and `promoted`: nothing where there is
+/// no delivery or it was opened with its place.
 ///
 /// # Errors
 /// A key part its Message lacks, in words.
 pub fn group_placed(
     cluster: &str,
     sends: &Sends,
-    journey: &mut XmipJourney,
+    group: Option<&GroupDelivery>,
+    read: Keyed<'_>,
     promoted: &Promoted,
 ) -> Result<Option<Hold>, String> {
-    let Some(group) = journey.group.as_ref().filter(|group| group.queue.is_none()) else {
+    let Some(group) = group.filter(|group| group.queue.is_none()) else {
         return Ok(None);
     };
     let Some(point) = point(sends, &group.name) else {
         return Ok(None);
     };
-    let place = point.place(cluster, group.delivery, (journey, promoted))?;
-    if let Some(group) = journey.group.as_mut() {
-        group.queue = Some(place.queue);
-    }
+    let place = point.place(cluster, group.delivery, (read, promoted))?;
     Ok(Some(place))
+}
+
+/// The queue `journey`'s delivery holds its place in, and the delivery,
+/// where it is a member of one that has its place.
+pub(super) fn delivery_place(journey: &XmipJourneyStanding) -> Option<(u128, u128)> {
+    Some((journey.group_queue()?, journey.group.as_ref()?.delivery))
 }
 
 /// Whether `journey`'s delivery heads its Group's sequence, where it is a
@@ -98,12 +103,11 @@ pub fn group_placed(
 ///
 /// # Errors
 /// Xmip Storage did not answer.
-pub fn group_heads(storage: &dyn XmipStorage, journey: &XmipJourney) -> Result<bool, String> {
-    match journey
-        .group
-        .as_ref()
-        .and_then(|group| Some((group.queue?, group.delivery)))
-    {
+pub fn group_heads(
+    storage: &dyn XmipStorage,
+    journey: &XmipJourneyStanding,
+) -> Result<bool, String> {
+    match delivery_place(journey) {
         Some((queue, delivery)) => heads(storage, queue, delivery),
         None => Ok(true),
     }
@@ -125,9 +129,10 @@ pub fn grouped(sends: &Sends, to: &Subscriber) -> bool {
 /// Whether `journey` is a member of a delivery by a Send Port Group naming
 /// a Correlation that has not taken its place in the Group's sequence yet.
 #[must_use]
-pub fn waits_for_group(sends: &Sends, journey: &XmipJourney) -> bool {
-    journey
-        .group
-        .as_ref()
-        .is_some_and(|group| group.queue.is_none() && point(sends, &group.name).is_some())
+pub fn waits_for_group(sends: &Sends, journey: &XmipJourneyStanding) -> bool {
+    journey.group_queue().is_none()
+        && journey
+            .group
+            .as_ref()
+            .is_some_and(|group| point(sends, &group.name).is_some())
 }

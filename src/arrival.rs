@@ -64,13 +64,12 @@ use identity::authenticate::authenticate;
 use identity::authenticate::mechanism;
 use identity::authorize::{Action, Attempt, authorize};
 use identity::identify::{IdentifyError, Presented, StreamArrival, identify_transport};
-use journey::{XmipJourney, XmipJourneyMessageRef};
 use message::{XmipMessage, XmipMessageSection};
 use receive::ReceivedStream;
 use route::{Dispatch, Promoted};
-use xcore::{SectionId, XmipJourneyId, XmipMessageId, XmipStreamId};
+use stream::XmipStream;
+use xcore::{SectionId, XmipMessageId, XmipStreamId};
 
-use crate::generation::ReceivedWork;
 use crate::message_path::Runtime;
 use crate::outcome::{Arrived, Refused};
 use crate::receiving::ReceiveGate;
@@ -234,25 +233,28 @@ pub(crate) fn arriving(
     if let Some(record) = source {
         record.received(digest);
     }
-    let stream = match gate
-        .contracts
-        .prepare(runtime, original, source.as_ref(), gate.ceiling)
-    {
-        Ok((prepared, head)) => {
-            // The Xmip Stream: what arrived, prepared, with the context
-            // properties of the incoming stream. What a Preparation Step made
-            // is not of the type that arrived.
-            let context = propagated(&received, &withheld);
-            let media = media_type(&context);
-            let encoding = crate::encoding::arrived(gate.text_encoding(), &head, media.as_deref());
-            let media = media.filter(|_| prepared.id() == stream_id);
-            prepared
-                .of_type(media)
-                .written_in(encoding)
-                .with_context(context)
-        }
-        Err(failed) => return *failed,
-    };
+    let (id, incoming) =
+        match gate
+            .contracts
+            .prepare(runtime, original, source.as_ref(), gate.ceiling)
+        {
+            Ok(((id, prepared), head)) => {
+                // The incoming stream: what arrived, prepared, with its context
+                // properties. It is no Xmip Stream until every gate has passed it. What a Preparation Step made
+                // is not of the type that arrived.
+                let context = propagated(&received, &withheld);
+                let media = media_type(&context);
+                let encoding =
+                    crate::encoding::arrived(gate.text_encoding(), &head, media.as_deref());
+                let media = media.filter(|_| id == stream_id);
+                let incoming = prepared
+                    .of_type(media)
+                    .written_in(encoding)
+                    .with_context(context);
+                (id, incoming)
+            }
+            Err(failed) => return *failed,
+        };
 
     // -- Identification, authentication, authorization by the content ------
     //
@@ -262,12 +264,16 @@ pub(crate) fn arriving(
     // fact rather than an omission — and the degenerate case in ADR-0019
     // clause 7 then makes the transport identity authoritative for both
     // questions.
-    let facts = match settle_stream_identity(runtime, gate, transport_facts, &stream, now) {
+    let facts = match settle_stream_identity(runtime, gate, transport_facts, &incoming, now) {
         Ok(settled) => settled,
-        Err(reason) => return unreadable(gate, &stream).unwrap_or(Arrived::Refused { reason }),
+        Err(reason) => return unreadable(gate, &incoming).unwrap_or(Arrived::Refused { reason }),
     };
-    let sender = with_sender(stream.context(), received.arriving, &facts);
-    let stream = stream.with_context(sender);
+    // The Xmip Stream, made whole here and never changed after: the bytes, the
+    // context properties of the incoming stream and the Party it came from.
+    // One a Preparation Step made names the one that arrived.
+    let sender = with_sender(incoming.context(), received.arriving, &facts);
+    let previous = (id != stream_id).then_some(stream_id);
+    let stream = XmipStream::of(id, previous, incoming.with_context(sender));
 
     // -- Message creation ---------------------------------------------------
     //
@@ -275,12 +281,8 @@ pub(crate) fn arriving(
     // A clone shares the content: what a gate could not read is asked of it.
     let kept = stream.clone();
     let context = of_message(&stream);
-    let section = XmipMessageSection {
-        section_id: SectionId::new(runtime.ids.next_u128()),
-        name: None,
-        stream,
-        contract: None,
-    };
+    let section =
+        XmipMessageSection::new(SectionId::new(runtime.ids.next_u128()), None, stream, None);
     let message_id = reserved.unwrap_or_else(|| XmipMessageId::new(runtime.ids.next_u128()));
     let message = XmipMessage::received(message_id, vec![section], context, runtime.treatment);
     if let Some(record) = source {
@@ -325,7 +327,7 @@ fn routed(
     received_bytes: u64,
     facts: IdentityFacts,
 ) -> Arrived {
-    let payload = &message.sections()[0].stream;
+    let payload = &message.sections()[0].stream();
     let length = payload.length();
 
     // Before the Journey, where ADR-0013 puts default promotion: a filter that
@@ -342,29 +344,21 @@ fn routed(
         return failed;
     }
 
-    // The Journey opens here and not before. Everything above could have
-    // refused, and a refused arrival has no line of execution to record.
-    let journey = XmipJourney::new(XmipJourneyId::new(runtime.ids.next_u128())).holding(
-        XmipJourneyMessageRef {
-            message_id: message.message_id(),
-            stream_id: payload.id(),
-        },
-    );
-
-    let work = ReceivedWork { journey, message };
+    // No Journey opens here: a Subscription that matches makes one, as the
+    // Message is published (`crate::ledger::publish`).
     let routing = runtime.route(&promoted, length);
 
     match routing.dispatch() {
         Dispatch::Routed(_) => Arrived::Routed {
             received_bytes,
-            work,
+            message,
             facts,
             routing,
             promoted,
         },
         Dispatch::Unroutable => Arrived::Unroutable {
             received_bytes,
-            work,
+            message,
             facts,
             routing,
             promoted,
@@ -406,7 +400,6 @@ mod tests {
     // arrived with, and a test that stubbed the join would not catch the case
     // that matters.
     use crate::departure::{Departed, Progress, depart_to, said};
-    use crate::generation::ReceivedWork;
     use crate::message_path::Runtime;
     use crate::parties::Parties;
     use crate::presenting::{Presentation, Shown};
@@ -492,7 +485,7 @@ mod tests {
 
         fn identify(
             &self,
-            stream: &stream::XmipStream,
+            stream: &stream::BaseStream,
         ) -> Result<Option<Presented>, IdentifyError> {
             let bytes = stream.load()?;
             let text = str::from_utf8(bytes).map_err(|why| IdentifyError {
@@ -687,14 +680,15 @@ mod tests {
         }
     }
 
-    /// One pass of `work` to every destination `routing` matched: what the
+    /// One pass of `message` to every destination `routing` matched: what the
     /// send step's first pass does for each Message.
     fn depart(
         runtime: &Runtime<'_>,
-        work: &ReceivedWork,
+        message: &XmipMessage,
         facts: &IdentityFacts,
         routing: &route::Routing,
     ) -> Vec<Departed> {
+        let work = &crate::fixture::work(message.clone());
         routing
             .destinations()
             .into_iter()
@@ -739,11 +733,11 @@ mod tests {
             arriving().with_header("http", "X-Channel", channel.clone()),
         );
 
-        let Arrived::Routed { work, .. } = arrived else {
+        let Arrived::Routed { message, .. } = arrived else {
             panic!("expected a route, got {arrived:?}");
         };
         assert_eq!(
-            work.message.context().get("http.header.x-channel"),
+            message.context().get("http.header.x-channel"),
             Some(&channel)
         );
     }
@@ -778,15 +772,15 @@ mod tests {
                 .with_property(PEER_ADDRESS, "192.0.2.10:4711"),
         );
 
-        let Arrived::Routed { work, facts, .. } = arrived else {
+        let Arrived::Routed { message, facts, .. } = arrived else {
             panic!("expected a route, got {arrived:?}");
         };
-        let context = work.message.context();
+        let context = message.context();
         assert_eq!(
             context.get(FILE_NAME),
             Some(&xcore::ScalarValue::Text("order-1001.edi".into()))
         );
-        let stream = work.message.sections()[0].stream.context();
+        let stream = message.sections()[0].stream().context();
         for name in [
             FILE_NAME,
             PEER_ADDRESS,
@@ -1164,7 +1158,7 @@ contract_settings = {{ reference = '{external}' }}
         );
 
         let Arrived::Routed {
-            work,
+            message,
             facts,
             routing,
             ..
@@ -1177,13 +1171,8 @@ contract_settings = {{ reference = '{external}' }}
         assert_eq!(routing.dispatch(), Dispatch::Routed(1));
         assert_eq!(routing.destinations()[0].to_string(), "SendPort.Billing");
 
-        // One Message, one Journey, and the Journey is holding it.
-        assert_eq!(work.message.generation(), 0);
-        assert_eq!(work.journey.messages().len(), 1);
-        assert_eq!(
-            work.journey.messages()[0].message_id,
-            work.message.message_id()
-        );
+        // One Message, as it was received.
+        assert_eq!(message.generation(), 0);
     }
 
     /// ADR-0064: the Subscription is drawn in a Xmip Application, the node
@@ -1492,7 +1481,7 @@ filter = "xmip.party = '{party}'"
             ReceivedStream::new(&b"ISA*00*"[..], "file:///in/party-y/order-1.edi?key=k"),
         );
 
-        let Arrived::Routed { facts, work, .. } = arrived else {
+        let Arrived::Routed { facts, message, .. } = arrived else {
             panic!("expected a route, got {arrived:?}");
         };
 
@@ -1508,7 +1497,7 @@ filter = "xmip.party = '{party}'"
 
         // The Message Context says what the gate concluded, claimed, and not
         // what the mechanism's catalog would have it be.
-        let context = work.message.context();
+        let context = message.context();
         assert_eq!(
             context.get(claim(Layer::Transport).proven),
             Some(&xcore::ScalarValue::Bool(false))
@@ -1643,7 +1632,7 @@ filter = "xmip.party = '{party}'"
         );
 
         let Arrived::Routed {
-            work,
+            message,
             facts,
             routing,
             ..
@@ -1662,7 +1651,7 @@ filter = "xmip.party = '{party}'"
                 &open,
                 &clock,
             ),
-            work,
+            message,
             facts,
             routing,
         );
@@ -1718,7 +1707,7 @@ filter = "xmip.party = '{party}'"
         let arrived = arrive(&engine, &location(), arriving());
 
         let Arrived::Routed {
-            work,
+            message,
             facts,
             routing,
             ..
@@ -1727,7 +1716,7 @@ filter = "xmip.party = '{party}'"
             panic!("expected a route, got {arrived:?}");
         };
 
-        let departed = depart(&engine, work, facts, routing);
+        let departed = depart(&engine, message, facts, routing);
 
         assert_matches!(departed[0], Departed::NoSuchDestination { .. });
     }
@@ -1758,7 +1747,7 @@ filter = "xmip.party = '{party}'"
         let arrived = arrive(&engine, &location(), arriving());
 
         let Arrived::Routed {
-            work,
+            message,
             facts,
             routing,
             ..
@@ -1767,7 +1756,7 @@ filter = "xmip.party = '{party}'"
             panic!("expected a route, got {arrived:?}");
         };
 
-        let departed = depart(&engine, work, facts, routing);
+        let departed = depart(&engine, message, facts, routing);
 
         let Departed::Failed {
             retryable, detail, ..
@@ -1884,7 +1873,12 @@ filter = "xmip.party = '{party}'"
             .presenting(Presented::passed(mechanism::mutual_tls(), "CN=van.example")),
         );
 
-        let Arrived::Routed { facts, work, .. } = arrived else {
+        let Arrived::Routed {
+            facts,
+            message: arrived_message,
+            ..
+        } = arrived
+        else {
             panic!("expected a route, got {arrived:?}");
         };
 
@@ -1897,7 +1891,7 @@ filter = "xmip.party = '{party}'"
 
         // Still one Message. These gates run inside Message creation, so
         // reading the envelope is not an edit and does not open a generation.
-        assert_eq!(work.message.generation(), 0);
+        assert_eq!(arrived_message.generation(), 0);
     }
 
     #[test]

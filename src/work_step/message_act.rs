@@ -25,7 +25,7 @@
 use std::str::FromStr;
 
 use action::{Act, JOURNEY};
-use journey::{XmipJourney, XmipJourneyState};
+use journey::{XmipJourneyStanding, XmipJourneyState};
 use persist::storage::{Claim, InstanceKey, InstanceRecord, InstanceWrite, Turn, Wait};
 use process::{Handling, Instance, form};
 use xcore::told::told;
@@ -36,6 +36,7 @@ use super::acts::Made;
 use super::running::Running;
 use super::turning::written::{TIMER_FAILED, entry, hand_on};
 use crate::journey_act::{self, Acting, acted, claimed_by_another, dismissed};
+use crate::ledger::entered;
 
 /// The Instance a Journey's turn failed: its identifier, its record and its
 /// state.
@@ -49,15 +50,11 @@ impl WorkStep {
         let Ok(id) = XmipJourneyId::from_str(journey) else {
             return false;
         };
-        let Ok(Some(record)) = self.storage.read_journey(id) else {
+        let Ok(Some(kept)) = self.storage.read_journey_standing(id) else {
             return false;
         };
-        XmipJourney::from_record(&record.body).is_ok_and(|kept| {
-            kept.send_port.is_none()
-                && kept
-                    .current_work_process
-                    .as_deref()
-                    .is_some_and(|name| self.runs(name))
+        crate::ledger::standing(&kept).is_ok_and(|kept| {
+            kept.send_port.is_none() && kept.work_process().is_some_and(|name| self.runs(name))
         })
     }
 
@@ -79,8 +76,8 @@ impl WorkStep {
         let id = XmipJourneyId::from_str(journey)
             .map_err(|_| format!("REFUSED: '{journey}' names no Journey"))?;
         let acting = self.acting();
-        let (seen, kept) = acting.kept(act, id)?;
-        if act == Act::Dismiss && kept.state == XmipJourneyState::Dismissed {
+        let kept = acting.kept(act, id)?;
+        if act == Act::Dismiss && kept.state() == XmipJourneyState::Dismissed {
             return Ok(format!(
                 "The Message of the Journey {id} was dismissed already"
             ));
@@ -99,7 +96,7 @@ impl WorkStep {
             );
             Err(said)
         };
-        if let Err(refused) = acting.unchanged(act, id, &seen) {
+        if let Err(refused) = acting.unchanged(act, id, &kept) {
             return released(refused);
         }
         let (failed, places) = match self.failed_by(running, &kept) {
@@ -107,7 +104,7 @@ impl WorkStep {
             Err(problem) => return released(acting.not_done(act, id, &problem)),
         };
         let said = said(act, (id, who), running, failed.is_some());
-        match self.written(running, act, (&claim, kept), (failed, places), &said) {
+        match self.written(running, act, (&claim, &kept), (failed, places), &said) {
             Ok(true) => {}
             Ok(false) => {
                 return Err(acting.not_done(act, id, "its claim lapsed before it was written"));
@@ -131,9 +128,13 @@ impl WorkStep {
     /// The Work Process this node runs that `kept`, the Journey `id`, failed
     /// at: refused, in words, where it has not failed or this node runs no
     /// such Work Process.
-    fn failed_here(&self, id: XmipJourneyId, kept: &XmipJourney) -> Result<&Running, String> {
+    fn failed_here(
+        &self,
+        id: XmipJourneyId,
+        kept: &XmipJourneyStanding,
+    ) -> Result<&Running, String> {
         journey_act::failed(id, kept)?;
-        let Some(name) = kept.current_work_process.as_deref() else {
+        let Some(name) = kept.work_process() else {
             return Err(format!(
                 "REFUSED: the Message of the Journey {id} failed at no Work Process"
             ));
@@ -154,14 +155,12 @@ impl WorkStep {
     fn failed_by(
         &self,
         running: &Running,
-        kept: &XmipJourney,
+        kept: &XmipJourneyStanding,
     ) -> Result<(Option<Failed>, Vec<persist::storage::Hold>), String> {
         let id = kept.journey_id().value();
-        let Some(held) = kept.messages().last() else {
-            return Ok((None, Vec::new()));
-        };
-        let message = crate::ledger::read_message(&self.storage, held.message_id)?
-            .ok_or_else(|| format!("the Ledger holds no Message {}", held.message_id))?;
+        let held = kept.message().message_id;
+        let message = crate::ledger::read_message(&self.storage, held)?
+            .ok_or_else(|| format!("the Ledger holds no Message {held}"))?;
         let keys = running.keys(kept, &message)?;
         let places = super::resume::places(running, kept, &keys);
         let (instance, record) = running.instance(self.storage.as_ref(), id, &keys)?;
@@ -173,31 +172,31 @@ impl WorkStep {
         Ok((failed, places))
     }
 
-    /// `act` on `kept` under `claim`, written as one: the Journey as the act
-    /// leaves it, and the Instance it failed ended where it is dismissed.
+    /// `act` on `kept` under `claim`, written as one: the next entry of the
+    /// Journey, saying the act, and the Instance it failed ended where it is dismissed.
     /// Whether the claim was still its holder's.
     fn written(
         &self,
         running: &Running,
         act: Act,
-        (claim, kept): (&Claim, XmipJourney),
+        (claim, kept): (&Claim, &XmipJourneyStanding),
         (failed, places): (Option<Failed>, Vec<persist::storage::Hold>),
         said: &str,
     ) -> Result<bool, String> {
         let queue = running.queue;
         let resume = act == Act::Resume;
         let due = kept
-            .entries()
             .last()
             .is_some_and(|entry| entry.action == TIMER_FAILED)
             || failed
                 .as_ref()
                 .is_some_and(|(_, _, state)| failed_when_due(state, kept.journey_id().value()));
-        let mut after = acted(kept, act, said);
+        let mut step = acted(kept, act, said);
         if resume && due {
-            after.state = XmipJourneyState::Waiting;
+            step.state = XmipJourneyState::Waiting;
         }
-        let mut hand_on = hand_on(claim, &after, Made::default());
+        let (after, result) = entered(kept, step);
+        let mut hand_on = hand_on(claim, result, Made::default());
         hand_on.cleared = vec![queue];
         // Clearing the failure makes the original held entry eligible.
         // Moving it to the tail would let a later arrival take its turn.
@@ -223,10 +222,7 @@ impl WorkStep {
         // Dismissed, the Instance its turn failed ends with it.
         let now = self.clock.unix_timestamp_nanos();
         let journey = after.journey_id().value();
-        let message = after
-            .messages()
-            .last()
-            .map_or(0, |held| held.message_id.value());
+        let message = after.message().message_id.value();
         state.handled(entry(now, Handling::Dismissed, message, journey));
         let unkeyed = state
             .keys

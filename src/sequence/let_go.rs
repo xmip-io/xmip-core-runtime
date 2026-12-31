@@ -10,9 +10,9 @@
 //! hand-on, a Work Process's turn — its flow's error no scope caught, a turn
 //! refused, a turn that panicked — and an operator's Dismiss; and Xmip
 //! Storage counts a Stream's, or a Send Port Group delivery's, open
-//! Journeys by it (`crate::ledger::journey_record`).
+//! Journeys by it (`crate::ledger::entry_record`).
 
-use journey::{XmipJourney, XmipJourneyState};
+use journey::{XmipJourneyStanding, XmipJourneyState};
 
 /// Whether a Journey in `state` lets go of a place it holds in a sequence
 /// whose point `skips` a failure: once it completed or was dismissed, and
@@ -32,11 +32,11 @@ pub const fn lets_go(state: XmipJourneyState, skips: bool) -> bool {
 /// leave by — that it lets go of in the state it is in ([`lets_go`]), by
 /// their queues.
 #[must_use]
-pub fn let_go(journey: &XmipJourney) -> Vec<u128> {
+pub fn let_go(journey: &XmipJourneyStanding) -> Vec<u128> {
     journey
-        .sequences
+        .sequences()
         .iter()
-        .filter(|sequenced| lets_go(journey.state, sequenced.skips))
+        .filter(|sequenced| lets_go(journey.state(), sequenced.skips))
         .map(|sequenced| sequenced.queue)
         .collect()
 }

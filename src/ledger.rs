@@ -39,7 +39,7 @@ use codec::CodecError;
 use persist::storage::{
     ChunkReader, Chunked, XmipStorage, XmipStreamChunk, XmipStreamDigest, XmipStreamRecord,
 };
-use stream::{Content, XmipStream};
+use stream::{BaseStream, Content, XmipStream};
 use xcore::{Word, XmipStreamId};
 
 mod audit_chain;
@@ -52,8 +52,8 @@ pub(crate) use sink::Sink;
 pub use audit_chain::verify_audit_chain;
 pub(crate) use delivery::delivered;
 pub use publication::{Opened, Published, Publisher, publish};
-pub(crate) use publication::{commit, opened, plan, through};
-pub(crate) use record::{audit_entry, audited, journey_record, message_record};
+pub(crate) use publication::{Opening, commit, opened, plan, through};
+pub(crate) use record::{audit_entry, audited, entered, journey_record, message_record, standing};
 
 /// The TCP segments one chunk holds: 44 of them, 64,240 bytes, just under
 /// TCP's classic 64 KiB window, so a Stream in flight holds about 128 KiB —
@@ -80,12 +80,15 @@ impl Kept {
     /// chunk at a time, never whole until a gate asks for it whole.
     #[must_use]
     pub fn stream(&self, storage: &Arc<dyn XmipStorage>, media_type: Option<Word>) -> XmipStream {
-        XmipStream::kept(
-            self.stream,
-            self.length,
-            media_type,
-            Arc::new(Chunks::of(Arc::clone(storage), self.stream, self.length)),
-        )
+        XmipStream::of(self.stream, None, self.base(storage, media_type))
+    }
+
+    /// What the Xmip Stream made of it encapsulates: its bytes where they are
+    /// kept, before everything it says is known.
+    #[must_use]
+    pub fn base(&self, storage: &Arc<dyn XmipStorage>, media_type: Option<Word>) -> BaseStream {
+        let chunks = Chunks::of(Arc::clone(storage), self.stream, self.length);
+        BaseStream::kept(self.length, media_type, Arc::new(chunks))
     }
 }
 
@@ -460,12 +463,8 @@ mod tests {
             .expect("read")
             .expect("its record");
         assert_eq!((written.length, written.chunks), (10_000, 3));
-        let section = XmipMessageSection {
-            section_id: SectionId::new(1),
-            name: None,
-            stream: kept.stream(storage, None),
-            contract: None,
-        };
+        let section =
+            XmipMessageSection::new(SectionId::new(1), None, kept.stream(storage, None), None);
         let received = XmipMessage::received(
             XmipMessageId::new(31),
             vec![section],
@@ -489,7 +488,7 @@ mod tests {
             let read =
                 XmipMessage::from_record(&kept.body, |stream| Chunks::referred(storage, stream))
                     .expect("read back");
-            let section = &read.sections()[0].stream;
+            let section = &read.sections()[0].stream();
             assert_eq!(section.id(), stream);
             assert_eq!(section.load().expect("whole"), content.as_slice());
         }

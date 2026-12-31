@@ -1,29 +1,28 @@
 //! The calls run on bounded Messages. On receive only the final rewritten
-//! Stream needs a Ledger write; on send nothing is written, and a try again
-//! runs them again. No configured calls means no buffer or extra I/O.
+//! Stream needs a Ledger write; on send (`super::leaving`) nothing is written. No configured calls means no buffer or extra I/O.
 
 use std::io::{self, Read, Write};
 
-use codec::encoding::Encoding;
 use message::{XmipMessage, XmipMessageCreationSource, XmipMessageSection};
-use stream::XmipStream;
+use stream::{BaseStream, XmipStream};
 use xcore::{SectionId, Word, XmipMessageId, XmipStreamId};
 
 use super::{Action, Check, Contracts};
 use crate::budget::Ceiling;
-use crate::encoding::{Head, Leaving, made};
+use crate::encoding::{Head, made};
 use crate::message_path::Runtime;
 use crate::outcome::{Arrived, Refused};
+use crate::split::Part;
 #[cfg(feature = "dynamic-loading")]
 use context::property::OWN;
 
-struct Output {
-    bytes: Vec<u8>,
+pub(super) struct Output {
+    pub(super) bytes: Vec<u8>,
     ceiling: Ceiling,
 }
 
 impl Output {
-    const fn new(ceiling: Ceiling) -> Self {
+    pub(super) const fn new(ceiling: Ceiling) -> Self {
         Self {
             bytes: Vec::new(),
             ceiling,
@@ -47,13 +46,17 @@ impl Write for Output {
 }
 
 impl Check {
+    pub(super) fn prepares(&self) -> bool {
+        matches!(self.action.as_ref(), Action::Prepare(_))
+    }
+
     // Never echo content or unit diagnostics into audit or the response.
-    fn refused(&self) -> Refused {
+    pub(super) fn refused(&self) -> Refused {
         Refused::Contract(format!("{} rejected the Message", self.at))
     }
 
     /// `source` as a step reads it: in UTF-8 where it says an encoding.
-    fn text<'a>(&self, source: &'a XmipStream) -> Result<&'a XmipStream, Refused> {
+    fn text<'a>(&self, source: &'a BaseStream) -> Result<&'a BaseStream, Refused> {
         source
             .utf8()
             .map_err(|refused| match (refused, source.encoding()) {
@@ -66,13 +69,13 @@ impl Check {
             })
     }
 
-    fn apply(
+    pub(super) fn apply(
         &self,
         runtime: &Runtime<'_>,
         message: XmipMessage,
         ceiling: Ceiling,
     ) -> Result<XmipMessage, Refused> {
-        let source = &message.sections()[0].stream;
+        let source = &message.sections()[0].stream();
         let changed = match self.action.as_ref() {
             Action::Prepare(_) | Action::Debatch(_) => return Ok(message),
             Action::Validate(contract) => {
@@ -152,39 +155,33 @@ impl Check {
     ) -> Result<XmipStream, Refused> {
         let mut output = Output::new(ceiling);
         let mut input = self
-            .text(&message.sections()[0].stream)?
+            .text(message.sections()[0].stream())?
             .reader()
             .map_err(|_private| self.refused())?;
         unit.transform(message, &mut input, &mut output)
             .map_err(|_private| self.refused())?;
         let stream = XmipStreamId::new(runtime.ids.next_u128());
         let encoding = made(&output.bytes);
-        Ok(XmipStream::new(stream, output.bytes, media).written_in(encoding))
+        let made_of = message.sections()[0].stream().id();
+        let base = BaseStream::new(output.bytes, media).written_in(encoding);
+        Ok(XmipStream::of(stream, Some(made_of), base))
     }
 }
 
 /// `message` with `content` as its one Section.
-fn rewritten(runtime: &Runtime<'_>, message: &XmipMessage, content: XmipStream) -> XmipMessage {
-    let section = XmipMessageSection {
-        section_id: SectionId::new(runtime.ids.next_u128()),
-        name: None,
-        stream: content,
-        contract: None,
-    };
+pub(super) fn rewritten(
+    runtime: &Runtime<'_>,
+    message: &XmipMessage,
+    content: XmipStream,
+) -> XmipMessage {
+    let section =
+        XmipMessageSection::new(SectionId::new(runtime.ids.next_u128()), None, content, None);
     message.transformed(
         XmipMessageId::new(runtime.ids.next_u128()),
         vec![section],
         message.shared_context(),
         XmipMessageCreationSource::Transformation,
     )
-}
-
-/// Why a Message is not sent as its steps would have it, and whether
-/// another try may come to something else.
-#[derive(Debug)]
-pub(crate) struct Unsent {
-    pub(crate) retryable: bool,
-    pub(crate) detail: String,
 }
 
 // A broken Ledger read is an operational failure, even when the unit
@@ -208,10 +205,10 @@ impl Contracts {
     pub(crate) fn prepare(
         &self,
         runtime: &Runtime<'_>,
-        (mut source, mut head): (XmipStream, Head),
+        ((mut id, mut source), mut head): (Part, Head),
         private: Option<&crate::message_path::Source>,
         ceiling: Ceiling,
-    ) -> Result<(XmipStream, Head), Box<Arrived>> {
+    ) -> Result<(Part, Head), Box<Arrived>> {
         for check in &self.0 {
             let Action::Prepare(unit) = check.action.as_ref() else {
                 break;
@@ -221,9 +218,10 @@ impl Contracts {
                 reader: source.reader().map_err(|why| failed(why.to_string()))?,
                 failure: None,
             };
+            id = XmipStreamId::new(runtime.ids.next_u128());
             let mut output = crate::ledger::Sink::new(
                 runtime.storage.as_ref(),
-                XmipStreamId::new(runtime.ids.next_u128()),
+                id,
                 runtime.chunk,
                 ceiling.bytes(),
             )
@@ -242,10 +240,10 @@ impl Contracts {
             source = output
                 .finish()
                 .map_err(failed)?
-                .stream(runtime.storage, None)
+                .base(runtime.storage, None)
                 .whole_within(ceiling.bytes());
         }
-        Ok((source, head))
+        Ok(((id, source), head))
     }
 
     pub(crate) fn process(
@@ -258,118 +256,18 @@ impl Contracts {
         if self.0.is_empty() {
             return Ok(message);
         }
-        let original = message.sections()[0].stream.id();
+        let original = message.sections()[0].stream().id();
         for check in &self.0 {
             message = check
                 .apply(runtime, message, ceiling)
                 .map_err(|reason| Box::new(Arrived::Refused { reason }))?;
         }
-        let payload = &message.sections()[0].stream;
+        let payload = &message.sections()[0].stream();
         if payload.id() != original && self.debatching().is_none() {
             keep(runtime, payload, private)?;
         }
         Ok(message)
     }
-
-    /// What `message` is sent as: its content, read whole, through each call
-    /// in order. It is held in memory, at most `ceiling` of it. Its text is
-    /// put into the encoding it leaves in — `said`, its Send Location's
-    /// (`crate::encoding`) — once its content is made and before the first
-    /// Preparation Step, which compresses, signs or encrypts what the far
-    /// end reads; a step that encodes text itself takes it in UTF-8.
-    pub(crate) fn sent(
-        &self,
-        runtime: &Runtime<'_>,
-        message: &XmipMessage,
-        said: Option<Encoding>,
-        ceiling: Ceiling,
-    ) -> Result<XmipStream, Unsent> {
-        let refused = |reason: Refused| Unsent {
-            retryable: false,
-            detail: reason.to_string(),
-        };
-        let mut whole = Output::new(ceiling);
-        let share = runtime.send.share();
-        // Sections in more than one encoding are made one content in UTF-8.
-        let mixed = Leaving::of(Some(Encoding::UTF_8), message).filter(Leaving::mixes);
-        let copied = match &mixed {
-            Some(leaving) => io::copy(&mut leaving.reader(share, message.sections()), &mut whole),
-            None => io::copy(&mut share.sections(message.sections()), &mut whole),
-        };
-        copied.map_err(|why| Unsent {
-            retryable: why.kind() != io::ErrorKind::InvalidData,
-            detail: why.to_string(),
-        })?;
-        let sections = message.sections();
-        let media = sections
-            .first()
-            .and_then(|one| one.stream.shared_media_type());
-        let encoding = match mixed {
-            Some(_) => Some(Encoding::UTF_8),
-            None => sections.first().and_then(|one| one.stream.encoding()),
-        };
-        let said = if self.encodes() {
-            Some(Encoding::UTF_8)
-        } else {
-            said
-        };
-        let content = |bytes, media: Option<Word>| {
-            let stream = XmipStreamId::new(runtime.ids.next_u128());
-            XmipStream::new(stream, bytes, media)
-        };
-        let whole = content(whole.bytes, media).written_in(encoding);
-        let mut message = rewritten(runtime, message, whole);
-        let mut settled = false;
-        for check in &self.0 {
-            if let Action::Prepare(unit) = check.action.as_ref() {
-                if !settled {
-                    message = encoded(runtime, message, said, ceiling)?;
-                    settled = true;
-                }
-                let mut output = Output::new(ceiling);
-                let prepared = message.sections()[0]
-                    .stream
-                    .reader()
-                    .is_ok_and(|mut input| unit.prepare(&mut input, &mut output).is_ok());
-                if !prepared {
-                    return Err(refused(check.refused()));
-                }
-                message = rewritten(runtime, &message, content(output.bytes, None));
-            } else {
-                message = check.apply(runtime, message, ceiling).map_err(refused)?;
-            }
-        }
-        if !settled {
-            message = encoded(runtime, message, said, ceiling)?;
-        }
-        Ok(message.sections()[0].stream.clone())
-    }
-}
-
-/// `message`, its one Section's text in the encoding it leaves in.
-fn encoded(
-    runtime: &Runtime<'_>,
-    message: XmipMessage,
-    said: Option<Encoding>,
-    ceiling: Ceiling,
-) -> Result<XmipMessage, Unsent> {
-    let Some(leaving) = Leaving::of(said, &message) else {
-        return Ok(message);
-    };
-    let mut output = Output::new(ceiling);
-    // Its content is what the steps made, held in memory and never kept.
-    let made = &message.sections()[0].stream;
-    let written = made
-        .reader()
-        .and_then(|content| io::copy(&mut leaving.written(content), &mut output));
-    written.map_err(|why| {
-        let (retryable, detail) = leaving.failed(&why);
-        Unsent { retryable, detail }
-    })?;
-    let media = made.shared_media_type();
-    let stream = XmipStreamId::new(runtime.ids.next_u128());
-    let content = XmipStream::new(stream, output.bytes, media).written_in(Some(leaving.to));
-    Ok(rewritten(runtime, &message, content))
 }
 
 fn keep(

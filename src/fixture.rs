@@ -8,6 +8,8 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use xcore::lock::Locked;
 
+use crate::generation::ReceivedWork;
+
 use context::{IdentityFacts, Verified};
 use identity::authenticate::mechanism;
 use identity::authenticate::{AuthenticateError, Authenticator};
@@ -36,6 +38,49 @@ pub use steps::steps;
 #[must_use]
 pub fn journey_record(journey: &journey::XmipJourney) -> persist::storage::XmipJourneyRecord {
     crate::ledger::journey_record(journey)
+}
+
+/// `message` with a Journey opened over it, as a Subscription `test` that
+/// matched it opens one.
+#[must_use]
+pub fn work(message: message::XmipMessage) -> ReceivedWork {
+    let over = journey::XmipJourneyMessageRef {
+        message_id: message.message_id(),
+        stream_id: message.sections()[0].stream().id(),
+    };
+    let id = xcore::XmipJourneyId::new(message.message_id().value() + 1);
+    let cause = journey::ChainCause::subscription("test");
+    let opening = journey::XmipJourneyOpening::matched(id, cause, over);
+    ReceivedWork {
+        journey: journey::XmipJourney::open(opening).into(),
+        message,
+    }
+}
+
+/// The next entry of a test's Journey, saying `step`: where the Journey
+/// stands with it, and the entry as the Ledger keeps it.
+#[must_use]
+pub fn entered(
+    journey: &journey::XmipJourneyStanding,
+    step: journey::XmipJourneyStep,
+) -> (
+    journey::XmipJourneyStanding,
+    persist::storage::XmipJourneyEntryRecord,
+) {
+    crate::ledger::entered(journey, step)
+}
+
+/// Where the Journey `id` stands, as `storage` keeps it.
+///
+/// # Panics
+/// Where it is not there or does not read.
+#[must_use]
+pub fn standing(
+    storage: &dyn XmipStorage,
+    id: xcore::XmipJourneyId,
+) -> journey::XmipJourneyStanding {
+    let kept = storage.read_journey_standing(id).expect("read");
+    crate::ledger::standing(&kept.expect("there")).expect("a Journey")
 }
 
 /// The unit the runtime's example design, `examples/approval_unit.bpmn`,

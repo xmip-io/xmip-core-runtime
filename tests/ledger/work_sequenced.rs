@@ -85,13 +85,13 @@ fn after_a_failed_turn(how: Failing, on_failure: OnFailure) -> XmipJourneyState 
         let failed = carried_to((works, pickup), gate, ORDERED, "A");
         let next = carried_to((works, pickup), gate, ORDERED, "A");
         let turned = turn_due(works, pickup);
-        let state = journey(storage.as_ref(), failed).state;
+        let state = journey(storage.as_ref(), failed).state();
         assert_eq!(state, XmipJourneyState::Failed, "{how:?}: {turned:?}");
         let queue = works.work.running()[0].queue;
         let kept = storage.read_failed(queue, 0, 10).expect("read").failed;
         let kept: Vec<_> = kept.iter().map(|entry| entry.journey).collect();
         assert_eq!(kept, [failed], "{how:?}: kept in its queue's failed index");
-        journey(storage.as_ref(), next).state
+        journey(storage.as_ref(), next).state()
     })
 }
 

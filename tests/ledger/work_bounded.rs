@@ -45,7 +45,7 @@ pub(super) const PAGE: usize = 64;
 
 /// Whether the Journey `id` is Completed in the Ledger now.
 fn completed(storage: &dyn XmipStorage, id: XmipJourneyId) -> bool {
-    journey(storage, id).state == XmipJourneyState::Completed
+    journey(storage, id).state() == XmipJourneyState::Completed
 }
 
 /// `count` Messages, each of a client of its own, carried into the Work

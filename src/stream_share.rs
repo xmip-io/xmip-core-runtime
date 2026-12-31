@@ -194,7 +194,7 @@ impl Read for Sections<'_> {
             let Some(section) = self.remaining.next() else {
                 return Ok(0);
             };
-            let stream = &section.stream;
+            let stream = &section.stream();
             self.current = Some(self.share.reader(stream.id(), stream.length()));
         }
     }
@@ -478,12 +478,12 @@ mod tests {
                 length,
                 chunks,
             };
-            message::XmipMessageSection {
-                section_id: xcore::SectionId::new(id),
-                name: None,
-                stream: kept.stream(&storage, None),
-                contract: None,
-            }
+            message::XmipMessageSection::new(
+                xcore::SectionId::new(id),
+                None,
+                kept.stream(&storage, None),
+                None,
+            )
         };
         let first = section(0x5_0101, 3, 17);
         let empty = section(0x5_0102, 1, 0);

@@ -80,9 +80,9 @@ fn absorbed_or_direct() -> Vec<Subscription> {
 
 /// The sequence the Stream of what `carried` opened first holds a place in
 /// end to end, and that Journey.
-fn sequence_of(carried: &Carried) -> (u128, journey::XmipJourney) {
+fn sequence_of(carried: &Carried) -> (u128, journey::XmipJourneyStanding) {
     let opened = carried.journeys[0].clone();
-    let received = opened.received().expect("received here");
+    let received = opened.received.as_ref().expect("received here");
     (received.sequences[0], opened)
 }
 
@@ -189,7 +189,8 @@ fn a_message_behind_a_stream_another_node_sends_takes_its_turn_at_once_where_it_
                         assert_eq!(took(&taken), ["first stream"]);
                         until(
                             || {
-                                let state = journey(storage.as_ref(), absorbed.journey_id()).state;
+                                let state =
+                                    journey(storage.as_ref(), absorbed.journey_id()).state();
                                 state == XmipJourneyState::Completed
                             },
                             "its turn taken",

@@ -3,13 +3,14 @@
 //! subscriptions export's tests in xmip-core-operate take both from here.
 
 use expression::Expression;
-use journey::{XmipJourney, XmipJourneyMessageRef};
+use journey::XmipJourneyMessageRef;
 use persist::storage::{
     AuditEntry, AuditFacts, Publication, XmipMessageFacts, XmipMessageRecord, XmipStorage,
 };
 use route::{Promoted, Subscriber, publish};
 use xcore::{AuditId, IdGenerator, UuidV7Generator, XmipMessageId, XmipStreamId};
 
+use crate::ledger::Opening;
 use crate::pickup::Pickup;
 
 /// A Subscription named `name` that matches every Message and sends it to
@@ -47,7 +48,7 @@ pub fn published(
         stream_id: XmipStreamId::new(ids.next_u128()),
     };
     let opened = crate::ledger::opened(&routing, pickup, held, &ids);
-    let journeys: Vec<XmipJourney> = opened.iter().map(|o| o.journey.clone()).collect();
+    let opened: Vec<_> = opened.into_iter().map(Opening::opened).collect();
     let holding = pickup.holding(&opened, &Promoted::new(), || body.as_bytes().to_vec());
     let publication = Publication {
         message: XmipMessageRecord {
@@ -55,7 +56,10 @@ pub fn published(
             body: Vec::new(),
             facts: XmipMessageFacts::default(),
         },
-        journeys: journeys.iter().map(crate::ledger::journey_record).collect(),
+        journeys: opened
+            .iter()
+            .map(|one| crate::ledger::journey_record(&one.journey))
+            .collect(),
         held: holding.holds().to_vec(),
         dead: None,
         audit: AuditEntry {

@@ -171,7 +171,7 @@ impl XmipStreamIdentifier for ReadsWhole {
         xcore::mechanism::stand_in::edi_x12_interchange()
     }
 
-    fn identify(&self, stream: &stream::XmipStream) -> Result<Option<Presented>, IdentifyError> {
+    fn identify(&self, stream: &stream::BaseStream) -> Result<Option<Presented>, IdentifyError> {
         stream.load()?;
         Ok(None)
     }
@@ -324,8 +324,8 @@ fn a_send_that_gathers_takes_a_message_at_the_ceiling_and_fails_one_over_in_word
                 told.wait_for(at, "completed");
                 told.wait_for(over, "failed");
                 let failed = journey(storage.as_ref(), over);
-                assert_eq!(failed.state, XmipJourneyState::Failed);
-                let said = &failed.entries().last().expect("its send").outcome;
+                assert_eq!(failed.state(), XmipJourneyState::Failed);
+                let said = &failed.last().expect("its send").outcome;
                 let words = format!("{} bytes is over the {chunk} bytes", chunk + 1);
                 assert!(said.contains(&words), "{said}");
                 assert_eq!(

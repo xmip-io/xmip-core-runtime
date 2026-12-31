@@ -17,7 +17,7 @@ use std::assert_matches;
 use std::io::Cursor;
 use std::sync::Arc;
 
-use journey::XmipJourney;
+use journey::XmipJourneyStanding;
 use persist::storage::{Ask, Query, Span, XmipStorage, dead_message_queue, named};
 use receive::ReceivedStream;
 use route::Subscription;
@@ -77,11 +77,11 @@ pub(super) fn unmatched(storage: &Arc<dyn XmipStorage>, count: u32) -> Vec<XmipM
                     "acknowledged: {:?}",
                     carried.arrived
                 );
-                let Arrived::Unroutable { work, .. } = &carried.arrived else {
+                let Arrived::Unroutable { message, .. } = &carried.arrived else {
                     panic!("nothing matched: {:?}", carried.arrived);
                 };
-                assert_eq!(carried.journeys, [] as [XmipJourney; 0]);
-                work.message.message_id()
+                assert_eq!(carried.journeys, [] as [XmipJourneyStanding; 0]);
+                message.message_id()
             })
             .collect()
     })

@@ -35,8 +35,8 @@ use xmip_core_runtime::message_path::carry;
 use super::directory;
 use super::receive_cycle::{node, on_node};
 use super::sending::{
-    PATIENCE, dispatching, in_order, interleaving, journey, memory, onward, order, out, sender,
-    took, until, waiting,
+    PATIENCE, dispatching, entries, in_order, interleaving, journey, memory, onward, order, out,
+    sender, took, until, waiting,
 };
 
 /// A far end refusing `order <refused>` for good until `fixed`.
@@ -84,8 +84,11 @@ fn a_resume_sends_a_failed_message_again_once_its_fault_is_fixed_and_is_audited(
                 assert!(said.contains("resumed by alice"), "{said}");
                 told.wait_for(id, "completed");
                 let sent = journey(storage.as_ref(), id);
-                assert_eq!(sent.state, XmipJourneyState::Completed);
-                let acts: Vec<&str> = sent.entries().iter().map(|e| e.action.as_str()).collect();
+                assert_eq!(sent.state(), XmipJourneyState::Completed);
+                let acts: Vec<String> = entries(storage.as_ref(), id)
+                    .into_iter()
+                    .map(|entry| entry.action.clone())
+                    .collect();
                 assert_eq!(acts, ["send", "resume", "send"], "its history kept");
                 assert_eq!(took(&taken), ["order 1"]);
                 assert_eq!(waiting(runtime), [] as [XmipJourneyId; 0]);
@@ -153,7 +156,7 @@ fn blocked_then(act: Act) -> (Vec<String>, XmipJourneyState, Vec<XmipJourneyId>)
                 if act == Act::Resume {
                     told.wait_for(ids[2], "completed");
                 }
-                state = journey(storage.as_ref(), ids[2]).state;
+                state = journey(storage.as_ref(), ids[2]).state();
                 left = waiting(runtime);
             });
         },

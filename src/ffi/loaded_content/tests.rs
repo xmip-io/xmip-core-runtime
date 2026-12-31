@@ -93,12 +93,7 @@ fn transforming() -> Arc<StepModule> {
 fn message() -> XmipMessage {
     let stream = stream::XmipStream::new(XmipStreamId::new(1), Vec::new(), None);
     let context = Context::new().with_value("Customer", xcore::ScalarValue::Integer(7));
-    let section = XmipMessageSection {
-        section_id: SectionId::new(3),
-        name: None,
-        stream,
-        contract: None,
-    };
+    let section = XmipMessageSection::new(SectionId::new(3), None, stream, None);
     let treatment = XmipMessageTreatment::BUSINESS;
     XmipMessage::received(XmipMessageId::new(2), vec![section], context, treatment)
 }

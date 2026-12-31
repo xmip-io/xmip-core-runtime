@@ -55,8 +55,8 @@ fn a_send_whose_thread_panics_is_written_failed_with_why_and_its_claim_ended() {
                 let id = carry(runtime, pickup, gate, order(1)).journeys[0].journey_id();
                 told.wait_for(id, "failed");
                 let failed = journey(storage.as_ref(), id);
-                assert_eq!(failed.state, XmipJourneyState::Failed);
-                let said = &failed.entries().last().expect("its send").outcome;
+                assert_eq!(failed.state(), XmipJourneyState::Failed);
+                let said = &failed.last().expect("its send").outcome;
                 assert!(said.contains("panicked"), "{said}");
                 assert!(free(storage.as_ref(), id), "its claim ended");
                 assert_eq!(runtime.send.figures()["Out"].failed, 1);

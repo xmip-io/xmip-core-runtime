@@ -218,10 +218,13 @@ impl WorkStep {
             (InstanceKind::SendLocation, Some(journey)) => {
                 let state = self
                     .storage
-                    .read_journey(XmipJourneyId::new(journey))
+                    .read_journey_standing(XmipJourneyId::new(journey))
                     .ok()
                     .flatten()
-                    .and_then(|read| XmipJourneyState::worded(&read.facts.state));
+                    .and_then(|read| match read.last {
+                        Some(last) => XmipJourneyState::worded(&last.facts.state),
+                        None => Some(XmipJourneyState::Active),
+                    });
                 let (state, waits) = sent(state);
                 (XmipJourneyId::new(journey).to_string(), state, waits)
             }

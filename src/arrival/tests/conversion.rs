@@ -106,10 +106,10 @@ settings={from="xml",to="json"}
             survivors.push(original);
         }
         if expected > 0 {
-            let Arrived::Routed { work, .. } = result.arrived else {
+            let Arrived::Routed { message, .. } = result.arrived else {
                 panic!("missing route")
             };
-            survivors.push(work.message.sections()[0].stream.id());
+            survivors.push(message.sections()[0].stream().id());
         }
         for number in 1..=ids.0.load(Ordering::Relaxed) {
             let id = XmipStreamId::new(u128::from(number));

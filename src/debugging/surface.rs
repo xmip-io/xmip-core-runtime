@@ -298,10 +298,10 @@ impl Debugging {
             .iter()
             .map(|section| {
                 json!({
-                    "name": section.name,
-                    "media_type": section.stream.media_type(),
-                    "encoding": section.stream.encoding().map(codec::encoding::Encoding::name),
-                    "length": section.stream.length(),
+                    "name": section.name(),
+                    "media_type": section.stream().media_type(),
+                    "encoding": section.stream().encoding().map(codec::encoding::Encoding::name),
+                    "length": section.stream().length(),
                 })
             })
             .collect();
@@ -310,7 +310,7 @@ impl Debugging {
                 "the Message {id} has no Section {section}"
             )));
         };
-        let stream = read.stream.id();
+        let stream = read.stream().id();
         let pages = self.storage.read_stream(stream).map_err(failed)?;
         let pages = pages.map_or(0, |record| record.chunks);
         let chunk = self.storage.read_chunk(stream, page).map_err(failed)?;

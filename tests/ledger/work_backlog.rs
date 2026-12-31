@@ -54,7 +54,7 @@ impl WorkUnits for Recording {
     ) -> Result<Vec<XmipMessage>, Thrown> {
         let mut text = String::new();
         let section = &message.sections()[0];
-        let mut reader = section.stream.reader().expect("its Stream");
+        let mut reader = section.stream().reader().expect("its Stream");
         reader.read_to_string(&mut text).expect("text");
         self.0.locked().push(text);
         let id = XmipMessageId::new(ids.next_u128());
@@ -98,7 +98,7 @@ fn a_backlog_over_a_few_sequences_drains_claiming_each_message_once_in_its_order
         let claimed_before = asked(Operation::ReadClaimed);
         let pages_before = asked(Operation::ReadDue);
         let completed = |id: &XmipJourneyId| {
-            journey(beneath.as_ref(), *id).state == XmipJourneyState::Completed
+            journey(beneath.as_ref(), *id).state() == XmipJourneyState::Completed
         };
         failing.fail(Operation::ReadPlace, u32::MAX);
         turning(works, pickup, || {

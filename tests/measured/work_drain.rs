@@ -59,7 +59,7 @@ fn drained(clients: u32) -> Duration {
             // Independent sequences retain the original completion-read control.
             if clients == COUNT {
                 for id in &ids {
-                    while journey(beneath.as_ref(), *id).state != XmipJourneyState::Completed {
+                    while journey(beneath.as_ref(), *id).state() != XmipJourneyState::Completed {
                         assert!(Instant::now() < deadline, "the backlog never drained");
                         std::thread::yield_now();
                     }
@@ -90,7 +90,7 @@ fn drained(clients: u32) -> Duration {
         let took = began.elapsed();
         for id in ids {
             assert_eq!(
-                journey(beneath.as_ref(), id).state,
+                journey(beneath.as_ref(), id).state(),
                 XmipJourneyState::Completed
             );
         }

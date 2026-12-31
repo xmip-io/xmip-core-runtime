@@ -59,13 +59,12 @@ use std::io::Read;
 
 use context::IdentityFacts;
 use identity::authorize::{Action, Attempt, Decision, authorize};
+use journey::Prepared;
 use route::Subscriber;
 use transport::error::TransportError;
 use transport::{Outgoing, outgoing::Delivery};
-use xcore::{clock::between, spent::on_io};
-use xfirewall::Direction;
+use xcore::{XmipStreamId, clock::between, spent::on_io};
 
-use crate::crossed;
 use crate::encoding::Leaving;
 use crate::generation::ReceivedWork;
 use crate::message_path::Runtime;
@@ -146,6 +145,7 @@ pub fn depart_to(
     if !progress.waiting() {
         return Vec::new();
     }
+    progress.prepared.clear();
     match (to, runtime.sends.to(to)) {
         (Subscriber::SendPort(_), Destination::Ports(ports)) => {
             ports.first().map_or_default(|port| {
@@ -183,8 +183,9 @@ fn depart_port(
             return departed;
         };
         let asked = (*sending, owned, kept, standing.fence);
+        let prepared = &mut standing.prepared;
         let trying = runtime.clock.monotonic_nanos();
-        let Some(one) = depart_one(runtime, (work, facts), to, asked) else {
+        let Some(one) = depart_one(runtime, (work, facts), to, asked, prepared) else {
             return departed;
         };
         standing.tries += 1;
@@ -227,12 +228,14 @@ fn depart_port(
 
 /// One Location tried; nothing where the claim was lost before its
 /// transport was reached, or what it is sent under was never durable. What
-/// it came to names `to`, its own copy made only then.
+/// it came to names `to`, its own copy made only then. A Stream made for the
+/// far end, by its steps or by its encoding, is added to `prepared`.
 fn depart_one(
     runtime: &Runtime<'_>,
     (work, facts): (&ReceivedWork, &IdentityFacts),
     to: &Subscriber,
     (sending, owned, kept, fence): (&Sending, &dyn Fn() -> bool, &Kept<'_>, u64),
+    prepared: &mut Vec<Prepared>,
 ) -> Option<Departed> {
     let location = &sending.configured;
 
@@ -318,9 +321,26 @@ fn depart_one(
             Ok(length) => length,
             Err((retryable, detail)) => return Some(Departed::unsent(to, retryable, detail)),
         },
-        (None, Some(made)) => made.length(),
+        (None, Some((_, made))) => made.length(),
         (None, None) => length,
     };
+    // Prepared, it leaves as another Stream of the same Message; transformed,
+    // as another Message.
+    let made_as = match (&made, &leaving) {
+        (Some((message, made)), _) => Some((*message, made.id())),
+        (None, Some(_)) => Some((
+            work.message.message_id(),
+            XmipStreamId::new(runtime.ids.next_u128()),
+        )),
+        (None, None) => None,
+    };
+    if let (Some((message, made)), Some(first)) = (made_as, sections.first()) {
+        prepared.push(Prepared {
+            message,
+            taken: first.stream().id(),
+            made,
+        });
+    }
     let key = work.journey.journey_id().to_string();
     let still = || {
         let still = owned();
@@ -334,7 +354,7 @@ fn depart_one(
     let message = work.message.message_id().to_string();
     let delivery = Cell::new(Delivery::NotSent);
     let outgoing = Outgoing::new(length, || match (&made, &leaving) {
-        (Some(made), _) => Ok(made.reader()? as Box<dyn Read + '_>),
+        (Some((_, made)), _) => Ok(made.reader()? as Box<dyn Read + '_>),
         (None, Some(leaving)) => Ok(leaving.reader(share, sections)),
         (None, None) => Ok(Box::new(share.sections(sections)) as Box<dyn Read + '_>),
     })
@@ -359,37 +379,12 @@ fn depart_one(
     if let_go.get() {
         return None;
     }
-    if let Subscriber::SendPort(port) = &to {
-        let refused = refused && sent.is_err();
-        let attempt = crossed::Attempt {
-            direction: Direction::Outbound,
-            address: &location.address,
-            location: port,
-            refused,
-        };
-        let at = runtime.clock.unix_timestamp_nanos();
-        runtime.send.crossed().attempted(&attempt, at);
-    }
-    Some(match sent {
-        // ADR-0006: what is presented was resolved as the node started,
-        // independently of whatever identity the Message arrived under,
-        // because the target only cares which identity Xmip presents.
-        Ok(()) => {
-            if let Subscriber::SendPort(port) = &to {
-                runtime.send.sent_stream(port);
-            }
-            Departed::Sent {
-                to: to.clone(),
-                presented: sending.presents.clone(),
-            }
-        }
-        Err(failure) => Departed::Failed {
-            to: to.clone(),
-            retryable: failure.retryable,
-            delivery: delivery.get(),
-            detail: failure.message,
-        },
-    })
+    let tried = outcome::Tried {
+        sending,
+        delivery: delivery.get(),
+        refused: refused && sent.is_err(),
+    };
+    Some(tried.departed(runtime, to, sent))
 }
 
 mod outcome;

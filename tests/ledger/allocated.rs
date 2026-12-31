@@ -81,17 +81,17 @@ fn allocated() {
             fewest = fewest.min(xcore::held::made() - before);
             kept = Some(carried);
         }
-        let Some(Arrived::Routed { work, .. }) = kept.map(|carried| carried.arrived) else {
+        let Some(Arrived::Routed { message, .. }) = kept.map(|carried| carried.arrived) else {
             panic!("routed");
         };
-        (fewest, work.message)
+        (fewest, message)
     });
     let context = message.context();
     let values = context.iter().count();
     let next =
         cost(|| -> Context { context.following([("OrderNumber", ScalarValue::Integer(7))]) });
     let record = message.record();
-    let length = message.sections()[0].stream.length();
+    let length = message.sections()[0].stream().length();
     let read = cost(|| {
         XmipMessage::from_record(&record, |_| {
             Ok((length, Arc::new(Nothing) as Arc<dyn stream::Content>))

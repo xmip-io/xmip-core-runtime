@@ -1,7 +1,59 @@
 //! One account of a Send attempt for Journey history and operator views.
 use super::{Delivery, Departed};
+use crate::crossed;
+use crate::message_path::Runtime;
+use crate::sending::Sending;
 use route::Subscriber;
 use std::fmt;
+use transport::error::TransportError;
+use xfirewall::Direction;
+
+/// One Send Location its transport was asked to send to.
+pub(super) struct Tried<'a> {
+    pub(super) sending: &'a Sending,
+    pub(super) delivery: Delivery,
+    /// Whether what was in the way was a firewall or a folder's refusal.
+    pub(super) refused: bool,
+}
+
+impl Tried<'_> {
+    /// What it came to, counted at its Send Port.
+    pub(super) fn departed(
+        self,
+        runtime: &Runtime<'_>,
+        to: &Subscriber,
+        sent: Result<(), TransportError>,
+    ) -> Departed {
+        if let Subscriber::SendPort(port) = to {
+            let attempt = crossed::Attempt {
+                direction: Direction::Outbound,
+                address: &self.sending.configured.address,
+                location: port,
+                refused: self.refused,
+            };
+            let at = runtime.clock.unix_timestamp_nanos();
+            runtime.send.crossed().attempted(&attempt, at);
+            if sent.is_ok() {
+                runtime.send.sent_stream(port);
+            }
+        }
+        match sent {
+            // ADR-0006: what is presented was resolved as the node started,
+            // independently of whatever identity the Message arrived under,
+            // because the target only cares which identity Xmip presents.
+            Ok(()) => Departed::Sent {
+                to: to.clone(),
+                presented: self.sending.presents.clone(),
+            },
+            Err(failure) => Departed::Failed {
+                to: to.clone(),
+                retryable: failure.retryable,
+                delivery: self.delivery,
+                detail: failure.message,
+            },
+        }
+    }
+}
 
 impl Departed {
     /// What failed before `to` was sent a byte.

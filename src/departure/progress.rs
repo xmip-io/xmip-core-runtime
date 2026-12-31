@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use journey::Attempts;
+use journey::{Attempts, Prepared};
 
 /// Where a Message's send stands at its Send Port, across passes: what
 /// the send step keeps between them, so a retry tries again where the last
@@ -22,6 +22,9 @@ pub struct Progress {
     pub given_up: Option<String>,
     /// Its backoff: how long its Port's guards asked it to wait after a try.
     pub after: Option<Duration>,
+    /// What this pass made for each far end it tried: the Xmip Stream taken,
+    /// the one made and the Xmip Message that left, for the Journey's entry.
+    pub prepared: Vec<Prepared>,
     /// The fence of the claim this pass is made under, handed to the far
     /// end beside the deduplication key; zero where it is made under none.
     pub fence: u64,

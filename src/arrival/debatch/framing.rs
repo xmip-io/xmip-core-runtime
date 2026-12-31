@@ -53,7 +53,7 @@ pub(super) fn visit(
     let mut ready = Vec::new();
     for (number, section) in parent.sections().iter().enumerate() {
         let mut input = section
-            .stream
+            .stream()
             .utf8_reader()
             .map_err(|why| why.to_string())?;
         loop {

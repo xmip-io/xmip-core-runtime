@@ -1,7 +1,7 @@
 //! One publication decision per parent. Release reservations on every refusal.
 use super::{Arrived, Pickup, Published, ReceiveGate, Runtime};
 use crate::arrival::Staged;
-use journey::XmipJourney;
+use journey::XmipJourneyStanding;
 use persist::storage::{Claim, Durable, SourceWrite};
 
 pub(super) fn publish(
@@ -11,7 +11,7 @@ pub(super) fn publish(
     stage: &Staged,
     children: &[Arrived],
     source: Option<super::Source>,
-) -> Result<(usize, Vec<XmipJourney>), String> {
+) -> Result<(usize, Vec<XmipJourneyStanding>), String> {
     let (plans, decision) = planned(runtime, pickup, gate, stage, children)?;
     runtime.send.carry_crossed(runtime.storage.as_ref());
     let answer = match (source, decision) {
@@ -106,18 +106,18 @@ pub(super) fn handed(
     pickup: &Pickup,
     (children, plans): (&[Arrived], Vec<Published>),
     (claims, durable): (&[Claim], &Durable),
-) -> (usize, Vec<XmipJourney>) {
+) -> (usize, Vec<XmipJourneyStanding>) {
     let mut journeys = Vec::new();
     let mut held = 0;
     for (child, mut plan) in children.iter().zip(plans) {
         runtime.send.confirmed(&mut plan.lined, claims);
-        if let Arrived::Routed { work, facts, .. } = child {
+        if let Arrived::Routed { message, facts, .. } = child {
             for &(_, queue) in &plan.lined.queued {
                 runtime.work.ask(queue);
             }
             runtime
                 .send
-                .handed(plan.lined, &plan.journeys, work, facts, durable);
+                .handed(plan.lined, &plan.journeys, message, facts, durable);
         } else {
             runtime.send.withdrawn(&plan.lined);
         }

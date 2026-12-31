@@ -48,7 +48,7 @@ fn a_batch_with_one_that_fails_publishes_none_and_each_once_when_it_returns() {
         assert_eq!(cycles(&carried), [ReceiveCycle::Completed; 3]);
         let opened: Vec<_> = carried
             .iter()
-            .flat_map(|one| one.journeys.iter().map(journey::XmipJourney::journey_id))
+            .flat_map(|one| one.journeys.iter().map(|j| j.journey_id()))
             .collect();
         assert_eq!(opened.len(), 3, "a Journey each");
         assert_eq!(waiting(runtime), opened, "each once, in their order");

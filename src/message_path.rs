@@ -14,7 +14,7 @@ use std::sync::Arc;
 use identity::authenticate::{Authenticator, PartyRegistry};
 use identity::authorize::Authorizer;
 use identity::identify::{TransportIdentifier, XmipStreamIdentifier};
-use journey::XmipJourney;
+use journey::XmipJourneyStanding;
 use message::XmipMessageTreatment;
 use persist::storage::XmipStorage;
 use receive::ReceivedStream;
@@ -163,7 +163,7 @@ pub struct Carried {
     pub held: usize,
     /// The Journeys its Publication wrote to the Ledger, one per matched
     /// Subscription; none where it was refused, failed or matched nothing.
-    pub journeys: Vec<XmipJourney>,
+    pub journeys: Vec<XmipJourneyStanding>,
 }
 
 mod crossing;
@@ -269,12 +269,14 @@ pub(crate) fn carry_reserved(
     // Handed on as soon as it is decided, so a send that holds its far end
     // back is written while the Ledger syncs (ADR-0018, amendment
     // 2026-10-20); the cycle itself ends once the Publication is durable.
-    if let Arrived::Routed { work, facts, .. } = &arrived {
+    if let Arrived::Routed { message, facts, .. } = &arrived {
         // A Message bound for a Work Process this node runs is read now.
         for &(_, queue) in &lined.queued {
             runtime.work.ask(queue);
         }
-        runtime.send.handed(lined, &journeys, work, facts, &durable);
+        runtime
+            .send
+            .handed(lined, &journeys, message, facts, &durable);
     } else {
         runtime.send.withdrawn(&lined);
     }
@@ -335,22 +337,22 @@ pub(crate) fn plan(
 ) -> Result<(persist::storage::Publication, Published), String> {
     // The Message is promoted once, at arrival: its sequences' keys and
     // its Publication's places read what arrival promoted.
-    let ((work, facts, routing, promoted), unmatched) = match &arrived {
+    let ((message, facts, routing, promoted), unmatched) = match &arrived {
         Arrived::Routed {
-            work,
+            message,
             facts,
             routing,
             promoted,
             ..
-        } => ((work, facts, routing, promoted), Unmatched::default()),
+        } => ((message, facts, routing, promoted), Unmatched::default()),
         Arrived::Unroutable {
-            work,
+            message,
             facts,
             routing,
             promoted,
             ..
         } => (
-            (work, facts, routing, promoted),
+            (message, facts, routing, promoted),
             Unmatched {
                 promoted: Some(promoted),
                 facts: Some(facts),
@@ -358,7 +360,7 @@ pub(crate) fn plan(
         ),
         _ => return Err("only a validated Message can be published".into()),
     };
-    let (message, location) = (&work.message, &gate.location);
+    let location = &gate.location;
     // Where its Stream came in, and its places in the sequences it holds
     // end to end, its own Receive Location's by default (`sequence`).
     let points = (

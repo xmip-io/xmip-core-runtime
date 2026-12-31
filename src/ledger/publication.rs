@@ -5,18 +5,23 @@
 //! each leads with this node's claims, or — where nothing matched — the
 //! Dead Message Queue entry, and the audit record, all or nothing.
 
-use std::fmt::{self, Display};
+use std::fmt;
 
-use journey::{ChainCause, Received, XmipJourney, XmipJourneyMessageRef};
+use journey::{
+    ChainCause, Received, XmipJourney, XmipJourneyMessageRef, XmipJourneyOpening,
+    XmipJourneyStanding,
+};
 use message::XmipMessage;
-use persist::storage::{AuditEntry, Durable, Hold, Hop, Publication, Step, XmipStorage};
+use persist::storage::{Durable, Hold, Hop, Publication, Step, XmipStorage};
 use route::{Promoted, Routing, Subscriber};
-use xaudit::audit_record::{AuditRecord, Properties};
 use xaudit::origin::Origin;
-use xcore::{AuditId, Clock, ExecutionPhase, IdGenerator, Severity, XmipJourneyId};
+use xcore::{Clock, IdGenerator, XmipJourneyId};
+
+mod audited;
+use audited::audited;
 
 use crate::dead_message::{self, Unmatched};
-use crate::pickup::{Holding, Pickup, Versions};
+use crate::pickup::{Holding, Pickup};
 use crate::send_step::{LinedUp, SendStep};
 use crate::sending::Sends;
 
@@ -26,7 +31,7 @@ use crate::sending::Sends;
 /// sent — those this node claimed among them — and when it is durable.
 #[derive(Debug)]
 pub struct Published {
-    pub journeys: Vec<XmipJourney>,
+    pub journeys: Vec<XmipJourneyStanding>,
     pub holding: Holding,
     pub lined: LinedUp,
     /// Waited on before the receive cycle ends and before a far end sees a
@@ -57,17 +62,39 @@ impl fmt::Debug for Publisher<'_> {
     }
 }
 
-/// A Journey a Publication opens: the Subscription that matched and where
-/// the Message leads on it — a Send Port, a Work Process, or a Send Port Group
-/// no Application of this node declares.
+/// A Journey a Publication opens, made: the Subscription that matched and
+/// where the Message leads on it — a Send Port, a Work Process, or a Send
+/// Port Group no Application of this node declares.
 #[derive(Clone, Debug)]
 pub struct Opened {
-    pub journey: XmipJourney,
+    pub journey: XmipJourneyStanding,
     pub subscription: String,
     pub to: Subscriber,
-    /// The Send Port Group it was opened through, where its Subscription
+}
+
+/// What a Journey is opened with, gathered before it is made: where its
+/// Stream came in, its Send Port Group's delivery and the places its Message
+/// takes. Once made ([`Opening::opened`]) nothing of it changes.
+#[derive(Clone, Debug)]
+pub struct Opening {
+    pub journey: XmipJourneyOpening,
+    pub subscription: String,
+    pub to: Subscriber,
+    /// The Send Port Group it is opened through, where its Subscription
     /// routes to one (`crate::sequence::delivered`).
     pub group: Option<String>,
+}
+
+impl Opening {
+    /// The Journey made of it.
+    #[must_use]
+    pub fn opened(self) -> Opened {
+        Opened {
+            journey: XmipJourney::open(self.journey).into(),
+            subscription: self.subscription,
+            to: self.to,
+        }
+    }
 }
 
 /// The Send Port Group a Journey of a Message routed to `destination` is
@@ -84,14 +111,14 @@ pub(crate) fn through(destination: &Subscriber) -> Option<String> {
 /// to its Port (`runtime-model.md` section 10: *A Send Port Group is only a
 /// named set: routing already made one Journey per Send Port in it*) — in
 /// the order they were asked, holding `held`, caused by that Subscription,
-/// at depth zero, its identifier minted by `ids`: what a Publication opens,
+/// at depth zero, its identifier minted by `ids`: what a Publication opens with,
 /// and a Replay from the Dead Message Queue.
 pub(crate) fn opened(
     routing: &Routing,
     pickup: &Pickup,
     held: XmipJourneyMessageRef,
     ids: &dyn IdGenerator,
-) -> Vec<Opened> {
+) -> Vec<Opening> {
     let mut opened = Vec::new();
     for matched in &routing.matches {
         let name = &matched.subscription_id;
@@ -101,13 +128,13 @@ pub(crate) fn opened(
         };
         let group = through(&matched.destination);
         let open = |cause: ChainCause, group: Option<String>, to: Subscriber| {
-            let mut journey =
-                XmipJourney::matched(XmipJourneyId::new(ids.next_u128()), cause).holding(held);
-            journey.pending_publisher = Some(pickup.node().to_string());
+            let id = XmipJourneyId::new(ids.next_u128());
+            let mut journey = XmipJourneyOpening::matched(id, cause, held);
+            journey.publisher = Some(pickup.node().to_string());
             if let Subscriber::SendPort(port) = &to {
                 journey.send_port = Some(port.clone());
             }
-            Opened {
+            Opening {
                 journey,
                 subscription: name.clone(),
                 to,
@@ -182,31 +209,29 @@ pub(crate) fn plan(
 ) -> Result<(Publication, Published), String> {
     let held = XmipJourneyMessageRef {
         message_id: message.message_id(),
-        stream_id: message.sections()[0].stream.id(),
+        stream_id: message.sections()[0].stream().id(),
     };
     let (received, places) = received;
     // Every Journey born from the Stream says where it came in and which
     // sequences its Stream holds a place in (`crate::sequence`).
-    let mut opened: Vec<Opened> = opened(routing, pickup, held, publisher.ids)
-        .into_iter()
-        .map(|one| Opened {
-            journey: one.journey.received_as(received.clone()),
-            ..one
-        })
-        .collect();
+    let mut opening = opened(routing, pickup, held, publisher.ids);
+    for one in &mut opening {
+        one.journey.received = Some(received.clone());
+    }
     // The members of each delivery by a Send Port Group naming a
     // Correlation know their delivery (`crate::sequence::delivered`).
-    crate::sequence::delivered(publisher.sends, &mut opened, publisher.ids);
+    crate::sequence::delivered(publisher.sends, &mut opening, publisher.ids);
     // A Stream holding sequences end to end has its Messages take no place
     // where they are bound yet: each takes its places once its Stream heads
     // its own, so destinations hold Streams in the order they are let
     // through (`crate::sequence::take_late`). One holding none takes them
     // now, in this write.
     let send_places = if received.sequences.is_empty() {
-        crate::sequence::places(publisher.cluster, publisher.sends, &mut opened, promoted)?
+        crate::sequence::places(publisher.cluster, publisher.sends, &mut opening, promoted)?
     } else {
         Vec::new()
     };
+    let opened: Vec<Opened> = opening.into_iter().map(Opening::opened).collect();
     // What the write keeps at the end of each queue: what a Subscription
     // holds, each Message lined up with what is kept beside it, and the
     // Stream's places — moved in, never copied.
@@ -304,266 +329,4 @@ pub(crate) fn commit(
     publisher.send.confirmed(&mut planned.lined, &holds);
     planned.durable = durable;
     Ok(true)
-}
-
-/// The audit record of a Publication (`runtime-model.md` section 9: *every
-/// Publication is audited*), in the audit capability's own form, written
-/// to the runtime database where an audit record is first written
-/// (ADR-0062, amendment 2026-10-01): its identifier minted by `ids`, its
-/// time `clock`'s, from `origin`, saying what the Publication of `message`
-/// at `location` that `opened` its Journeys was ([`Said`]).
-fn audited(
-    (ids, clock, origin): (&dyn IdGenerator, &dyn Clock, &Origin),
-    location: &str,
-    message: &XmipMessage,
-    opened: &[Opened],
-    versions: &Versions,
-) -> AuditEntry {
-    let record = AuditRecord {
-        audit_id: AuditId::new(ids.next_u128()),
-        origin: origin.clone(),
-        scope: None,
-        action: "publish".to_string(),
-        phase: ExecutionPhase::Finished,
-        severity: Severity::Information,
-        timestamp_unix_nanos: clock.unix_timestamp_nanos(),
-        message: None,
-        properties: Said {
-            location,
-            message,
-            opened,
-            versions,
-        },
-    };
-    super::audit_entry(record)
-}
-
-/// What a Publication's audit record says of it beside its own fields:
-/// whether it was routed or kept in the Dead Message Queue, the Journeys
-/// it opened, its first Stream's length, where it came in, its Message,
-/// that Stream, and the Subscriptions its Journeys are for — typed, in
-/// their names' order, each written where the record is, never made a
-/// string first (`xaudit::audit_record::Properties`; 2026-11-14).
-struct Said<'a> {
-    location: &'a str,
-    message: &'a XmipMessage,
-    opened: &'a [Opened],
-    versions: &'a Versions,
-}
-
-impl<'a> Properties for Said<'a> {
-    fn each(&self, said: &mut dyn FnMut(&str, &dyn Display)) {
-        let stream = &self.message.sections()[0].stream;
-        let disposition = if self.opened.is_empty() {
-            "dead-message-queue"
-        } else {
-            "routed"
-        };
-        said("disposition", &disposition);
-        let journey = |one: &'a Opened| Some(one.journey.journey_id());
-        said("journeys", &Listed(self.opened, journey));
-        said("length", &self.message.length());
-        said("location", &self.location);
-        said("message", &self.message.message_id());
-        said("stream", &stream.id());
-        let subscription = |one: &'a Opened| {
-            let cause = one.journey.cause();
-            cause.map(|cause| cause.subscription_id.as_str())
-        };
-        if !self.versions.set.is_empty() {
-            said("subscription_set_version", &self.versions.set);
-            if !self.opened.is_empty() {
-                let versions = self.versions;
-                let version = |one: &Opened| Some(versions.get(&one.subscription).unwrap_or(""));
-                said("subscription_versions", &Listed(self.opened, version));
-            }
-        }
-        said("subscriptions", &Listed(self.opened, subscription));
-    }
-}
-
-/// What its reading says of each Journey opened, where it says anything,
-/// one after another, a comma between.
-struct Listed<'a, F>(&'a [Opened], F);
-
-impl<'a, T: Display, F: Fn(&'a Opened) -> Option<T>> Display for Listed<'a, F> {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (at, value) in self.0.iter().filter_map(&self.1).enumerate() {
-            if at > 0 {
-                out.write_str(",")?;
-            }
-            write!(out, "{value}")?;
-        }
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use context::Context;
-    use message::{XmipMessageSection, XmipMessageTreatment};
-    use stream::XmipStream;
-    use xcore::{SectionId, XmipMessageId, XmipStreamId};
-
-    struct At(i128);
-
-    impl Clock for At {
-        fn unix_timestamp_nanos(&self) -> i128 {
-            self.0
-        }
-    }
-
-    struct Minted(u128);
-
-    impl IdGenerator for Minted {
-        fn next_u128(&self) -> u128 {
-            self.0
-        }
-    }
-
-    /// A Journey opened by `cause`'s Subscription, to the Send Port
-    /// `Billing`.
-    fn opened(id: u128, cause: ChainCause) -> Opened {
-        Opened {
-            subscription: cause.subscription_id.clone(),
-            journey: XmipJourney::matched(XmipJourneyId::new(id), cause),
-            to: Subscriber::SendPort("Billing".to_string()),
-            group: None,
-        }
-    }
-
-    /// The test cluster's first node, where the Publication is made: a name
-    /// is configuration (ADR-0056, amendment 2026-10-03).
-    fn here() -> String {
-        configure::fixture::test_cluster().node_scope(0)
-    }
-
-    /// The body of the audit record of a Publication of an eight-byte
-    /// Message at `Orders` that opened `journeys`, made at [`here`].
-    fn body(journeys: &[Opened], versions: &Versions) -> String {
-        let origin = Origin {
-            program: "xmip-service".to_string(),
-            host: "edge-01".to_string(),
-            process: 42,
-            location: Some(here()),
-        };
-        let section = XmipMessageSection {
-            section_id: SectionId::new(6),
-            name: None,
-            stream: XmipStream::new(XmipStreamId::new(9), b"<Order/>".to_vec(), None),
-            contract: None,
-        };
-        let message = XmipMessage::received(
-            XmipMessageId::new(5),
-            vec![section],
-            Context::new(),
-            XmipMessageTreatment::default(),
-        );
-        let said = (
-            &Minted(3) as &dyn IdGenerator,
-            &At(1_790_000_000_123_456_789) as &dyn Clock,
-            &origin,
-        );
-        let entry = audited(said, "Orders", &message, journeys, versions);
-        String::from_utf8(entry.body).expect("TOML")
-    }
-
-    /// The bytes a Publication's audit record is written in, held: its
-    /// canonical form is what its audit chain digests (ADR-0070 clause 5),
-    /// so every chain already written still verifies however the record is
-    /// made.
-    #[test]
-    fn a_publication_s_audit_record_is_written_as_it_always_has_been() {
-        let journeys = [
-            opened(7, ChainCause::subscription("billing")),
-            opened(8, ChainCause::process("audit", "Approval")),
-        ];
-        assert_eq!(
-            body(&journeys, &Versions::default()),
-            ROUTED.replace(HERE, &here())
-        );
-        assert_eq!(
-            body(&[], &Versions::default()),
-            UNMATCHED.replace(HERE, &here())
-        );
-    }
-
-    #[test]
-    fn versions_follow_the_journeys_including_group_fanout_and_misses() {
-        use crate::configured_subscription::ConfiguredSubscription;
-        use crate::fixture::subscription;
-        let rules =
-            ["billing", "audit"].map(|id| ConfiguredSubscription::unfiled(subscription(id)));
-        let versions = Versions::of(&rules);
-        let journeys = [
-            opened(7, ChainCause::subscription("audit")),
-            opened(8, ChainCause::subscription("billing")),
-            opened(9, ChainCause::subscription("billing")),
-        ];
-        let read = |items: &[Opened]| {
-            xaudit::audit_entry::parse(body(items, &versions).as_bytes())
-                .entries
-                .remove(0)
-                .properties
-        };
-        let routed = read(&journeys);
-        let billing = versions.get("billing").expect("rule");
-        let audit = versions.get("audit").expect("rule");
-        assert_eq!(
-            routed["subscription_versions"],
-            format!("{audit},{billing},{billing}")
-        );
-        let missed = read(&[]);
-        assert_eq!(missed["subscription_set_version"], versions.set);
-        assert!(!missed.contains_key("subscription_versions"));
-    }
-
-    /// Where the held records say [`here`].
-    const HERE: &str = "{here}";
-
-    /// Captured from the record as it was built through a map of formatted
-    /// properties until 2026-11-14, made at [`HERE`].
-    const ROUTED: &str = r#"[[record]]
-audit_id = "00000000-0000-0000-0000-000000000003"
-at = "2026-09-21T14:13:20.123456789Z"
-program = "xmip-service"
-host = "edge-01"
-process = "42"
-location = "{here}"
-action = "publish"
-phase = "Finished"
-severity = "Information"
-[record.properties]
-"disposition" = "routed"
-"journeys" = "00000000-0000-0000-0000-000000000007,00000000-0000-0000-0000-000000000008"
-"length" = "8"
-"location" = "Orders"
-"message" = "00000000-0000-0000-0000-000000000005"
-"stream" = "00000000-0000-0000-0000-000000000009"
-"subscriptions" = "billing,audit"
-
-"#;
-
-    /// As [`ROUTED`], of a Publication that opened none.
-    const UNMATCHED: &str = r#"[[record]]
-audit_id = "00000000-0000-0000-0000-000000000003"
-at = "2026-09-21T14:13:20.123456789Z"
-program = "xmip-service"
-host = "edge-01"
-process = "42"
-location = "{here}"
-action = "publish"
-phase = "Finished"
-severity = "Information"
-[record.properties]
-"disposition" = "dead-message-queue"
-"journeys" = ""
-"length" = "8"
-"location" = "Orders"
-"message" = "00000000-0000-0000-0000-000000000005"
-"stream" = "00000000-0000-0000-0000-000000000009"
-"subscriptions" = ""
-
-"#;
 }

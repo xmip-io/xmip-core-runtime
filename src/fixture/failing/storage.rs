@@ -11,7 +11,8 @@ use persist::PersistError;
 use persist::storage::{
     AuditEntry, Claim, Claimed, DeadEntry, DeadQueue, DuePart, DueQueue, Durable, FailedQueue,
     HandOn, Head, HeldQueue, KeptAudit, Moved, Position, Publication, Query, Replay, Replayed,
-    Waiter, XmipJourneyRecord, XmipMessageRecord, XmipStorage, XmipStreamChunk, XmipStreamRecord,
+    Waiter, XmipJourneyEntryRecord, XmipJourneyRecord, XmipKeptJourney, XmipMessageRecord,
+    XmipStorage, XmipStreamChunk, XmipStreamRecord,
 };
 use xcore::lock::Locked;
 use xcore::{AuditId, XmipJourneyId, XmipMessageId, XmipStreamId};
@@ -80,6 +81,20 @@ impl XmipStorage for Failing {
         self.measured(Operation::ReadJourney, || {
             self.beneath.read_journey(journey)
         })
+    }
+
+    fn read_journey_standing(&self, journey: XmipJourneyId) -> Result<Option<XmipKeptJourney>> {
+        self.measured(Operation::ReadJourney, || {
+            self.beneath.read_journey_standing(journey)
+        })
+    }
+
+    fn read_journey_entry(
+        &self,
+        journey: XmipJourneyId,
+        number: u32,
+    ) -> Result<Option<XmipJourneyEntryRecord>> {
+        self.beneath.read_journey_entry(journey, number)
     }
 
     fn publish(&self, publication: Publication) -> Result<(Vec<Claim>, Durable)> {

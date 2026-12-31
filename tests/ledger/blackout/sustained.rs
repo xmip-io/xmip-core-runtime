@@ -163,7 +163,7 @@ fn reconciled(storage: &dyn XmipStorage, records: &[(String, Vec<u8>)], offered:
     for (key, body) in records {
         delivered.entry(body).or_default().push(key);
         let item = journey(storage, key.parse().expect("a Journey ID"));
-        assert_eq!(item.state, XmipJourneyState::Completed);
+        assert_eq!(item.state(), XmipJourneyState::Completed);
         assert_eq!(item.send_port.as_deref(), Some("Out"));
     }
     for index in 0..offered {

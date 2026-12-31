@@ -85,7 +85,7 @@ fn passed<'env>(
     let departure = sending.departure.as_mut()?;
     let closed = matches!(ended, Ended::Completed(_) | Ended::Failed { .. });
     let places: Vec<(u128, u128)> = if closed {
-        crate::sequence::streamed(departure.work.journey.received()).collect()
+        crate::sequence::streamed(departure.work.journey.received.as_ref()).collect()
     } else {
         Vec::new()
     };

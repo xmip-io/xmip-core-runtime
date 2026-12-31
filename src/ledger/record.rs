@@ -9,60 +9,98 @@
 use std::borrow::Cow;
 
 use context::property::PARTY;
-use journey::XmipJourney;
+use journey::{XmipJourney, XmipJourneyEntry, XmipJourneyStanding, XmipJourneyStep};
 use message::XmipMessage;
 use node::Scope;
 use persist::storage::{
-    AuditEntry, AuditFacts, Audited, XmipJourneyFacts, XmipJourneyRecord, XmipMessageFacts,
-    XmipMessageRecord,
+    AuditEntry, AuditFacts, Audited, XmipJourneyEntryFacts, XmipJourneyEntryRecord,
+    XmipJourneyFacts, XmipJourneyRecord, XmipKeptJourney, XmipMessageFacts, XmipMessageRecord,
 };
 use xaudit::audit_record::{AuditRecord, Properties};
 use xcore::{ScalarValue, XmipJourneyId, XmipMessageId, XmipStreamId};
 
 use crate::sequence::lets_go;
 
-/// A Journey as Xmip Storage keeps it: its form, and its state, the Journey
-/// it came from and what caused it, its depth, the Work Process it is in,
-/// its Send Port, the Send Location it is at and its tries there, and the
-/// Message it holds last. Its times are Xmip Storage's.
+/// A Journey as Xmip Storage keeps it, written once: its form, and the
+/// Journey it came from and what caused it, its depth, its Send Port and the
+/// Message it was opened over. Its time is Xmip Storage's.
 pub(crate) fn journey_record(journey: &XmipJourney) -> XmipJourneyRecord {
     let cause = journey.cause();
     XmipJourneyRecord {
         journey: journey.journey_id(),
         body: journey.record(),
         facts: XmipJourneyFacts {
-            state: journey.state.word().to_string(),
             previous_journey: journey.previous_journey_id().map(XmipJourneyId::value),
-            subscription: cause.map(|cause| cause.subscription_id.clone()),
-            cause_work_process: cause.and_then(|cause| cause.work_process.clone()),
+            subscription: Some(cause.subscription_id.clone()),
+            cause_work_process: cause.work_process.clone(),
             depth: journey.depth(),
-            work_process: journey.current_work_process.clone(),
             send_port: journey.send_port.clone(),
-            send_location: journey.attempts.location,
-            attempts: journey.attempts.tries,
-            message: journey
-                .messages()
-                .last()
-                .map(|held| held.message_id.value()),
+            message: Some(journey.opened_over().message_id.value()),
             origin: held(journey).map(|received| received.origin),
-            // Whether it still keeps its Stream's places end to end, or its
-            // delivery's in its Send Port Group's sequence: until it lets
-            // them go as every place is let go (`crate::sequence::lets_go`).
-            open: held(journey).is_some_and(|received| !lets_go(journey.state, received.skips)),
             group_delivery: journey.group.as_ref().map(|group| group.delivery),
-            group_open: journey
-                .group
-                .as_ref()
-                .is_some_and(|group| !lets_go(journey.state, group.skips)),
             ..XmipJourneyFacts::default()
         },
     }
 }
 
+/// An entry of `journey` as Xmip Storage keeps it, written once: its form,
+/// and where its Journey stands with it — its state, the Work Process it is
+/// in, the Send Location it is at and its tries there, and its Message. Its
+/// time is Xmip Storage's.
+pub(crate) fn entry_record(
+    journey: &XmipJourney,
+    entry: &XmipJourneyEntry,
+) -> XmipJourneyEntryRecord {
+    XmipJourneyEntryRecord {
+        journey: entry.journey_id(),
+        number: entry.number(),
+        body: entry.record(),
+        facts: XmipJourneyEntryFacts {
+            state: entry.state.word().to_string(),
+            work_process: entry.work_process.clone(),
+            send_location: entry.attempts.location,
+            attempts: entry.attempts.tries,
+            message: Some(entry.message.message_id.value()),
+            // Whether it still keeps its Stream's places end to end, or its
+            // delivery's in its Send Port Group's sequence: until it lets
+            // them go as every place is let go (`crate::sequence::lets_go`).
+            open: held(journey).is_some_and(|received| !lets_go(entry.state, received.skips)),
+            group_open: journey
+                .group
+                .as_ref()
+                .is_some_and(|group| !lets_go(entry.state, group.skips)),
+            ..XmipJourneyEntryFacts::default()
+        },
+    }
+}
+
+/// The next entry of `journey`, saying `step`: where the Journey stands with
+/// it, and the record its hand-on writes.
+pub(crate) fn entered(
+    journey: &XmipJourneyStanding,
+    step: XmipJourneyStep,
+) -> (XmipJourneyStanding, XmipJourneyEntryRecord) {
+    let entry = journey.next(step);
+    let record = entry_record(journey, &entry);
+    (journey.at(entry), record)
+}
+
+/// Where the Journey Xmip Storage `kept` stands: it and its last entry,
+/// read.
+///
+/// # Errors
+///
+/// Where either is no record of its form.
+pub(crate) fn standing(kept: &XmipKeptJourney) -> codec::Result<XmipJourneyStanding> {
+    let last = kept.last.as_ref().map(|last| last.body.as_slice());
+    XmipJourneyStanding::from_records(&kept.journey.body, last)
+}
+
 /// Where `journey`'s Stream came in, where it holds a place in a sequence.
 fn held(journey: &XmipJourney) -> Option<&journey::Received> {
     journey
-        .received()
+        .received
+        .as_ref()
         .filter(|received| !received.sequences.is_empty())
 }
 
@@ -87,11 +125,11 @@ pub(crate) fn message_record(message: &XmipMessage) -> XmipMessageRecord {
             size_bytes: message
                 .sections()
                 .iter()
-                .map(|section| section.stream.length())
+                .map(|section| section.stream().length())
                 .sum(),
             party: party.map(Cow::into_owned),
-            contract: first.and_then(|section| section.contract.clone()),
-            stream: first.map(|section| section.stream.id().value()),
+            contract: first.and_then(|section| section.contract().map(str::to_owned)),
+            stream: first.map(|section| section.stream().id().value()),
             ..XmipMessageFacts::default()
         },
     }
@@ -107,7 +145,7 @@ pub(crate) fn audited(message: &XmipMessage, body: &[u8]) -> Audited {
     // Avoid a hash table on the common short path, preserve first-use order on both.
     let mut seen = std::collections::HashSet::new();
     for section in sections {
-        let stream = section.stream.id();
+        let stream = section.stream().id();
         let fresh = if sections.len() <= 8 {
             !streams.contains(&stream)
         } else {
@@ -186,48 +224,73 @@ pub(crate) fn audit_entry<P: Properties>(record: AuditRecord<P>) -> AuditEntry {
 mod tests {
     use super::*;
     use context::Context;
-    use journey::{ChainCause, ChainLimit, XmipJourneyMessageRef, XmipJourneyState};
+    use journey::{
+        ChainCause, ChainLimit, XmipJourneyMessageRef, XmipJourneyOpening, XmipJourneyState,
+    };
     use message::{XmipMessageSection, XmipMessageTreatment};
     use stream::XmipStream;
     use xaudit::origin::Origin;
     use xcore::{
-        AuditId, ExecutionPhase, ScalarValue, SectionId, Severity, XmipJourneyId, XmipMessageId,
-        XmipStreamId,
+        AuditId, ExecutionId, ExecutionPhase, ScalarValue, SectionId, Severity, XmipJourneyId,
+        XmipMessageId, XmipStreamId,
     };
 
     #[test]
     fn a_journey_s_facts_are_its_own() {
-        let first = XmipJourney::new(XmipJourneyId::new(1));
-        let mut journey = XmipJourney::following(
-            XmipJourneyId::new(2),
-            &first,
-            ChainCause::subscription("billing"),
-            ChainLimit::DEFAULT,
-        )
-        .expect("within the limit")
-        .holding(XmipJourneyMessageRef {
+        let over = XmipJourneyMessageRef {
             message_id: XmipMessageId::new(7),
             stream_id: XmipStreamId::new(9),
-        });
-        journey.state = XmipJourneyState::Failed;
-        journey.send_port = Some("Billing".to_string());
-        journey.attempts.tries = 3;
-        let facts = journey_record(&journey).facts;
-        assert_eq!(facts.state, "Failed");
-        assert_eq!((facts.attempts, facts.depth), (3, 1));
-        assert_eq!(facts.send_port.as_deref(), Some("Billing"));
-        assert_eq!((facts.previous_journey, facts.message), (Some(1), Some(7)));
-        assert_eq!(facts.subscription.as_deref(), Some("billing"));
+        };
+        let cause = ChainCause::subscription("billing");
+        let first = XmipJourney::open(XmipJourneyOpening::matched(
+            XmipJourneyId::new(1),
+            cause.clone(),
+            over,
+        ));
+        let mut opening = XmipJourneyOpening::following(
+            XmipJourneyId::new(2),
+            &first,
+            cause,
+            ChainLimit::DEFAULT,
+            over,
+        )
+        .expect("within the limit");
+        opening.send_port = Some("Billing".to_string());
+        let journey = XmipJourneyStanding::from(XmipJourney::open(opening));
+        let made = journey_record(&journey);
+        assert_eq!(made.facts.depth, 1);
+        assert_eq!(made.facts.send_port.as_deref(), Some("Billing"));
+        assert_eq!(
+            (made.facts.previous_journey, made.facts.message),
+            (Some(1), Some(7))
+        );
+        assert_eq!(made.facts.subscription.as_deref(), Some("billing"));
+
+        let mut step = journey.step(ExecutionId::new(4), "send", 5);
+        step.state = XmipJourneyState::Failed;
+        step.attempts.tries = 3;
+        let (failed, entry) = entered(&journey, step);
+        assert_eq!(
+            (entry.facts.state.as_str(), entry.facts.attempts),
+            ("Failed", 3)
+        );
+        assert_eq!((entry.number, entry.facts.message), (1, Some(7)));
+        assert_eq!(journey_record(&failed), made, "the Journey is not changed");
+        let kept = XmipKeptJourney {
+            journey: made,
+            last: Some(entry),
+        };
+        assert_eq!(standing(&kept).expect("read"), failed);
     }
 
     #[test]
     fn a_message_s_facts_are_its_own_and_its_party_its_context_s() {
-        let section = XmipMessageSection {
-            section_id: SectionId::new(1),
-            name: None,
-            stream: XmipStream::new(XmipStreamId::new(9), b"<Order/>".to_vec(), None),
-            contract: Some("Order".to_string()),
-        };
+        let section = XmipMessageSection::new(
+            SectionId::new(1),
+            None,
+            XmipStream::new(XmipStreamId::new(9), b"<Order/>".to_vec(), None),
+            Some("Order".to_string()),
+        );
         let context = Context::new().with_value(PARTY, ScalarValue::Text("Contoso".into()));
         let message = XmipMessage::received(
             XmipMessageId::new(5),
@@ -290,21 +353,21 @@ mod tests {
             let mut bytes = content.as_slice();
             let kept = crate::ledger::write_stream(storage.as_ref(), id, &mut bytes, 1024)
                 .expect("written");
-            sections.push(XmipMessageSection {
-                section_id: SectionId::new(at + 1),
-                name: None,
-                stream: kept.stream(storage, None),
-                contract: None,
-            });
+            sections.push(XmipMessageSection::new(
+                SectionId::new(at + 1),
+                None,
+                kept.stream(storage, None),
+                None,
+            ));
         }
         // Also exercise the large-Batch path. Keep each Stream once in first-use order.
         for id in 3..=128 {
-            sections.push(XmipMessageSection {
-                section_id: SectionId::new(id),
-                stream: sections[0].stream.clone(),
-                name: None,
-                contract: None,
-            });
+            sections.push(XmipMessageSection::new(
+                SectionId::new(id),
+                None,
+                sections[0].stream().clone(),
+                None,
+            ));
         }
         let message = XmipMessage::received(
             XmipMessageId::new(71),

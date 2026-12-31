@@ -11,11 +11,58 @@
 
 use std::fmt::Write as _;
 
-use journey::XmipJourney;
+use journey::{Received, XmipJourneyOpening, XmipJourneyStanding};
 use message::XmipMessage;
 use route::{Gathering, Promoted};
 
 pub use configure::correlation::{KeyWord, XmipJourneyValue};
+
+/// What a key reads of a Journey: where its Stream came in, what it is
+/// opened with and the Work Process it is in, each where there is one. Read
+/// alike before the Journey is made and wherever it stands after.
+#[derive(Clone, Copy, Debug)]
+pub struct Keyed<'a> {
+    received: Option<&'a Received>,
+    opening: Option<&'a XmipJourneyOpening>,
+    work_process: Option<&'a str>,
+}
+
+impl<'a> Keyed<'a> {
+    /// The Work Process it is in, where it is in one.
+    pub(crate) const fn work_process(self) -> Option<&'a str> {
+        self.work_process
+    }
+}
+
+impl<'a> From<&'a Received> for Keyed<'a> {
+    /// A Stream received, no Journey opened over it yet.
+    fn from(received: &'a Received) -> Self {
+        Self {
+            received: Some(received),
+            opening: None,
+            work_process: None,
+        }
+    }
+}
+
+impl<'a> From<&'a XmipJourneyOpening> for Keyed<'a> {
+    fn from(opening: &'a XmipJourneyOpening) -> Self {
+        Self {
+            received: opening.received.as_ref(),
+            opening: Some(opening),
+            work_process: None,
+        }
+    }
+}
+
+impl<'a> From<&'a XmipJourneyStanding> for Keyed<'a> {
+    fn from(journey: &'a XmipJourneyStanding) -> Self {
+        Self {
+            work_process: journey.work_process(),
+            ..Self::from(&***journey)
+        }
+    }
+}
 
 /// A Correlation, its keys read once.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,7 +96,7 @@ impl ResolvedSet {
         self.keys.iter().filter_map(KeyWord::context)
     }
 
-    /// The key of `journey` and its Message in this set, written out in
+    /// The key of `read`, a Journey, and its Message in this set, written out in
     /// full: each value, in order, its length before it, so no two tuples
     /// write the same text.
     ///
@@ -57,7 +104,7 @@ impl ResolvedSet {
     /// The key part it lacks, in words naming it and the set.
     pub fn text(
         &self,
-        journey: &XmipJourney,
+        read: Keyed<'_>,
         promoted: &Promoted,
         work_process: &str,
     ) -> Result<String, String> {
@@ -65,14 +112,17 @@ impl ResolvedSet {
         for key in &self.keys {
             let owned;
             let value = match key {
-                KeyWord::ReceiveLocation => journey.received().map(|r| r.location.as_str()),
-                KeyWord::ReceivePort => journey.received().map(|r| r.port.as_str()),
+                KeyWord::ReceiveLocation => read.received.map(|r| r.location.as_str()),
+                KeyWord::ReceivePort => read.received.map(|r| r.port.as_str()),
                 KeyWord::WorkProcess => Some(work_process),
-                KeyWord::SendPortGroup => journey.group.as_ref().map(|group| group.name.as_str()),
-                KeyWord::SendPort => journey.send_port.as_deref(),
+                KeyWord::SendPortGroup => {
+                    let group = read.opening.and_then(|opening| opening.group.as_ref());
+                    group.map(|group| group.name.as_str())
+                }
+                KeyWord::SendPort => read.opening.and_then(|o| o.send_port.as_deref()),
                 KeyWord::Context(name) => promoted.get(name),
                 KeyWord::Journey(value) => {
-                    owned = journey_value(journey, *value);
+                    owned = journey_value(read, *value);
                     owned.as_deref()
                 }
             };
@@ -115,12 +165,13 @@ pub fn shown(text: &str) -> String {
     values.join(", ")
 }
 
-/// The Journey Context value `value` of `journey`, where it carries one.
-fn journey_value(journey: &XmipJourney, value: XmipJourneyValue) -> Option<String> {
+/// The Journey Context value `value` of `read`, where it carries one.
+fn journey_value(read: Keyed<'_>, value: XmipJourneyValue) -> Option<String> {
     match value {
-        XmipJourneyValue::Origin => journey.received().map(|r| r.origin.to_string()),
-        XmipJourneyValue::Subscription => journey.cause().map(|c| c.subscription_id.clone()),
-        XmipJourneyValue::Previous => journey
+        XmipJourneyValue::Origin => read.received.map(|r| r.origin.to_string()),
+        XmipJourneyValue::Subscription => read.opening.map(|o| o.cause().subscription_id.clone()),
+        XmipJourneyValue::Previous => read
+            .opening?
             .previous_journey_id()
             .map(|id| id.value().to_string()),
     }
@@ -157,20 +208,28 @@ mod tests {
 
     #[test]
     fn a_journey_key_reads_what_the_journey_carries() {
-        use journey::{ChainCause, ChainLimit, Received};
-        use xcore::XmipJourneyId;
-        let first = XmipJourney::new(XmipJourneyId::new(7)).received_as(Received {
+        use journey::{ChainCause, ChainLimit, XmipJourney, XmipJourneyMessageRef};
+        use xcore::{XmipJourneyId, XmipMessageId, XmipStreamId};
+        let over = XmipJourneyMessageRef {
+            message_id: XmipMessageId::new(1),
+            stream_id: XmipStreamId::new(2),
+        };
+        let cause = ChainCause::subscription("billing");
+        let id = XmipJourneyId::new(7);
+        let mut first = XmipJourneyOpening::matched(id, cause.clone(), over);
+        first.received = Some(Received {
             location: "In".into(),
             port: "Orders".into(),
             origin: 42,
             sequences: Vec::new(),
             skips: false,
         });
-        let next = XmipJourney::following(
+        let next = XmipJourneyOpening::following(
             XmipJourneyId::new(8),
-            &first,
-            ChainCause::subscription("billing"),
+            &XmipJourney::open(first.clone()),
+            cause,
             ChainLimit::DEFAULT,
+            over,
         )
         .expect("within the limit");
         let set = ResolvedSet::read(
@@ -183,15 +242,15 @@ mod tests {
         )
         .expect("reads");
         let text = set
-            .text(&next, &Promoted::default(), "")
+            .text((&next).into(), &Promoted::default(), "")
             .expect("every value");
         assert_eq!(text, "2:42;7:billing;1:7;");
         assert_eq!(shown(&text), "42, billing, 7");
         assert_eq!(shown("3:a;b;"), "a;b", "a value holding the separators");
         assert_eq!(shown("not a key"), "not a key");
         let refused = set
-            .text(&first, &Promoted::default(), "")
-            .expect_err("the first Journey has no subscription");
-        assert!(refused.contains("journey:subscription"), "{refused}");
+            .text((&first).into(), &Promoted::default(), "")
+            .expect_err("the first Journey follows none");
+        assert!(refused.contains("journey:previous"), "{refused}");
     }
 }

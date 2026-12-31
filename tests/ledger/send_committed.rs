@@ -108,7 +108,7 @@ fn recover(name: &str, processed: bool) {
     assert_eq!(rows(&place), [b"order 1".to_vec()]);
     let storage = test_node(&place);
     assert_ne!(
-        journey(storage.as_ref(), id).state,
+        journey(storage.as_ref(), id).state(),
         XmipJourneyState::Completed
     );
     let other = configure::fixture::test_cluster().node_scope(1);
@@ -122,7 +122,7 @@ fn recover(name: &str, processed: bool) {
         },
     );
     assert_eq!(
-        journey(storage.as_ref(), id).state,
+        journey(storage.as_ref(), id).state(),
         XmipJourneyState::Completed
     );
     assert_eq!(rows(&place), [b"order 1".to_vec()]);

@@ -233,6 +233,6 @@ fn a_send_whose_claims_word_never_comes_over_the_wire_is_abandoned_and_sent_once
     assert_eq!(took(&taken), ["order 1"], "sent once");
     assert!(prepared.locked().is_empty(), "nothing left written");
     let sent = journey(beneath.as_ref(), id);
-    assert_eq!(sent.attempts.tries, 1, "no abandoned pass counted a try");
+    assert_eq!(sent.attempts().tries, 1, "no abandoned pass counted a try");
     server.stop();
 }

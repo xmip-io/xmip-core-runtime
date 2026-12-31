@@ -70,14 +70,14 @@ pub(crate) fn answered_until_killed(place: &Path) {
             "{:?}",
             first.arrived
         );
-        let Arrived::Routed { work, .. } = &first.arrived else {
+        let Arrived::Routed { message, .. } = &first.arrived else {
             panic!("routed: {:?}", first.arrived);
         };
         hooks.hold_syncs();
         let durable = entries(node.runtime().engine());
         say(&format!(
             "durable {} {durable}",
-            work.message.message_id().value()
+            message.message_id().value()
         ));
         let (held, watched) = (Arc::clone(&hooks), Arc::clone(&node));
         std::thread::spawn(move || {

@@ -67,7 +67,7 @@ fn restart(case: &str, check: impl FnOnce(&Arc<dyn XmipStorage>, XmipJourneyId))
 fn a_refused_timer_resumes_as_due_after_a_crash() {
     restart("resume-due", |storage, first| {
         let resumed = journey(storage.as_ref(), first);
-        assert_eq!(resumed.state, XmipJourneyState::Waiting);
+        assert_eq!(resumed.state(), XmipJourneyState::Waiting);
         working(
             storage,
             running("PT0S", &Arc::new(AtomicBool::new(false))),
@@ -136,7 +136,7 @@ fn a_second_worker_can_only_take_the_unrelated_order_while_the_first_is_claimed(
                 let delivery = page.held[1].hold.journey;
                 let other = carried(on, "other-client", 7);
                 let turns = turn_due(on.0, on.1);
-                let state = |id| journey(storage.as_ref(), id).state;
+                let state = |id| journey(storage.as_ref(), id).state();
                 assert_eq!(state(other), XmipJourneyState::Waiting, "{turns:?}");
                 assert_eq!(
                     state(delivery),

@@ -9,13 +9,13 @@
 use std::collections::BTreeMap;
 
 use action::{Act, JOURNEY};
-use journey::{Attempts, XmipJourney, XmipJourneyEntry, XmipJourneyState};
+use journey::{Attempts, XmipJourneyStanding, XmipJourneyState, XmipJourneyStep};
 use persist::storage::XmipStorage;
 use xaudit::program_audit::ProgramAudit;
 use xcore::told::told;
 use xcore::{
     Clock, ExecutionId, ExecutionPhase, IdGenerator, Severity, SystemClock, UuidV7Generator,
-    XmipJourneyId, XmipMessageId,
+    XmipJourneyId,
 };
 
 /// The step an act is taken through: its node, its Xmip Storage and its
@@ -27,44 +27,41 @@ pub(crate) struct Acting<'a> {
 }
 
 impl Acting<'_> {
-    /// The Journey `id` as the Ledger keeps it: its record's bytes, and it
-    /// read.
+    /// Where the Journey `id` stands, as the Ledger keeps it.
     ///
     /// # Errors
     /// REFUSED where no such Journey is kept or it cannot be read; FAILED
     /// where Xmip Storage did not answer.
-    pub(crate) fn kept(
-        &self,
-        act: Act,
-        id: XmipJourneyId,
-    ) -> Result<(Vec<u8>, XmipJourney), String> {
-        match self.storage.read_journey(id) {
-            Ok(Some(record)) => {
-                let journey = XmipJourney::from_record(&record.body)
-                    .map_err(|why| format!("REFUSED: the Journey {id} cannot be read: {why}"))?;
-                Ok((record.body, journey))
-            }
+    pub(crate) fn kept(&self, act: Act, id: XmipJourneyId) -> Result<XmipJourneyStanding, String> {
+        match self.storage.read_journey_standing(id) {
+            Ok(Some(kept)) => crate::ledger::standing(&kept)
+                .map_err(|why| format!("REFUSED: the Journey {id} cannot be read: {why}")),
             Ok(None) => Err(format!("REFUSED: no Journey {id} is in the Ledger")),
             Err(error) => Err(self.not_done(act, id, &error.to_string())),
         }
     }
 
-    /// Whether the Journey `id`, read again under the act's claim, is still
-    /// what was `seen` before it: refused in words where another writer —
-    /// another operator's act, a node that sent or turned it — moved it
-    /// meanwhile, so an act never writes back a state the Journey has left.
+    /// Whether the Journey `id`, read again under the act's claim, still
+    /// stands where it was `seen` before it: refused in words where another writer —
+    /// another operator's act, a node that sent or turned it — wrote an
+    /// entry meanwhile, so an act never follows one it did not see.
     ///
     /// # Errors
     /// As [`Acting::kept`], and REFUSED where it changed.
-    pub(crate) fn unchanged(&self, act: Act, id: XmipJourneyId, seen: &[u8]) -> Result<(), String> {
-        let (now, journey) = self.kept(act, id)?;
-        if now == seen {
+    pub(crate) fn unchanged(
+        &self,
+        act: Act,
+        id: XmipJourneyId,
+        seen: &XmipJourneyStanding,
+    ) -> Result<(), String> {
+        let now = self.kept(act, id)?;
+        if now.last() == seen.last() {
             return Ok(());
         }
         Err(format!(
             "REFUSED: the Journey {id} changed while it was acted on and is {:?} now; \
              nothing was written, look again",
-            journey.state
+            now.state()
         ))
     }
 
@@ -125,14 +122,14 @@ impl Acting<'_> {
 ///
 /// # Errors
 /// REFUSED, in words, where it has not failed.
-pub(crate) fn failed(id: XmipJourneyId, kept: &XmipJourney) -> Result<(), String> {
-    if kept.state == XmipJourneyState::Failed {
+pub(crate) fn failed(id: XmipJourneyId, kept: &XmipJourneyStanding) -> Result<(), String> {
+    if kept.state() == XmipJourneyState::Failed {
         return Ok(());
     }
     Err(format!(
         "REFUSED: the Journey {id} is {:?}, not Failed; only a Message that failed \
          is resumed or dismissed",
-        kept.state
+        kept.state()
     ))
 }
 
@@ -151,30 +148,18 @@ pub(crate) fn dismissed(id: XmipJourneyId, who: &str) -> String {
     format!("The Message of the Journey {id} dismissed by {who}; its history is kept")
 }
 
-/// `kept` as `act` leaves it: Active again with its tries begun anew, or
-/// Dismissed, the act appended to its history in words.
-pub(crate) fn acted(kept: XmipJourney, act: Act, said: &str) -> XmipJourney {
-    let message_id = kept
-        .messages()
-        .last()
-        .map_or(XmipMessageId::new(0), |held| held.message_id);
-    let state = if act == Act::Resume {
-        XmipJourneyState::Active
-    } else {
-        XmipJourneyState::Dismissed
-    };
-    let mut acted = kept.append(
-        XmipJourneyEntry {
-            execution_id: ExecutionId::new(UuidV7Generator.next_u128()),
-            message_id,
-            action: act.word().to_string(),
-            outcome: said.to_string(),
-            timestamp_unix_nanos: SystemClock.unix_timestamp_nanos(),
-        },
-        state,
-    );
+/// What `act` on `kept` was, for the next entry of its Journey, in words:
+/// Active again with its tries begun anew, or Dismissed.
+pub(crate) fn acted(kept: &XmipJourneyStanding, act: Act, said: &str) -> XmipJourneyStep {
+    let execution = ExecutionId::new(UuidV7Generator.next_u128());
+    let mut step = kept.step(execution, act.word(), SystemClock.unix_timestamp_nanos());
+    step.outcome = said.to_string();
     if act == Act::Resume {
-        acted.attempts = Attempts::default();
+        step.state = XmipJourneyState::Active;
+        step.attempts = Attempts::default();
+        step.resumed = true;
+    } else {
+        step.state = XmipJourneyState::Dismissed;
     }
-    acted
+    step
 }

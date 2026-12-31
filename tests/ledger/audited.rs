@@ -80,7 +80,7 @@ fn an_audited_publish_carries_its_message_and_its_stream_s_bytes() {
         .expect("read")
         .expect("in the Ledger");
     assert_eq!(audited.message, ledger.body, "the Message as published");
-    let stream = message.sections()[0].stream.id();
+    let stream = message.sections()[0].stream().id();
     assert_eq!(audited.streams, [stream], "its one Section's");
     let row = storage
         .read_kept_audit_stream(kept.id, stream)

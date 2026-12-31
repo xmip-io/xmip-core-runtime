@@ -25,23 +25,19 @@ fn links(storage: &Arc<dyn XmipStorage>, id: XmipJourneyId) -> String {
     let route = journey(storage.as_ref(), id);
     let previous = route.previous_journey_id().expect("publishing Journey");
     let source = journey(storage.as_ref(), previous);
-    let message = route
-        .messages()
-        .last()
-        .expect("published Message")
-        .message_id;
+    let message = route.message().message_id;
     let batch = xmip_core_runtime::ledger::read_message(storage, message)
         .expect("read")
         .expect("Batch");
     let streams: Vec<_> = batch
         .sections()
         .iter()
-        .map(|section| section.stream.id())
+        .map(|section| section.stream().id())
         .collect();
     assert_eq!(streams.len(), 3);
     format!(
         "{previous} {:?} {:?} {message} {streams:?}",
-        source.current_work_process,
+        source.work_process(),
         route.cause()
     )
 }
@@ -289,18 +285,12 @@ fn recovered(scenario: &str) {
     assert_eq!(links(&storage, original), original_links);
     let outbound = journey(storage.as_ref(), original);
     assert_eq!(outbound.send_port.as_deref(), Some("Out"));
-    assert_eq!(
-        outbound.cause().expect("Subscription").subscription_id,
-        "out"
-    );
+    assert_eq!(outbound.cause().subscription_id, "out");
     let source = journey(
         storage.as_ref(),
         outbound.previous_journey_id().expect("source"),
     );
-    assert_eq!(
-        source.current_work_process.as_ref(),
-        Some(&before.work_process)
-    );
+    assert_eq!(source.work_process(), Some(before.work_process.as_str()));
     assert!(before.ended);
     let checkpoint: process::Instance =
         process::form::read(&before.body).expect("Work Process checkpoint");
@@ -310,10 +300,7 @@ fn recovered(scenario: &str) {
         .find(|step| matches!(step.what, process::Handling::Published))
         .expect("publication");
     assert_eq!(publication.journey, source.journey_id().value());
-    assert_eq!(
-        publication.message,
-        outbound.messages()[0].message_id.value()
-    );
+    assert_eq!(publication.message, outbound.message().message_id.value());
     let (far, taken) = FarEnd::answering(taking());
     let sending = sender(super::receive_cycle::node(), far, out(|_| {}));
     routing(&storage, (false, sending), |runtime, _, _| {
@@ -325,7 +312,7 @@ fn recovered(scenario: &str) {
     drop(storage);
     let reopened = test_node(&place);
     assert_eq!(
-        journey(reopened.as_ref(), original).state,
+        journey(reopened.as_ref(), original).state(),
         journey::XmipJourneyState::Completed
     );
     assert_eq!(published(&reopened), Vec::<Vec<String>>::new());

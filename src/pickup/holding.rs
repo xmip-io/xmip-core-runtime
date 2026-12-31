@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use journey::XmipJourney;
+use journey::XmipJourneyStanding;
 use persist::storage::Hold;
 use route::{Promoted, Subscriber};
 use xaudit::program_audit::Prepared;
@@ -130,9 +130,12 @@ impl Holding {
     /// Subscription holds and no breakpoint paused, each with where it leads:
     /// what goes on to be sent now.
     #[must_use]
-    pub fn departing<'a>(&self, opened: &'a [Opened]) -> Vec<(&'a XmipJourney, &'a Subscriber)> {
+    pub fn departing<'a>(
+        &self,
+        opened: &'a [Opened],
+    ) -> Vec<(&'a XmipJourneyStanding, &'a Subscriber)> {
         let held = |name: &str| self.held.iter().any(|(_, held)| held == name);
-        let paused = |journey: &XmipJourney| {
+        let paused = |journey: &XmipJourneyStanding| {
             let id = journey.journey_id().value();
             self.paused.iter().any(|paused| paused.journey() == id)
         };

@@ -3,8 +3,9 @@ use std::time::Duration;
 
 use persist::fixture::Memory;
 use persist::storage::{
-    AuditEntry, AuditFacts, Embedded, HandOn, Hold, Publication, Watched, XmipJourneyFacts,
-    XmipJourneyRecord, XmipMessageFacts, XmipMessageRecord,
+    AuditEntry, AuditFacts, Embedded, HandOn, Hold, Publication, Watched, XmipJourneyEntryFacts,
+    XmipJourneyEntryRecord, XmipJourneyFacts, XmipJourneyRecord, XmipMessageFacts,
+    XmipMessageRecord,
 };
 use secret::KekName;
 use xcore::{AuditId, XmipMessageId};
@@ -74,10 +75,11 @@ fn let_go(storage: &dyn XmipStorage, holder: u128) {
         .expect("claimed");
     let hand_on = HandOn {
         claim,
-        result: XmipJourneyRecord {
+        result: XmipJourneyEntryRecord {
             journey,
+            number: 1,
             body: Vec::new(),
-            facts: XmipJourneyFacts::default(),
+            facts: XmipJourneyEntryFacts::default(),
         },
         messages: Vec::new(),
         next: Vec::new(),

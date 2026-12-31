@@ -2,19 +2,19 @@ use std::assert_matches;
 
 use context::Context;
 use message::{XmipMessage, XmipMessageCreationSource, XmipMessageSection, XmipMessageTreatment};
-use stream::XmipStream;
+use stream::{BaseStream, XmipStream};
 use xcore::{IdGenerator, ScalarValue, SectionId, UuidV7Generator, XmipMessageId, XmipStreamId};
 
 use super::{DEBATCH_COUNT, DEBATCH_MESSAGE, DEBATCH_POSITION, Splitting, whole};
 use crate::fixture::Lines;
 
 fn received(ids: UuidV7Generator, bytes: &[u8]) -> XmipMessage {
-    let section = XmipMessageSection {
-        section_id: SectionId::new(ids.next_u128()),
-        name: None,
-        stream: XmipStream::new(XmipStreamId::new(ids.next_u128()), bytes.to_vec(), None),
-        contract: None,
-    };
+    let section = XmipMessageSection::new(
+        SectionId::new(ids.next_u128()),
+        None,
+        XmipStream::new(XmipStreamId::new(ids.next_u128()), bytes.to_vec(), None),
+        None,
+    );
     XmipMessage::received(
         XmipMessageId::new(ids.next_u128()),
         vec![section],
@@ -23,8 +23,8 @@ fn received(ids: UuidV7Generator, bytes: &[u8]) -> XmipMessage {
     )
 }
 
-fn text(section: &XmipMessageSection) -> String {
-    let bytes = section.stream.load().expect("the Ledger reads it");
+fn text(stream: &BaseStream) -> String {
+    let bytes = stream.load().expect("the Ledger reads it");
     String::from_utf8(bytes.to_vec()).expect("text")
 }
 
@@ -38,11 +38,19 @@ fn a_message_split_whole_makes_a_part_per_record_in_order_each_kept_together() {
         .expect("split")
         .expect("every record");
 
-    let texts: Vec<String> = parts.iter().map(|p| text(&p.sections()[0])).collect();
+    let texts: Vec<String> = parts
+        .iter()
+        .map(|p| text(p.sections()[0].stream()))
+        .collect();
     assert_eq!(texts, ["one", "two", "three"]);
     for (part, position) in parts.iter().zip(1..) {
         assert_eq!(part.created_by(), XmipMessageCreationSource::Debatch);
         assert_eq!(part.previous_message_id(), Some(from.message_id()));
+        assert_eq!(
+            part.sections()[0].stream().previous_stream_id(),
+            Some(from.sections()[0].stream().id()),
+            "its Stream names the one it was split from"
+        );
         let context = part.context();
         assert_eq!(
             context.get("Client").and_then(ScalarValue::text).as_deref(),
@@ -58,7 +66,7 @@ fn a_message_split_whole_makes_a_part_per_record_in_order_each_kept_together() {
             Some(&ScalarValue::Integer(position))
         );
         assert_eq!(context.get(DEBATCH_COUNT), Some(&ScalarValue::Integer(3)));
-        let stream = part.sections()[0].stream.id();
+        let stream = part.sections()[0].stream().id();
         assert_matches!(
             storage.read_stream(stream).expect("read"),
             Some(_),
@@ -122,7 +130,7 @@ fn fed_a_chunk_at_a_time_each_record_is_written_as_soon_as_it_is_complete() {
     assert_eq!(splitting.written(), 1, "an incomplete record waits");
     splitting.feed(b"\nlast").expect("fed");
     assert_eq!(splitting.written(), 2);
-    let sections = splitting.end().expect("ended").expect("every record");
-    let texts: Vec<String> = sections.iter().map(text).collect();
+    let parts = splitting.end().expect("ended").expect("every record");
+    let texts: Vec<String> = parts.iter().map(|(_, base)| text(base)).collect();
     assert_eq!(texts, ["one", "two", "last"]);
 }

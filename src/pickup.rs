@@ -353,7 +353,6 @@ mod tests {
     use std::time::Duration;
 
     use action::Act;
-    use journey::XmipJourney;
     use observe::PauseState;
 
     use super::*;
@@ -386,7 +385,12 @@ mod tests {
     }
 
     fn deliver(pickup: &Pickup, released: &Released) {
-        let journey = XmipJourney::new(released.held.hold.journey);
+        let kept = pickup
+            .storage()
+            .read_journey_standing(released.held.hold.journey)
+            .expect("read")
+            .expect("there");
+        let journey = crate::ledger::standing(&kept).expect("a Journey");
         pickup.delivered(released, &journey).expect("delivered");
     }
 

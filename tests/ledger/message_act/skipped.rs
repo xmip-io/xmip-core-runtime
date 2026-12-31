@@ -85,7 +85,7 @@ fn resume(place: &Path, id: XmipJourneyId, name: String) {
                     .expect("resumed");
                 let third = carry(runtime, pickup, gate, order(3)).journeys[0].journey_id();
                 let resumed = journey(storage.as_ref(), id);
-                let queue = resumed.sequences[0].queue;
+                let queue = resumed.sequences()[0].queue;
                 let read = storage.read_held(queue, 0, 4).expect("sequence");
                 let places: Vec<_> = read.held.iter().map(|held| held.hold.journey).collect();
                 let ready = xmip_core_runtime::sequence::may_go(storage.as_ref(), &resumed);
@@ -123,7 +123,7 @@ fn a_changed_sequence_cannot_silently_move_the_message() {
                     .expect_err("changed");
                 assert!(why.contains("sequences"), "{why}");
                 assert_eq!(
-                    journey(storage.as_ref(), id).state,
+                    journey(storage.as_ref(), id).state(),
                     XmipJourneyState::Failed
                 );
                 runtime

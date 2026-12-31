@@ -3,17 +3,17 @@
 //! can still race. Reserve its keys with Resume and release them in
 //! the turn that accepts the arrival, even when it waits on a timer.
 
-use journey::{XmipJourney, XmipJourneyState};
+use journey::{XmipJourneyStanding, XmipJourneyState};
 use persist::storage::Hold;
 
 use super::running::Running;
 
 pub(super) fn queues(
     running: &Running,
-    journey: &XmipJourney,
+    journey: &XmipJourneyStanding,
     keys: &[(u32, String)],
 ) -> Vec<u128> {
-    if !journey.sequences.is_empty() || journey.state == XmipJourneyState::Waiting {
+    if !journey.sequences().is_empty() || journey.state() == XmipJourneyState::Waiting {
         return Vec::new();
     }
     keys.iter().map(|key| running.correlation(key)).collect()
@@ -21,7 +21,7 @@ pub(super) fn queues(
 
 pub(super) fn places(
     running: &Running,
-    journey: &XmipJourney,
+    journey: &XmipJourneyStanding,
     keys: &[(u32, String)],
 ) -> Vec<Hold> {
     queues(running, journey, keys)

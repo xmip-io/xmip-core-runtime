@@ -16,7 +16,7 @@
 
 use codec::cursor::Cursor;
 use codec::writer::ByteWriter;
-use journey::{Received, XmipJourney};
+use journey::{Received, XmipJourneyStanding};
 use route::Subscriber;
 
 /// What a queue keeps beside a Message, as read.
@@ -33,9 +33,11 @@ impl<'a> Kept<'a> {
     /// with `identity`: at a Send Port each place it holds; at a Work
     /// Process its Stream's, since what a turn publishes is written from it.
     #[must_use]
-    pub fn bound(to: &Subscriber, journey: &XmipJourney, identity: &[u8]) -> Vec<u8> {
+    pub fn bound(to: &Subscriber, journey: &XmipJourneyStanding, identity: &[u8]) -> Vec<u8> {
         match to {
-            Subscriber::WorkProcess(_) => Self::write(streamed(journey.received()), identity),
+            Subscriber::WorkProcess(_) => {
+                Self::write(streamed(journey.received.as_ref()), identity)
+            }
             _ => Self::write(super::held_by(journey), identity),
         }
     }

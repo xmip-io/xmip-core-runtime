@@ -1,6 +1,6 @@
 use context::Context;
 use message::XmipMessageTreatment;
-use stream::XmipStream;
+use stream::{BaseStream, XmipStream};
 use xcore::{SectionId, XmipMessageId, XmipStreamId};
 
 use super::*;
@@ -54,12 +54,17 @@ fn message(sections: &[(&[u8], Option<&str>)], property: Option<&'static str>) -
     let sections: Vec<XmipMessageSection> = sections
         .iter()
         .zip(1..)
-        .map(|((bytes, encoding), id)| XmipMessageSection {
-            section_id: SectionId::new(id),
-            name: None,
-            stream: XmipStream::new(XmipStreamId::new(id), bytes.to_vec(), None)
-                .written_in(encoding.map(named)),
-            contract: None,
+        .map(|((bytes, encoding), id)| {
+            XmipMessageSection::new(
+                SectionId::new(id),
+                None,
+                {
+                    let base =
+                        BaseStream::new(bytes.to_vec(), None).written_in(encoding.map(named));
+                    XmipStream::of(XmipStreamId::new(id), None, base)
+                },
+                None,
+            )
         })
         .collect();
     let mut context = Context::new();
@@ -89,7 +94,7 @@ fn left(said: Option<&str>, message: &XmipMessage) -> Option<Vec<u8>> {
     let mut reader = if leaving.mixes() {
         leaving.reader(&share, message.sections())
     } else {
-        leaving.written(message.sections()[0].stream.reader().expect("held"))
+        leaving.written(message.sections()[0].stream().reader().expect("held"))
     };
     reader
         .read_to_end(&mut out)
@@ -144,7 +149,7 @@ fn sections_in_two_encodings_leave_in_one() {
 fn a_refusal_says_the_encodings_and_never_the_content() {
     let made = message(&[("\u{20ac}".as_bytes(), Some("UTF-8"))], None);
     let leaving = Leaving::of(Some(named("iso-8859-1")), &made).expect("another encoding");
-    let content = made.sections()[0].stream.reader().expect("held");
+    let content = made.sections()[0].stream().reader().expect("held");
     let mut out = Vec::new();
     let refused = leaving
         .written(content)

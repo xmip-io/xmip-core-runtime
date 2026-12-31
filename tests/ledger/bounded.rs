@@ -161,10 +161,10 @@ fn carried_in_bounded_memory() {
     eprintln!("BOUNDED a Stream of {LENGTH} bytes held {most} bytes at most");
     assert!(most < 4 * 1024 * 1024, "{most} bytes held at once");
 
-    let Arrived::Routed { work, .. } = &carried.arrived else {
+    let Arrived::Routed { message, .. } = &carried.arrived else {
         panic!("routed: {:?}", carried.arrived);
     };
-    let stream = &work.message.sections()[0].stream;
+    let stream = &message.sections()[0].stream();
     assert_eq!(stream.length(), LENGTH);
     let mut read = stream.reader().expect("read back a chunk at a time");
     let mut piece = vec![0u8; 1 << 20];

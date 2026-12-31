@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use action::{Act, MESSAGE};
-use journey::{XmipJourney, XmipJourneyMessageRef};
+use journey::{XmipJourneyMessageRef, XmipJourneyStanding};
 use persist::storage::{AuditEntry, DeadEntry, Replay, Replayed, dead_message_queue};
 use route::Promoted;
 use xaudit::audit_record::AuditRecord;
@@ -32,6 +32,7 @@ use xcore::{
 
 use super::Pickup;
 use crate::dead_message;
+use crate::ledger::Opening;
 
 /// The most of its Dead Message Queue a node publishes: the oldest.
 pub const PUBLISHED: u32 = 100;
@@ -116,8 +117,9 @@ impl Pickup {
             message_id: id,
             stream_id: entry.stream,
         };
-        let opened = crate::ledger::opened(&routing, self, held, &ids);
-        let journeys: Vec<XmipJourney> = opened.iter().map(|o| o.journey.clone()).collect();
+        let opening = crate::ledger::opened(&routing, self, held, &ids);
+        let opened: Vec<_> = opening.into_iter().map(Opening::opened).collect();
+        let journeys: Vec<XmipJourneyStanding> = opened.iter().map(|o| o.journey.clone()).collect();
         if journeys.is_empty() {
             let why: Vec<String> = routing
                 .declines()
@@ -158,7 +160,10 @@ impl Pickup {
         let replay = Replay {
             queue,
             message: id,
-            journeys: journeys.iter().map(crate::ledger::journey_record).collect(),
+            journeys: journeys
+                .iter()
+                .map(|one| crate::ledger::journey_record(one))
+                .collect(),
             held: holding.holds().to_vec(),
             audit,
         };
@@ -184,7 +189,7 @@ impl Pickup {
     fn replayed_record(
         &self,
         id: XmipMessageId,
-        journeys: &[XmipJourney],
+        journeys: &[XmipJourneyStanding],
         who: &str,
         ids: &dyn IdGenerator,
     ) -> AuditEntry {
@@ -213,7 +218,11 @@ impl Pickup {
         crate::ledger::audit_entry(record)
     }
 
-    fn replay_versions(&self, journeys: &[XmipJourney], properties: &mut BTreeMap<String, String>) {
+    fn replay_versions(
+        &self,
+        journeys: &[XmipJourneyStanding],
+        properties: &mut BTreeMap<String, String>,
+    ) {
         let mut names = String::new();
         let mut versions = String::new();
         for (index, journey) in journeys.iter().enumerate() {
@@ -221,11 +230,10 @@ impl Pickup {
                 names.push(',');
                 versions.push(',');
             }
-            if let Some(cause) = journey.cause() {
-                names.push_str(&cause.subscription_id);
-                if let Some(version) = self.subscription_version(&cause.subscription_id) {
-                    versions.push_str(version);
-                }
+            let subscription = &journey.cause().subscription_id;
+            names.push_str(subscription);
+            if let Some(version) = self.subscription_version(subscription) {
+                versions.push_str(version);
             }
         }
         properties.insert("subscriptions".into(), names);

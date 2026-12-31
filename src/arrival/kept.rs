@@ -14,8 +14,8 @@ use crate::message_path::Runtime;
 use crate::outcome::{Arrived, Refused};
 use crate::receiving::ReceiveGate;
 
-/// A Stream as it was kept, with how it begins, its length and its digest.
-type Kept = ((stream::XmipStream, Head), u64, [u8; 32]);
+/// What was kept, and under which identifier, with how it begins, its length and its digest.
+type Kept = ((crate::split::Part, Head), u64, [u8; 32]);
 
 /// `body` written into the Ledger as the Stream `id`, in chunks, as the far
 /// end streams it, held whole by a step that must only up to the Location's
@@ -61,9 +61,9 @@ pub(super) fn keep(
         }));
     }
     let stream = ledgered
-        .stream(runtime.storage, None)
+        .base(runtime.storage, None)
         .whole_within(gate.ceiling.bytes());
-    Ok(((stream, body.head), length, digest))
+    Ok((((id, stream), body.head), length, digest))
 }
 
 /// The cycle failed, not refused, where the last read of the Stream whole
@@ -72,7 +72,7 @@ pub(super) fn keep(
 /// step that must hold it whole met it above the Location's ceiling, before
 /// its sender is told: it was never read whole (`crate::budget::Ceiling`;
 /// open problems 38 and 50).
-pub(super) fn unreadable(gate: &ReceiveGate, kept: &stream::XmipStream) -> Option<Arrived> {
+pub(super) fn unreadable(gate: &ReceiveGate, kept: &stream::BaseStream) -> Option<Arrived> {
     let why = kept.unread()?;
     Some(match gate.ceiling.admits(kept.length()) {
         Err(over) if why.is_too_large() => Arrived::Refused {

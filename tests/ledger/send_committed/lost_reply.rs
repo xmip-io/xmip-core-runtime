@@ -137,13 +137,13 @@ fn verify(failover: bool, irreversible: bool) {
             if irreversible {
                 assert_eq!(*calls.locked(), [id.to_string()]);
                 let held = journey(storage.as_ref(), id);
-                assert_eq!(held.state, XmipJourneyState::Failed);
-                assert_unconfirmed(&held);
+                assert_eq!(held.state(), XmipJourneyState::Failed);
+                assert_unconfirmed(&super::super::sending::entries(storage.as_ref(), id));
                 return;
             }
             assert_eq!(*calls.locked(), [id.to_string(), id.to_string()]);
             if !failover {
-                assert_unconfirmed(&journey(storage.as_ref(), id));
+                assert_unconfirmed(&super::super::sending::entries(storage.as_ref(), id));
             }
             let location = if failover { "Second" } else { "Out" };
             assert_eq!(
@@ -151,7 +151,7 @@ fn verify(failover: bool, irreversible: bool) {
                 [("Out".to_string(), location.to_string())]
             );
             assert_eq!(
-                journey(storage.as_ref(), id).state,
+                journey(storage.as_ref(), id).state(),
                 XmipJourneyState::Completed
             );
             assert_eq!(waiting(runtime), [] as [xcore::XmipJourneyId; 0]);
@@ -164,13 +164,12 @@ fn verify(failover: bool, irreversible: bool) {
     assert_eq!(process_orders(&place), [b"order 1".to_vec()]);
 }
 
-fn assert_unconfirmed(item: &journey::XmipJourney) {
+fn assert_unconfirmed(entries: &[journey::XmipJourneyEntry]) {
     assert!(
-        item.entries()
+        entries
             .iter()
             .any(|e| e.outcome.contains("Delivery unconfirmed")),
-        "{:?}",
-        item.entries()
+        "{entries:?}"
     );
 }
 
@@ -233,14 +232,14 @@ fn http_delivery(timeout: bool) {
                     } else if timeout {
                         // Hold the connection open until the configured retry is queued.
                         told.wait_for(id, "waiting");
-                        assert_unconfirmed(&journey(storage.as_ref(), id));
+                        assert_unconfirmed(&super::super::sending::entries(storage.as_ref(), id));
                     } else {
                         // A clean EOF before any HTTP response currently fails the Journey.
                         drop(socket);
                         told.wait_for(id, "failed");
                         let failed = journey(storage.as_ref(), id);
-                        assert_eq!(failed.state, XmipJourneyState::Failed);
-                        assert_unconfirmed(&failed);
+                        assert_eq!(failed.state(), XmipJourneyState::Failed);
+                        assert_unconfirmed(&super::super::sending::entries(storage.as_ref(), id));
                         runtime
                             .send
                             .act(&id.to_string(), action::Act::Resume, "operator")
@@ -251,7 +250,7 @@ fn http_delivery(timeout: bool) {
                 id
             });
             assert_eq!(
-                journey(storage.as_ref(), id).state,
+                journey(storage.as_ref(), id).state(),
                 XmipJourneyState::Completed
             );
             assert_eq!(waiting(runtime), [] as [xcore::XmipJourneyId; 0]);

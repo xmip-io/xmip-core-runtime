@@ -2,8 +2,8 @@
 //! The next pass holds one child and one route plan, and writes them together.
 //! A failed pass has no completion decision. Its private rows expire.
 use super::{
-    Arrived, IdentityFacts, ReceiveGate, Record, Records, Refused, Runtime, SectionId, Staged,
-    XmipMessage, XmipMessageSection, XmipStreamChunk, XmipStreamId, split, visit,
+    Arrived, IdentityFacts, ReceiveGate, Record, Records, Refused, Runtime, Staged, XmipMessage,
+    XmipStreamChunk, XmipStreamId, split, visit,
 };
 use crate::message_path::{plan, publisher};
 use crate::pickup::{Pickup, Totals};
@@ -68,18 +68,10 @@ pub(crate) fn through(
                 return Ok(());
             }
         };
-        let section = XmipMessageSection {
-            section_id: SectionId::new(runtime.ids.next_u128()),
-            name: None,
-            stream: stream::XmipStream::new(
-                XmipStreamId::new(runtime.ids.next_u128()),
-                bytes,
-                None,
-            ),
-            contract: None,
-        };
+        let id = XmipStreamId::new(runtime.ids.next_u128());
+        let one = (id, stream::BaseStream::new(bytes, None));
         let position = i64::try_from(at).map_err(|_size| "too many children")?;
-        let child = split::part(parent, section, runtime.ids, position, count);
+        let child = split::part(parent, one, runtime.ids, position, count);
         let done = match gate.contracts.process(runtime, child, None, gate.ceiling) {
             Ok(done) => done,
             Err(reason) => {
@@ -99,8 +91,10 @@ pub(crate) fn through(
             return Ok(());
         }
         let arrived = super::super::routed(runtime, gate, done, 0, facts.clone());
-        let work = match &arrived {
-            Arrived::Routed { work, routing, .. } => {
+        let message = match &arrived {
+            Arrived::Routed {
+                message, routing, ..
+            } => {
                 summary.routed += 1;
                 for hit in &routing.matches {
                     *summary
@@ -108,15 +102,15 @@ pub(crate) fn through(
                         .entry(hit.subscription_id.clone())
                         .or_default() += 1;
                 }
-                work
+                message
             }
-            Arrived::Unroutable { work, .. } => work,
+            Arrived::Unroutable { message, .. } => message,
             _ => {
                 refused = Some(arrived);
                 return Err("child routing failed".into());
             }
         };
-        let payload = &work.message.sections()[0].stream;
+        let payload = &message.sections()[0].stream();
         let chunk = XmipStreamChunk {
             stream: payload.id(),
             index: 0,

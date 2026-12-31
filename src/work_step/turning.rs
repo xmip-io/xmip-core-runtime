@@ -135,7 +135,7 @@ fn claimed(
     }
     // A Message bound for a Work Process holds one place at it: the Work
     // Process's own sequence, where it names a set.
-    if let Some(sequenced) = work.journey.sequences.first() {
+    if let Some(sequenced) = work.journey.sequences().first() {
         match waits_on(runtime.storage.as_ref(), sequenced.queue, id.value()) {
             Ok(None) => {}
             Ok(Some(ahead)) => {
@@ -159,10 +159,10 @@ fn claimed(
         why: "no step of its Instance waits for it",
         history: history::History::default(),
     };
-    // Only the accepted write below consumes the pending marker. A
-    // release, conflict or panic leaves it on the stored Journey.
+    // Only the accepted write below says the Message was taken up. After a
+    // release, conflict or panic its Journey still says who published it.
     let bytes = work.message.length();
-    let publisher = work.journey.pending_publisher.take();
+    let publisher = work.journey.pending_publisher().map(str::to_string);
     match taking.take(work) {
         Ok(Some(Prepared {
             mut turn,
@@ -216,7 +216,7 @@ fn claimed(
             }
         }
         Err((work, why)) => {
-            let outcome = taking.fail(work, &why);
+            let outcome = taking.fail(&work, &why);
             if matches!(outcome, Turned::Failed(_)) {
                 runtime.send.handovers.accept(publisher, bytes);
             }
@@ -299,7 +299,7 @@ impl Taking<'_> {
             self.history.push((Handling::Resumed, message));
         }
         self.made.remember(work.message.clone());
-        let event = if work.journey.state == XmipJourneyState::Waiting {
+        let event = if work.journey.state() == XmipJourneyState::Waiting {
             self.history.push((Handling::Due, message));
             Event::Due
         } else {

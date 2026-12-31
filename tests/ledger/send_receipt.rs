@@ -13,7 +13,7 @@ use xmip_core_runtime::message_path::carry;
 
 use super::receive_cycle::{node, on_node, on_runtime};
 use super::sending::{
-    dispatching, interleaving, journey, onward, order, out, sender, taking, took, waiting,
+    dispatching, entries, interleaving, journey, onward, order, out, sender, taking, took, waiting,
 };
 
 /// Sent, and Storage answers its hand-on only the third time it is asked,
@@ -35,8 +35,8 @@ fn a_hand_on_no_storage_node_answers_is_asked_again_under_its_claim() {
                 told.wait_for(id, "completed");
                 id
             });
-            let sent = journey(storage.as_ref(), id);
-            let sends = sent.entries().iter().filter(|e| e.action == "send");
+            let sends = entries(storage.as_ref(), id);
+            let sends = sends.iter().filter(|e| e.action == "send");
             assert_eq!(sends.count(), 1, "one pass");
             assert_eq!(failing.asked_times(Operation::HandOn), 3);
             assert_eq!(took(&taken), ["order 1"]);
@@ -88,11 +88,12 @@ fn retry_only_completion_after_the_destination_confirms() {
                 failing.heal();
                 told.wait_for(id, "completed");
                 let sent = journey(storage.as_ref(), id);
-                assert_eq!(sent.state, XmipJourneyState::Completed);
-                let sends = sent.entries().iter().filter(|e| e.action == "send");
+                assert_eq!(sent.state(), XmipJourneyState::Completed);
+                let sends = entries(storage.as_ref(), id);
+                let sends = sends.iter().filter(|e| e.action == "send");
                 assert_eq!(sends.count(), 1, "the pass written, alone");
                 assert_eq!(took(&taken), ["order 1"]);
-                assert_eq!(sent.attempts.tries, 1);
+                assert_eq!(sent.attempts().tries, 1);
                 let figures = &runtime.send.figures()["Out"];
                 assert_eq!((figures.sent, figures.sent_streams), (1, 1));
                 assert_eq!(waiting(runtime), [] as [XmipJourneyId; 0]);

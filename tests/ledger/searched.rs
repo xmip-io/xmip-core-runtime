@@ -35,10 +35,10 @@ fn a_published_message_is_found_by_its_send_port_and_by_when() {
             ReceivedStream::new(order, "tcp://127.0.0.1:1"),
         )
     });
-    let Arrived::Routed { work, .. } = &carried.arrived else {
+    let Arrived::Routed { message, .. } = &carried.arrived else {
         panic!("routed: {:?}", carried.arrived);
     };
-    let message = work.message.message_id().value();
+    let message = message.message_id().value();
     let journey = carried.journeys[0].journey_id().value();
 
     let bound = Ask::MessagesAtSendPort {

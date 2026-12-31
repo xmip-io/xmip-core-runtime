@@ -6,20 +6,20 @@ mod through;
 use allowance::Allowance;
 use context::IdentityFacts;
 use framing::{Framing, read, visit};
-use message::{XmipMessage, XmipMessageSection};
+use message::XmipMessage;
 use persist::storage::{XmipStorage, XmipStreamChunk};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 pub(super) use through::{streamed, through};
-use xcore::{Outcomes, SectionId, XmipMessageId, XmipStreamId};
+use xcore::{Outcomes, XmipMessageId, XmipStreamId};
 
 use crate::ledger::{Chunks, Kept};
 use crate::message_path::Runtime;
 use crate::outcome::{Arrived, Refused};
 use crate::receiving::{Debatching, ReceiveGate};
-use crate::split::{self, Record, Records, Split};
+use crate::split::{self, Part, Record, Records, Split};
 
 /// Temporary ownership ends in the same writer stage that publishes the batch.
 pub struct Staged {
@@ -27,7 +27,7 @@ pub struct Staged {
     storage: Arc<dyn XmipStorage>,
     pub(crate) summary: Option<through::Summary>,
     streams: Vec<Kept>,
-    memory: Option<Vec<stream::XmipStream>>,
+    memory: Option<Vec<Part>>,
     finished: AtomicBool,
     allowance: Allowance,
     started: Instant,
@@ -86,8 +86,8 @@ impl Staged {
     ) -> Result<(), String> {
         if let Some(memory) = &mut self.memory {
             records.reserve(memory.len());
-            for stream in std::mem::take(memory) {
-                records.push(inline_chunk(&stream)?);
+            for part in std::mem::take(memory) {
+                records.push(inline_chunk(&part)?);
             }
         }
         Ok(())
@@ -109,7 +109,7 @@ impl Staged {
                 bytes
                     .len()
                     .saturating_mul(2)
-                    .saturating_add(size_of::<stream::XmipStream>()),
+                    .saturating_add(size_of::<Part>()),
             )?;
         }
         self.streams.push(Kept {
@@ -118,7 +118,7 @@ impl Staged {
             chunks: 1,
         });
         if let Some(memory) = &mut self.memory {
-            memory.push(stream::XmipStream::new(stream, bytes, None));
+            memory.push((stream, stream::BaseStream::new(bytes, None)));
             return Ok(());
         }
         self.storage
@@ -154,11 +154,11 @@ impl Staged {
     }
 }
 
-fn inline_chunk(stream: &stream::XmipStream) -> Result<XmipStreamChunk, String> {
+fn inline_chunk((id, base): &Part) -> Result<XmipStreamChunk, String> {
     Ok(XmipStreamChunk {
-        stream: stream.id(),
+        stream: *id,
         index: 0,
-        bytes: stream.load().map_err(|why| why.to_string())?.to_vec(),
+        bytes: base.load().map_err(|why| why.to_string())?.to_vec(),
     })
 }
 
@@ -223,16 +223,11 @@ impl Staged {
                 );
                 continue;
             }
-            let section = XmipMessageSection {
-                section_id: SectionId::new(runtime.ids.next_u128()),
-                name: None,
-                stream: self.memory.as_ref().map_or_else(
-                    || kept.stream(runtime.storage, None),
-                    |memory| memory[slot].clone(),
-                ),
-                contract: None,
-            };
-            let child = split::part(parent, section, runtime.ids, position, count);
+            let one = self.memory.as_ref().map_or_else(
+                || (kept.stream, kept.base(runtime.storage, None)),
+                |memory| memory[slot].clone(),
+            );
+            let child = split::part(parent, one, runtime.ids, position, count);
             let Some(gate) = gate else {
                 accept(child, self)?;
                 continue;
@@ -253,7 +248,7 @@ impl Staged {
             if !outcomes.is_empty() {
                 continue;
             }
-            let payload = &done.sections()[0].stream;
+            let payload = &done.sections()[0].stream();
 
             if payload.id() != kept.stream {
                 self.save(
@@ -353,13 +348,13 @@ pub(super) fn receive(
                 let mut child = super::routed(runtime, gate, message, 0, facts.clone());
                 match &mut child {
                     Arrived::Routed {
-                        work,
+                        message,
                         routing,
                         promoted,
                         ..
                     }
                     | Arrived::Unroutable {
-                        work,
+                        message,
                         routing,
                         promoted,
                         ..
@@ -373,8 +368,8 @@ pub(super) fn receive(
                         if let Err(reason) = stage.charge(bytes.saturating_add(values)) {
                             return Arrived::Failed { reason };
                         }
-                        match fresh(runtime, &work.message, &stage) {
-                            Ok(light) => work.message = light,
+                        match fresh(runtime, message, &stage) {
+                            Ok(light) => *message = light,
                             Err(reason) => return Arrived::Failed { reason },
                         }
                     }

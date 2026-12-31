@@ -10,7 +10,7 @@
 
 use std::fmt::Display;
 
-use journey::{XmipJourney, XmipJourneyState};
+use journey::{XmipJourneyStanding, XmipJourneyState};
 use message::XmipMessage;
 use persist::storage::AuditEntry;
 use xaudit::audit_record::{AuditRecord, Properties};
@@ -25,12 +25,12 @@ use crate::message_path::Runtime;
 /// entry's; none for a Journey with no entry, which no pass leaves.
 pub(crate) fn delivered(
     runtime: &Runtime<'_>,
-    journey: &XmipJourney,
+    journey: &XmipJourneyStanding,
     (message, port): (&XmipMessage, &str),
     location: Option<&str>,
 ) -> Option<AuditEntry> {
-    let entry = journey.entries().last()?;
-    let (phase, severity) = match journey.state {
+    let entry = journey.last()?;
+    let (phase, severity) = match entry.state {
         XmipJourneyState::Completed => (ExecutionPhase::Finished, Severity::Information),
         XmipJourneyState::Recovering => (ExecutionPhase::Execute, Severity::Warning),
         _ => (ExecutionPhase::Failure, Severity::Error),
@@ -64,19 +64,19 @@ pub(crate) fn delivered(
 /// What the record says beside its own fields, in their names' order, each
 /// written where the record is (`Properties`).
 struct Said<'a> {
-    journey: &'a XmipJourney,
+    journey: &'a XmipJourneyStanding,
     message: &'a XmipMessage,
     location: &'a str,
 }
 
 impl Properties for Said<'_> {
     fn each(&self, said: &mut dyn FnMut(&str, &dyn Display)) {
-        said("attempts", &self.journey.attempts.tries);
+        said("attempts", &self.journey.attempts().tries);
         said("length", &self.message.length());
         said("send_location", &self.location);
-        said("state", &self.journey.state.word());
+        said("state", &self.journey.state().word());
         if let Some(section) = self.message.sections().first() {
-            said("stream", &section.stream.id());
+            said("stream", &section.stream().id());
         }
     }
 }

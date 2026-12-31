@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::Duration;
 
 use debugger::{Change, Read, Standing, Watch, XmipPausedJourney};
-use journey::XmipJourney;
+use journey::XmipJourneyStanding;
 use persist::storage::{Position, Waiter, Watched, XmipStorage, named};
 use route::{Gathering, Promoted};
 use xaudit::program_audit::ProgramAudit;
@@ -268,7 +268,7 @@ impl Reaching {
     /// it. One Xmip Storage did not answer for passes, and is audited.
     pub(crate) fn paused(
         &self,
-        (name, journey): (&str, &XmipJourney),
+        (name, journey): (&str, &XmipJourneyStanding),
         promoted: &Promoted,
         kept: &[u8],
     ) -> Option<PausedHere> {
@@ -278,15 +278,14 @@ impl Reaching {
             journey: id,
             from: [
                 journey.previous_journey_id().map(XmipJourneyId::value),
-                journey.received().map(|received| received.origin),
+                journey.received.as_ref().map(|received| received.origin),
             ],
         };
-        let message = journey.messages().last();
         for breakpoint in self.watch.reached(at, promoted) {
             let paused = XmipPausedJourney {
                 journey: id,
                 breakpoint,
-                message: message.map_or(0, |held| held.message_id.value()),
+                message: journey.message().message_id.value(),
                 node: self.debugging.node.clone(),
                 subscription: name.to_string(),
                 kept: kept.to_vec(),

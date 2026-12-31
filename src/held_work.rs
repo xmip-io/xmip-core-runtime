@@ -22,7 +22,7 @@
 //! queue, to be read again from its place, so nothing is passed over that
 //! was not read.
 
-use journey::XmipJourney;
+use journey::XmipJourneyStanding;
 use persist::storage::{Claim, HandOn, Hold};
 use xcore::told::told;
 
@@ -82,7 +82,7 @@ pub fn pick_up(runtime: &Runtime<'_>, pickup: &Pickup, released: &Released) -> R
             "a held Message's claim given back as it was not picked up",
         )
     };
-    let (work, facts) = match read(runtime, id, body) {
+    let (mut work, facts) = match read(runtime, id, body) {
         Ok(send_step::Found::Waiting(found)) => *found,
         Ok(send_step::Found::Failed(_) | send_step::Found::Finished) => {
             given_back();
@@ -126,7 +126,12 @@ pub fn pick_up(runtime: &Runtime<'_>, pickup: &Pickup, released: &Released) -> R
         journey: id,
         body: body.clone(),
     };
-    let mut moved = moved_on(claim.clone(), &work.journey, onward);
+    let mut moved = moved_on(
+        runtime,
+        claim.clone(),
+        (&mut work.journey, "pick_up"),
+        onward,
+    );
     moved.leaves = vec![released.held.hold.queue];
     moved.kept_for_nanos = sent_here.then(|| xcore::clock::nanos_u64(step.lease()));
     let not_moved = |why: String| {
@@ -153,7 +158,7 @@ pub fn pick_up(runtime: &Runtime<'_>, pickup: &Pickup, released: &Released) -> R
     pickup.moved(released, Some(work.payload_bytes()));
     if sent_here {
         step.hand(Departure {
-            progress: Progress::of(work.journey.attempts),
+            progress: Progress::of(work.journey.attempts()),
             work,
             facts,
             to,
@@ -174,13 +179,22 @@ pub fn pick_up(runtime: &Runtime<'_>, pickup: &Pickup, released: &Released) -> R
 }
 
 /// The hand-on that moves the Message of `journey` under `claim` to the end
-/// of `onward`'s queue as it is, its claim released with it: a held Message
-/// picked up, and a paused one resumed (`crate::debugging`). The queues it
-/// leaves are its caller's to say.
-pub(crate) fn moved_on(claim: Claim, journey: &XmipJourney, onward: Hold) -> HandOn {
+/// of `onward`'s queue, its claim released with it, `action` its Journey's
+/// next entry: a held Message picked up, and a paused one resumed
+/// (`crate::debugging`). The queues it leaves are its caller's to say.
+pub(crate) fn moved_on(
+    runtime: &Runtime<'_>,
+    claim: Claim,
+    (journey, action): (&mut XmipJourneyStanding, &str),
+    onward: Hold,
+) -> HandOn {
+    let execution = xcore::ExecutionId::new(runtime.ids.next_u128());
+    let step = journey.step(execution, action, runtime.clock.unix_timestamp_nanos());
+    let (moved, result) = crate::ledger::entered(journey, step);
+    *journey = moved;
     HandOn {
         claim,
-        result: crate::ledger::journey_record(journey),
+        result,
         messages: Vec::new(),
         next: Vec::new(),
         leaves: Vec::new(),

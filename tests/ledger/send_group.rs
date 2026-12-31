@@ -84,11 +84,11 @@ fn a_send_port_group_opens_one_journey_per_port_each_sent_alone() {
                 told.wait_for(to_archive, "failed");
             });
             assert_eq!(
-                journey(storage.as_ref(), to_out).state,
+                journey(storage.as_ref(), to_out).state(),
                 XmipJourneyState::Completed
             );
             let failed = journey(storage.as_ref(), to_archive);
-            assert_eq!(failed.state, XmipJourneyState::Failed, "alone");
+            assert_eq!(failed.state(), XmipJourneyState::Failed, "alone");
             assert_eq!(took(&out_took), ["order 1"]);
             assert_eq!(took(&archive_took), [] as [String; 0]);
             let figures = runtime.send.figures();

@@ -39,7 +39,7 @@ fn panicking_calls() -> Running {
 
 /// Whether the Journey `id` is as the Ledger keeps it `state` now.
 fn is(storage: &dyn XmipStorage, id: xcore::XmipJourneyId, state: XmipJourneyState) -> bool {
-    journey(storage, id).state == state
+    journey(storage, id).state() == state
 }
 
 #[test]

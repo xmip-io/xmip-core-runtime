@@ -56,7 +56,7 @@ fn sent(far: FarEnd, port: configure::DesignedSendPort, ended: &'static str) -> 
                 let id = carry(runtime, pickup, gate, order(1)).journeys[0].journey_id();
                 told.wait_for(id, ended);
                 let after = journey(storage.as_ref(), id);
-                expected = Some((id.value(), after.messages()[0].message_id.value()));
+                expected = Some((id.value(), after.message().message_id.value()));
             });
         },
     );

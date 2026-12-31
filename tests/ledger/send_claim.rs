@@ -95,7 +95,7 @@ fn taken_over(clock: &Pinned, storage: &dyn XmipStorage, id: XmipJourneyId) {
 /// The Send Port and the Send Location the Message of the Journey `id` was
 /// sent through, as its hops keep them.
 pub(super) fn sent_through(storage: &dyn XmipStorage, id: XmipJourneyId) -> Vec<(String, String)> {
-    let message = journey(storage, id).messages()[0].message_id.value();
+    let message = journey(storage, id).message().message_id.value();
     let query = Query {
         ask: Ask::HopsOf { message },
         most: 8,
@@ -227,7 +227,7 @@ fn a_send_whose_claim_is_found_another_s_tries_no_further_location_and_writes_no
                     || reached.load(Ordering::SeqCst),
                     "the first Location reached",
                 );
-                let before = storage.read_journey(id).expect("read");
+                let before = storage.read_journey_standing(id).expect("read");
                 taken_over(&clock, storage.as_ref(), id);
                 until(|| runtime.send.is_lost(id), "the loss found by a renewal");
                 assert!(!runtime.send.holds(id), "no longer this node's to send");
@@ -236,7 +236,7 @@ fn a_send_whose_claim_is_found_another_s_tries_no_further_location_and_writes_no
                 (id, before)
             });
             assert_eq!(
-                storage.read_journey(id).expect("read"),
+                storage.read_journey_standing(id).expect("read"),
                 before,
                 "nothing written over the other holder's"
             );
@@ -284,7 +284,7 @@ fn a_renewal_storage_does_not_answer_is_shown_and_stops_attempts_after_a_lease()
                 id
             });
             assert_eq!(
-                journey(storage.as_ref(), id).state,
+                journey(storage.as_ref(), id).state(),
                 XmipJourneyState::Completed
             );
             assert_eq!(

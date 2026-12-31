@@ -126,7 +126,7 @@ fn owned(
 ) -> Departure {
     let (work, facts, (claim, durable), asked) = one;
     let departure = Departure {
-        progress: Progress::of(work.journey.attempts),
+        progress: Progress::of(work.journey.attempts()),
         work,
         facts,
         to: to.clone(),

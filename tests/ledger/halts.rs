@@ -10,7 +10,8 @@ use persist::PersistError;
 use persist::storage::{
     AuditEntry, Claim, DeadEntry, DeadQueue, DuePart, DueQueue, Durable, FailedQueue, HandOn, Head,
     HeldQueue, KeptAudit, Moved, Position, Publication, Query, Replay, Replayed, Waiter,
-    XmipJourneyRecord, XmipMessageRecord, XmipStorage, XmipStreamChunk, XmipStreamRecord,
+    XmipJourneyEntryRecord, XmipJourneyRecord, XmipKeptJourney, XmipMessageRecord, XmipStorage,
+    XmipStreamChunk, XmipStreamRecord,
 };
 use xcore::{AuditId, XmipJourneyId, XmipMessageId, XmipStreamId};
 
@@ -221,6 +222,21 @@ impl XmipStorage for Halts {
 
     fn write_journey(&self, journey: &XmipJourneyRecord) -> Result<(), PersistError> {
         self.0.write_journey(journey)
+    }
+
+    fn read_journey_standing(
+        &self,
+        journey: XmipJourneyId,
+    ) -> Result<Option<XmipKeptJourney>, PersistError> {
+        self.0.read_journey_standing(journey)
+    }
+
+    fn read_journey_entry(
+        &self,
+        journey: XmipJourneyId,
+        number: u32,
+    ) -> Result<Option<XmipJourneyEntryRecord>, PersistError> {
+        self.0.read_journey_entry(journey, number)
     }
 
     fn read_journey(

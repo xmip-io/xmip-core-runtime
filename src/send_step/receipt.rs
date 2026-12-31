@@ -7,7 +7,7 @@ mod journal;
 use std::collections::BTreeMap;
 use std::ops::Bound::{Excluded, Unbounded};
 
-use journey::XmipJourney;
+use journey::XmipJourneyStanding;
 use xcore::{ExecutionId, XmipJourneyId, XmipMessageId};
 
 use super::{Departure, SendStep};
@@ -31,8 +31,8 @@ impl Version {
     }
 }
 
-fn last(journey: &XmipJourney) -> Option<ExecutionId> {
-    journey.entries().last().map(|entry| entry.execution_id)
+fn last(journey: &XmipJourneyStanding) -> Option<ExecutionId> {
+    journey.last().map(|entry| entry.execution_id)
 }
 
 struct Receipt {
@@ -123,11 +123,11 @@ impl SendStep {
         let Some((id, version)) = next else {
             return;
         };
-        let Ok(record) = self.storage.read_journey(id) else {
+        let Ok(record) = self.storage.read_journey_standing(id) else {
             return;
         };
         if let Some(record) = record {
-            let Ok(journey) = XmipJourney::from_record(&record.body) else {
+            let Ok(journey) = crate::ledger::standing(&record) else {
                 return;
             };
             if last(&journey) == version.last {

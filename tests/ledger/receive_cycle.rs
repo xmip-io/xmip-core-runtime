@@ -269,7 +269,7 @@ pub(crate) fn receive_until_killed(storage: &Arc<dyn XmipStorage>) {
                 "{:?}",
                 carried.arrived
             );
-            let Arrived::Routed { work, .. } = &carried.arrived else {
+            let Arrived::Routed { message, .. } = &carried.arrived else {
                 panic!("routed: {:?}", carried.arrived);
             };
             let journeys: Vec<String> = carried
@@ -279,7 +279,7 @@ pub(crate) fn receive_until_killed(storage: &Arc<dyn XmipStorage>) {
                 .collect();
             say(&format!(
                 "received {number} {} {}",
-                work.message.message_id().value(),
+                message.message_id().value(),
                 journeys.join(",")
             ));
         }

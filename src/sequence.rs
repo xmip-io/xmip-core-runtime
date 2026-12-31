@@ -52,20 +52,20 @@ pub use head::{
     HeadRead, Stands, behind, heads, held_by, may_go, read_head, stands, stream_heads, waits_on,
 };
 pub use heads::{Heads, Met, Positions, TakenUp};
-use journey::{Received, Sequenced, XmipJourney};
+use journey::{Received, Sequenced};
 pub use kept::{Kept, streamed};
 pub use late::{Placing, heading, take_late, waits_for_places};
 pub use let_go::{let_go, lets_go};
 pub use queued::Queued;
 
-use crate::ledger::Opened;
+use crate::ledger::Opening;
 use message::XmipMessage;
 use persist::storage::{Hold, named};
 use route::Promoted;
 use xcore::XmipJourneyId;
 
 use crate::sending::{Destination, Sends};
-use crate::work_step::{KeyWord, ResolvedSet};
+use crate::work_step::{KeyWord, Keyed, ResolvedSet};
 use route::Subscriber;
 
 /// What kind of point a sequence is at.
@@ -136,7 +136,8 @@ impl Point {
     }
 
     /// The place `member` — an origin, or a Message by its Journey — takes
-    /// in its key's sequence, `journey` and `promoted` read for the key.
+    /// in its key's sequence, `read`, the Journey's or its Stream's, and
+    /// `promoted` read for the key.
     ///
     /// # Errors
     /// A key part it lacks, in words.
@@ -144,9 +145,9 @@ impl Point {
         &self,
         cluster: &str,
         member: u128,
-        (journey, promoted): (&XmipJourney, &Promoted),
+        (read, promoted): (Keyed<'_>, &Promoted),
     ) -> Result<Hold, String> {
-        let key = self.set.text(journey, promoted, self.at(journey))?;
+        let key = self.set.text(read, promoted, self.at(read))?;
         let (queue, text) = self.queue(cluster, &key);
         Ok(Hold {
             queue,
@@ -155,11 +156,11 @@ impl Point {
         })
     }
 
-    /// The Work Process the key of `journey` reads at this point.
-    fn at<'a>(&'a self, journey: &'a XmipJourney) -> &'a str {
+    /// The Work Process the key of `read` reads at this point.
+    fn at<'a>(&'a self, read: Keyed<'a>) -> &'a str {
         match self.kind {
             PointKind::WorkProcess => &self.name,
-            _ => journey.current_work_process.as_deref().unwrap_or_default(),
+            _ => read.work_process().unwrap_or_default(),
         }
     }
 }
@@ -181,26 +182,24 @@ pub fn received(
         location: location.to_string(),
         port: port.to_string(),
         origin,
-        sequences: Vec::with_capacity(points.len()),
+        sequences: Vec::new(),
         skips: points
             .iter()
             .any(|point| point.on_failure == OnFailure::Skip),
     };
-    let probe = XmipJourney::new(XmipJourneyId::new(0)).received_as(received.clone());
-    let mut places = Vec::with_capacity(points.len());
-    for point in points {
-        let place = point.place(cluster, origin, (&probe, promoted))?;
-        received.sequences.push(place.queue);
-        places.push(place);
-    }
+    let places = points
+        .iter()
+        .map(|point| point.place(cluster, origin, ((&received).into(), promoted)))
+        .collect::<Result<Vec<_>, _>>()?;
+    received.sequences = places.iter().map(|place| place.queue).collect();
     Ok((received, places))
 }
 
-/// The places the Messages of the Journeys `opened` take in the sequences
+/// The places the Messages of the Journeys of `opening` take in the sequences
 /// of the points they are bound for — a Send Port Group's for their
 /// delivery, a Send Port, the Send Locations it may leave by, or a Work
 /// Process, each naming a Correlation — their keys read from `promoted`,
-/// each Journey told its places: taken in the write that opens them, so the
+/// each Journey opened holding them: taken in the write that opens them, so the
 /// order is the Ledger's.
 ///
 /// # Errors
@@ -208,44 +207,60 @@ pub fn received(
 pub fn places(
     cluster: &str,
     sends: &Sends,
-    opened: &mut [Opened],
+    opening: &mut [Opening],
     promoted: &Promoted,
 ) -> Result<Vec<Hold>, String> {
     let mut places = Vec::new();
-    for one in opened {
-        places.extend(group_placed(cluster, sends, &mut one.journey, promoted)?);
-        places.extend(placed(
+    for one in opening {
+        let journey = &mut one.journey;
+        let group = group_placed(
             cluster,
-            &points_of(sends, &one.to),
-            &mut one.journey,
+            sends,
+            journey.group.as_ref(),
+            (&*journey).into(),
             promoted,
-        )?);
+        )?;
+        if let (Some(place), Some(group)) = (&group, &mut journey.group) {
+            group.queue = Some(place.queue);
+        }
+        places.extend(group);
+        let member = journey.journey_id().value();
+        let points = points_of(sends, &one.to);
+        let own = placed(cluster, &points, member, (&*journey).into(), promoted)?;
+        journey.opened_holding = sequenced(&points, &own);
+        places.extend(own);
     }
     Ok(places)
 }
 
-/// The places the Message of `journey` takes in the sequences of `points`,
-/// its key read from `promoted`, the Journey told each.
+/// The places `member`, a Message by its Journey, takes in the sequences of
+/// `points`, its key read from `read` and `promoted`.
 ///
 /// # Errors
 /// A key part its Message lacks, in words.
 pub fn placed(
     cluster: &str,
     points: &[&Point],
-    journey: &mut XmipJourney,
+    member: u128,
+    read: Keyed<'_>,
     promoted: &Promoted,
 ) -> Result<Vec<Hold>, String> {
-    let mut places = Vec::with_capacity(points.len());
-    for point in points {
-        let member = journey.journey_id().value();
-        let place = point.place(cluster, member, (journey, promoted))?;
-        journey.sequences.push(Sequenced {
+    points
+        .iter()
+        .map(|point| point.place(cluster, member, (read, promoted)))
+        .collect()
+}
+
+/// `places`, those taken at `points`, as a Journey says it holds them.
+fn sequenced(points: &[&Point], places: &[Hold]) -> Vec<Sequenced> {
+    points
+        .iter()
+        .zip(places)
+        .map(|(point, place)| Sequenced {
             queue: place.queue,
             skips: point.on_failure == OnFailure::Skip,
-        });
-        places.push(place);
-    }
-    Ok(places)
+        })
+        .collect()
 }
 
 /// The sequences what is bound for `to` passes its point in: its Work

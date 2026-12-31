@@ -1,7 +1,7 @@
 //! An acknowledged Stream goes straight to Send. Kill the process with
 //! its Journey queued or mid-send and reopen its encrypted Ledger elsewhere.
 use configure::{OnFailure, SendPortGroup};
-use journey::{XmipJourney, XmipJourneyState};
+use journey::{XmipJourneyStanding, XmipJourneyState};
 use persist::storage::XmipStorage;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -120,10 +120,8 @@ pub(super) fn publish(storage: &Arc<dyn XmipStorage>, route: Route, mid_send: bo
     );
 }
 
-fn references(item: &XmipJourney) -> String {
-    let [held] = item.messages() else {
-        panic!("one generation")
-    };
+fn references(item: &XmipJourneyStanding) -> String {
+    let held = item.message();
     format!("{} {}", held.message_id, held.stream_id)
 }
 
@@ -196,7 +194,7 @@ pub(super) fn finish(
         |runtime, _, _| {
             if completed {
                 assert_eq!(
-                    journey(storage.as_ref(), first).state,
+                    journey(storage.as_ref(), first).state(),
                     XmipJourneyState::Completed
                 );
                 assert_eq!(waiting_in(runtime, "Out"), [] as [XmipJourneyId; 0]);
@@ -226,12 +224,12 @@ pub(super) fn finish(
             assert_eq!(*bytes.locked(), [b"order 7".to_vec()]);
         }
         let item = journey(reopened.as_ref(), id);
-        assert_eq!(item.state, XmipJourneyState::Completed);
+        assert_eq!(item.state(), XmipJourneyState::Completed);
         assert_eq!(item.send_port.as_deref(), Some(port));
         assert_eq!(references(&item), links);
         assert!(item.previous_journey_id().is_none());
-        assert!(item.current_work_process.is_none());
-        let cause = item.cause().expect("direct subscription");
+        assert!(item.work_process().is_none());
+        let cause = item.cause();
         assert!(cause.work_process.is_none());
         assert_eq!(
             cause.subscription_id,
@@ -242,7 +240,7 @@ pub(super) fn finish(
             }
         );
         if route == Route::Sequenced {
-            let group = item.group.expect("delivery");
+            let group = item.group.as_ref().expect("delivery");
             assert_eq!(group.name, "Both");
             assert_eq!(group.members, [first.value(), members[1].1.value()]);
         }

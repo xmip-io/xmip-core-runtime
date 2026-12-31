@@ -3,8 +3,9 @@ use std::time::Instant;
 
 use persist::fixture::Memory;
 use persist::storage::{
-    AuditEntry, AuditFacts, Embedded, HandOn, Hold, Publication, XmipJourneyFacts,
-    XmipJourneyRecord, XmipMessageFacts, XmipMessageRecord,
+    AuditEntry, AuditFacts, Embedded, HandOn, Hold, Publication, XmipJourneyEntryFacts,
+    XmipJourneyEntryRecord, XmipJourneyFacts, XmipJourneyRecord, XmipMessageFacts,
+    XmipMessageRecord,
 };
 use secret::{Held, KekName};
 use xcore::lock::Locked;
@@ -66,10 +67,11 @@ fn taken_out(storage: &dyn XmipStorage, queue: u128, id: u128) {
     let claim = storage.claim(XmipJourneyId::new(id), &holder, id, Duration::from_secs(30));
     let handed = storage.hand_on(HandOn {
         claim: claim.expect("asked").expect("claimed"),
-        result: XmipJourneyRecord {
+        result: XmipJourneyEntryRecord {
             journey: XmipJourneyId::new(id),
+            number: 1,
             body: Vec::new(),
-            facts: XmipJourneyFacts::default(),
+            facts: XmipJourneyEntryFacts::default(),
         },
         messages: Vec::new(),
         next: Vec::new(),

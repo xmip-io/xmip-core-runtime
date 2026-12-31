@@ -25,9 +25,9 @@ use xcore::lock::Locked;
 
 use xcore::fastest::FastestOfFive;
 
-use crate::generation::ReceivedWork;
 use crate::message_path::Carried;
 use context::IdentityFacts;
+use message::XmipMessage;
 use route::{Promoted, Routing};
 
 mod placed;
@@ -60,7 +60,7 @@ pub enum Arrived {
     /// read it too (`crate::sequence::received`, `crate::ledger::publish`).
     Routed {
         received_bytes: u64,
-        work: ReceivedWork,
+        message: XmipMessage,
         facts: IdentityFacts,
         routing: Routing,
         promoted: Promoted,
@@ -76,7 +76,7 @@ pub enum Arrived {
     /// replayed once a Subscription is added or fixed.
     Unroutable {
         received_bytes: u64,
-        work: ReceivedWork,
+        message: XmipMessage,
         facts: IdentityFacts,
         routing: Routing,
         promoted: Promoted,

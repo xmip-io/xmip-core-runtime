@@ -15,7 +15,7 @@ use std::assert_matches;
 use std::time::Duration;
 
 use action::Act;
-use journey::{XmipJourney, XmipJourneyState};
+use journey::XmipJourneyState;
 use persist::storage::{XmipStorage, named};
 use route::Subscriber;
 use xcore::XmipJourneyId;
@@ -107,10 +107,13 @@ fn a_held_message_picked_up_moves_to_its_send_ports_queue_in_one_write() {
             "and in its Send Port's queue"
         );
         assert_eq!(pickup.standing()[0].held, 0);
-        let record = storage.read_journey(id).expect("read").expect("there");
-        let journey = XmipJourney::from_record(&record.body).expect("a Journey");
-        assert_eq!(journey.state, XmipJourneyState::Active, "still to be sent");
-        let message = journey.messages()[0];
+        let journey = super::sending::journey(storage.as_ref(), id);
+        assert_eq!(
+            journey.state(),
+            XmipJourneyState::Active,
+            "still to be sent"
+        );
+        let message = journey.message();
         let chunk = storage.read_chunk(message.stream_id, 0).expect("read");
         assert_eq!(chunk.expect("its Stream").bytes, b"order 1");
 

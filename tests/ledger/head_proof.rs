@@ -18,7 +18,7 @@ use super::claim_ahead::hooked;
 use super::receive_cycle::{Sender, node, on_working_node};
 use super::sending::{PATIENCE, onward, order, sent_elsewhere};
 
-fn ordered(storage: &Arc<dyn XmipStorage>) -> ([journey::XmipJourney; 2], u128) {
+fn ordered(storage: &Arc<dyn XmipStorage>) -> ([journey::XmipJourneyStanding; 2], u128) {
     let receiving = Sender {
         sends: Sends::default(),
         tuning: Tuning::default(),
@@ -43,7 +43,7 @@ fn ordered(storage: &Arc<dyn XmipStorage>) -> ([journey::XmipJourney; 2], u128) 
 fn checked(fail: bool) {
     let (storage, hooks) = hooked();
     let (journeys, send_queue) = ordered(&storage);
-    let next = journeys[1].received().expect("received");
+    let next = journeys[1].received.as_ref().expect("received");
     let (queue, member) = (next.sequences[0], next.origin);
     let reads = Failing::over(Arc::clone(&storage));
     let holding = Arc::clone(&hooks);
@@ -122,7 +122,7 @@ fn a_failed_head_proof_is_forgotten_and_never_promoted() {
 fn an_observed_wait_is_reused_but_never_authorizes_a_send() {
     let (storage, _) = hooked();
     let (journeys, send_queue) = ordered(&storage);
-    let next = journeys[1].received().expect("received");
+    let next = journeys[1].received.as_ref().expect("received");
     let reads = Failing::over(Arc::clone(&storage));
     let Stands::Behind(position) =
         sequence::stands(reads.as_ref(), next.sequences[0], next.origin).expect("a head read")

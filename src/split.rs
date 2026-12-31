@@ -31,6 +31,7 @@ use codec::encoding::Encoding;
 use context::property::{DEBATCH_COUNT, DEBATCH_MESSAGE, DEBATCH_POSITION};
 use message::{XmipMessage, XmipMessageSection};
 use persist::storage::XmipStorage;
+use stream::{BaseStream, XmipStream};
 use xcore::{IdGenerator, Outcomes, ScalarValue, SectionId, XmipMessageId, XmipStreamId};
 
 /// The stage a debatch reports its failures as.
@@ -88,6 +89,10 @@ pub(crate) fn advance(
     Ok(())
 }
 
+/// One record of a splitting: the identity its Xmip Stream is made with and
+/// what that encapsulates.
+pub type Part = (XmipStreamId, BaseStream);
+
 /// The splitting of one Message's bytes: each record written into the
 /// Ledger as a Stream of its own as `split` completes it while none has
 /// failed, every failure gathered.
@@ -97,7 +102,7 @@ pub struct Splitting<'a> {
     chunk: usize,
     split: &'a mut dyn Split,
     records: Vec<Record>,
-    written: Vec<XmipMessageSection>,
+    written: Vec<Part>,
     failures: Outcomes,
     /// The unit splitting, as a failure names it.
     artifact: Option<String>,
@@ -146,12 +151,12 @@ impl<'a> Splitting<'a> {
         Ok(())
     }
 
-    /// The bytes ended: every record written as its Section, in the order
+    /// The bytes ended: every record written, in the order
     /// found — or, where any failed, every failure.
     ///
     /// # Errors
     /// As [`Splitting::feed`].
-    pub fn end(mut self) -> Result<Result<Vec<XmipMessageSection>, Outcomes>, String> {
+    pub fn end(mut self) -> Result<Result<Vec<Part>, Outcomes>, String> {
         self.split.end(&mut self.records);
         self.write()?;
         if self.failures.is_empty() {
@@ -174,8 +179,8 @@ impl<'a> Splitting<'a> {
             match record {
                 // Once one failed nothing is made, so nothing more is kept.
                 Record::Part(bytes) if self.failures.is_empty() => {
-                    let section = self.section(&bytes)?;
-                    self.written.push(section);
+                    let part = self.part(&bytes)?;
+                    self.written.push(part);
                 }
                 Record::Part(_) => self.failures.succeed(position, None),
                 Record::Refused(reason) => {
@@ -196,16 +201,11 @@ impl<'a> Splitting<'a> {
         Ok(())
     }
 
-    /// `bytes` as a Stream in the Ledger, and the Section over it.
-    fn section(&self, mut bytes: &[u8]) -> Result<XmipMessageSection, String> {
+    /// `bytes` kept in the Ledger.
+    fn part(&self, mut bytes: &[u8]) -> Result<Part, String> {
         let stream = XmipStreamId::new(self.ids.next_u128());
         let kept = write_stream(self.storage.as_ref(), stream, &mut bytes, self.chunk)?;
-        Ok(XmipMessageSection {
-            section_id: SectionId::new(self.ids.next_u128()),
-            name: None,
-            stream: kept.stream(self.storage, None),
-            contract: None,
-        })
+        Ok((stream, kept.base(self.storage, None)))
     }
 }
 
@@ -218,21 +218,23 @@ impl<'a> Splitting<'a> {
 /// The failures: how many records, how many failed, and each.
 pub fn parts(
     from: &XmipMessage,
-    split: Result<Vec<XmipMessageSection>, Outcomes>,
+    split: Result<Vec<Part>, Outcomes>,
     ids: &dyn IdGenerator,
 ) -> Result<Vec<XmipMessage>, Outcomes> {
-    let sections = split?;
-    let count = i64::try_from(sections.len()).unwrap_or(i64::MAX);
-    Ok(sections
+    let split = split?;
+    let count = i64::try_from(split.len()).unwrap_or(i64::MAX);
+    Ok(split
         .into_iter()
         .zip(1_i64..)
-        .map(|(section, position)| part(from, section, ids, position, count))
+        .map(|(one, position)| part(from, one, ids, position, count))
         .collect())
 }
 
+/// The part of `from` at `position` of `count`: a next Message over a next
+/// Stream, which names the one it was split from.
 pub(crate) fn part(
     from: &XmipMessage,
-    mut section: XmipMessageSection,
+    (id, base): Part,
     ids: &dyn IdGenerator,
     position: i64,
     count: i64,
@@ -249,8 +251,11 @@ pub(crate) fn part(
     let text = from
         .sections()
         .iter()
-        .any(|one| one.stream.encoding().is_some());
-    section.stream = section.stream.written_in(text.then_some(Encoding::UTF_8));
+        .any(|one| one.stream().encoding().is_some());
+    let base = base.written_in(text.then_some(Encoding::UTF_8));
+    let whole = from.sections().first().map(|one| one.stream().id());
+    let stream = XmipStream::of(id, whole, base);
+    let section = XmipMessageSection::new(SectionId::new(ids.next_u128()), None, stream, None);
     from.debatched(XmipMessageId::new(ids.next_u128()), vec![section], context)
 }
 
@@ -276,7 +281,7 @@ pub fn whole<'a>(
                 from.message_id()
             )
         };
-        let mut reader = section.stream.utf8_reader().map_err(unread)?;
+        let mut reader = section.stream().utf8_reader().map_err(unread)?;
         loop {
             let read = reader.read(&mut buffer).map_err(unread)?;
             if read == 0 {

@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use context::IdentityFacts;
 use identity::authenticate::mechanism;
-use journey::{XmipJourney, XmipJourneyState};
+use journey::XmipJourneyState;
 use message::XmipMessage;
 use persist::storage::Claimed;
 use xcore::{Mechanism, XmipJourneyId};
@@ -43,7 +43,7 @@ pub enum Found {
 pub fn read(runtime: &Runtime<'_>, journey: XmipJourneyId, body: &[u8]) -> Result<Found, String> {
     let record = runtime
         .storage
-        .read_journey(journey)
+        .read_journey_standing(journey)
         .map_err(|e| e.to_string())?;
     let kept = Claimed {
         journey: record,
@@ -68,26 +68,22 @@ pub(super) fn found(
     steps: &mut Steps,
 ) -> Result<Found, String> {
     let storage = runtime.storage;
-    let Some(record) = kept.journey else {
+    let Some(standing) = kept.journey else {
         return Ok(Found::Unreadable(
             "its Journey is not in the Ledger".to_string(),
         ));
     };
-    let journey = match XmipJourney::from_record(&record.body) {
+    let journey = match crate::ledger::standing(&standing) {
         Ok(journey) => journey,
         Err(why) => return Ok(Found::Unreadable(why.to_string())),
     };
     if matches!(
-        journey.state,
+        journey.state(),
         XmipJourneyState::Completed | XmipJourneyState::Dismissed
     ) {
         return Ok(Found::Finished);
     }
-    let Some(held) = journey.messages().last().copied() else {
-        return Ok(Found::Unreadable(
-            "its Journey holds no Message".to_string(),
-        ));
-    };
+    let held = journey.message();
     let began = Instant::now();
     let read_with = kept.message.filter(|read| read.message == held.message_id);
     let read_message = match read_with {
@@ -112,7 +108,7 @@ pub(super) fn found(
         Err(why) => return Ok(Found::Unreadable(why.to_string())),
     };
     let work = ReceivedWork { journey, message };
-    if work.journey.state == XmipJourneyState::Failed {
+    if work.journey.state() == XmipJourneyState::Failed {
         return Ok(Found::Failed(Box::new(work)));
     }
     let kept = match crate::sequence::Kept::read(body) {

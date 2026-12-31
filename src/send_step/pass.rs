@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use configure::OnFailure;
-use journey::{XmipJourney, XmipJourneyEntry, XmipJourneyState};
+use journey::XmipJourneyState;
 use persist::storage::{Durable, Failure, HandOn, Hop, Step as HopStep, Wait};
 use route::Subscriber;
 use xcore::ExecutionId;
@@ -21,7 +21,7 @@ use xcore::told::told;
 use super::Departure;
 use super::steps::Step;
 use crate::departure::{Departed, depart_to, said};
-use crate::ledger::{delivered, journey_record};
+use crate::ledger::{delivered, entered};
 use crate::message_path::Runtime;
 use crate::outcome::Measured;
 use crate::sending::Destination;
@@ -278,17 +278,17 @@ pub(super) fn abandoned(runtime: &Runtime<'_>, departure: &mut Departure, why: &
     }
 }
 
-/// `departure`'s hand-on, one write: its Journey in `state` with what was
-/// tried, `outcome`, and its tries; its place let go of where it completed,
+/// `departure`'s hand-on, one write: the next entry of its Journey, in
+/// `state` with what was tried, `outcome`, and its tries; its place let go of where it completed,
 /// or, Failed, entered in its queue's index of failed Messages with
 /// `outcome` as why, or, waiting, its due time `kept` from now kept at its
 /// place; its claim ended; and the pass audited (`crate::ledger::delivered`).
 /// Where it was written, its durability, what the Storage node's batch worked
 /// for it (`Durable::worked`); nothing where
 /// claim was no longer this node's; in words where Xmip Storage did not
-/// take it. The Journey is kept on `departure` as the pass left it, moved
-/// out and back, never copied (2026-11-15): after a hand-on not taken only
-/// its identifier is read, and its Message is read again from the Ledger.
+/// take it. Where the Journey stands is kept on `departure` as the pass left
+/// it: after a hand-on not taken only its identifier is read, and its
+/// Message is read again from the Ledger.
 fn written(
     runtime: &Runtime<'_>,
     departure: &mut Departure,
@@ -304,18 +304,16 @@ fn written(
         reason: outcome.clone(),
     });
     let id = departure.work.journey.journey_id();
-    let mut journey = std::mem::replace(&mut departure.work.journey, XmipJourney::new(id)).append(
-        XmipJourneyEntry {
-            execution_id: ExecutionId::new(runtime.ids.next_u128()),
-            message_id: departure.work.message.message_id(),
-            action: "send".to_string(),
-            outcome,
-            timestamp_unix_nanos: runtime.clock.unix_timestamp_nanos(),
-        },
-        state,
-    );
-    let publisher = journey.pending_publisher.take();
-    journey.attempts = departure.progress.attempts();
+    let before = &departure.work.journey;
+    let publisher = before.pending_publisher().map(str::to_string);
+    let execution = ExecutionId::new(runtime.ids.next_u128());
+    let mut step = before.step(execution, "send", runtime.clock.unix_timestamp_nanos());
+    step.outcome = outcome;
+    step.state = state;
+    step.taken_up = true;
+    step.attempts = departure.progress.attempts();
+    step.prepared.clone_from(&departure.progress.prepared);
+    let (journey, result) = entered(before, step);
     // Its places in its Send Port's and its Send Locations' sequences are
     // let go once it is sent, or once it failed, each where a failure lets
     // the rest pass.
@@ -325,7 +323,7 @@ fn written(
     let audit = delivered(runtime, &journey, sent, location.as_deref());
     let hand_on = HandOn {
         claim: departure.claim.clone(),
-        result: journey_record(&journey),
+        result,
         messages: Vec::new(),
         next: Vec::new(),
         leaves: (state == XmipJourneyState::Completed)

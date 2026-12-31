@@ -4,7 +4,8 @@
 //! once the Publication is written.
 
 use context::IdentityFacts;
-use journey::XmipJourney;
+use journey::XmipJourneyStanding;
+use message::XmipMessage;
 use persist::storage::{Claim, Durable, Hold};
 use route::Subscriber;
 use xcore::clock::nanos;
@@ -39,7 +40,11 @@ impl LinedUp {
     /// it, at the end of its queue: beside each the places it holds and the
     /// `identity` it arrived with ([`crate::sequence::Kept::bound`]).
     #[must_use]
-    pub fn holds(&self, departing: &[(&XmipJourney, &Subscriber)], identity: &[u8]) -> Vec<Hold> {
+    pub fn holds(
+        &self,
+        departing: &[(&XmipJourneyStanding, &Subscriber)],
+        identity: &[u8],
+    ) -> Vec<Hold> {
         self.queued
             .iter()
             .zip(departing)
@@ -76,7 +81,7 @@ impl SendStep {
     pub fn line_up(
         &self,
         sends: &Sends,
-        departing: &[(&XmipJourney, &Subscriber)],
+        departing: &[(&XmipJourneyStanding, &Subscriber)],
         ids: &dyn IdGenerator,
     ) -> LinedUp {
         // A Send Port an operator paused claims nothing new: what is bound
@@ -120,7 +125,7 @@ impl SendStep {
     }
 
     /// What `lined` claimed in its Publication, handed to the Send pool:
-    /// each of `journeys` it claimed, with `work`'s Message and the
+    /// each of `journeys` it claimed, with `message` and the
     /// identity it arrived with, `facts`, each in the place admitted for
     /// it, and let out to its far end once `durable` says the Publication
     /// is; the Message's time goes with each, the account the calling
@@ -131,8 +136,8 @@ impl SendStep {
     pub fn handed(
         &self,
         lined: LinedUp,
-        journeys: &[XmipJourney],
-        work: &ReceivedWork,
+        journeys: &[XmipJourneyStanding],
+        message: &XmipMessage,
         facts: &IdentityFacts,
         durable: &Durable,
     ) {
@@ -151,14 +156,14 @@ impl SendStep {
             let mut departure = Departure {
                 work: ReceivedWork {
                     journey: journey.clone(),
-                    message: work.message.clone(),
+                    message: message.clone(),
                 },
                 facts: facts.clone(),
                 to,
                 lane,
                 queue,
                 claim,
-                progress: Progress::of(journey.attempts),
+                progress: Progress::of(journey.attempts()),
                 until,
                 durable: Some(durable.clone()),
                 handed: true,

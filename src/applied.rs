@@ -27,7 +27,6 @@ use std::sync::Arc;
 
 use action::{Act, ActionKind, ObjectType, Order};
 use action::{BREAKPOINT, DEBUGGER, EVENT_SUBSCRIPTION, HELD, JOURNEY, MESSAGE, SUBSCRIPTION};
-use journey::XmipJourney;
 use xcore::XmipJourneyId;
 
 use crate::debugging::{Debugging, PAUSED, surface};
@@ -217,10 +216,10 @@ fn now(order: &Order, of: &ObjectType) -> Result<Option<String>, String> {
         if pickup.debugging().holds(id.value())? {
             return Ok(Some(PAUSED.to_string()));
         }
-        return match pickup.storage().read_journey(id) {
-            Ok(Some(record)) => Ok(XmipJourney::from_record(&record.body)
+        return match pickup.storage().read_journey_standing(id) {
+            Ok(Some(kept)) => Ok(crate::ledger::standing(&kept)
                 .ok()
-                .map(|journey| journey.state.word().to_string())),
+                .map(|journey| journey.state().word().to_string())),
             Ok(None) => Ok(None),
             Err(error) => Err(format!("FAILED: Xmip Storage did not answer: {error}")),
         };

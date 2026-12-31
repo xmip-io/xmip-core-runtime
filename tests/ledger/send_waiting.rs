@@ -25,8 +25,8 @@ use xmip_core_runtime::send_step::{Departure, Found, Steps, read};
 use super::receive_cycle::{node, on_node, on_runtime};
 use super::send_group::to_both;
 use super::sending::{
-    dispatching, interleaving, journey, memory, onward, order, out, port, refusing, sender,
-    senders, taking, took, until,
+    dispatching, entries, interleaving, journey, memory, onward, order, out, port, refusing,
+    sender, senders, taking, took, until,
 };
 
 /// `Bad`, whose far end `bad` refuses every send in a way that may mend and
@@ -82,11 +82,12 @@ fn a_far_end_that_always_fails_holds_no_place_a_healthy_port_needs() {
                     .map(|n| carry(runtime, pickup, gate, order(n)).journeys)
                     .collect();
                 let to = |port: &str| -> Vec<XmipJourneyId> {
-                    let led = |j: &&journey::XmipJourney| j.send_port.as_deref() == Some(port);
+                    let led =
+                        |j: &&journey::XmipJourneyStanding| j.send_port.as_deref() == Some(port);
                     carried
                         .iter()
                         .flat_map(|journeys| journeys.iter().filter(led))
-                        .map(journey::XmipJourney::journey_id)
+                        .map(|j| j.journey_id())
                         .collect()
                 };
                 let (waiting, sent) = (to("Bad"), to("Out"));
@@ -137,7 +138,7 @@ fn a_far_end_that_always_fails_holds_no_place_a_healthy_port_needs() {
     assert!(took(&bad_took).is_empty(), "none taken up before it is due");
     for id in &waiting {
         assert_eq!(
-            journey(storage.as_ref(), *id).attempts.tries,
+            journey(storage.as_ref(), *id).attempts().tries,
             1,
             "one try each"
         );
@@ -192,13 +193,12 @@ fn a_scan_that_read_its_queue_before_a_retry_was_handed_on_never_sends_it_again(
         },
     );
     let tried = journey(storage.as_ref(), id);
-    let sends = tried
-        .entries()
+    let sends = entries(storage.as_ref(), id)
         .iter()
         .filter(|e| e.action == "send")
         .count();
     assert_eq!(sends, 1, "tried once, not again before it is due");
-    assert_eq!(tried.attempts.tries, 1, "one try");
+    assert_eq!(tried.attempts().tries, 1, "one try");
 }
 
 #[test]
@@ -228,7 +228,7 @@ fn a_pass_whose_claim_is_not_surely_held_writes_nothing_and_is_taken_up_again() 
             };
             let (work, facts) = *found;
             let departure = Departure {
-                progress: Progress::of(work.journey.attempts),
+                progress: Progress::of(work.journey.attempts()),
                 work,
                 facts,
                 to,
@@ -251,8 +251,11 @@ fn a_pass_whose_claim_is_not_surely_held_writes_nothing_and_is_taken_up_again() 
         },
     );
     let sent = journey(storage.as_ref(), id);
-    let tried: Vec<&str> = sent.entries().iter().map(|e| e.action.as_str()).collect();
+    let tried: Vec<String> = entries(storage.as_ref(), id)
+        .into_iter()
+        .map(|entry| entry.action.clone())
+        .collect();
     assert_eq!(tried, ["send"], "the pass that tried nothing wrote nothing");
-    assert_eq!(sent.attempts.tries, 1, "nor counted a try");
+    assert_eq!(sent.attempts().tries, 1, "nor counted a try");
     assert_eq!(took(&taken), ["order 1"]);
 }

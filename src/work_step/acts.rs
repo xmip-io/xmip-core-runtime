@@ -10,7 +10,7 @@ mod combine;
 pub(super) use combine::combine;
 use std::collections::HashMap;
 
-use journey::{ChainCause, ChainLimit, XmipJourney, XmipJourneyMessageRef};
+use journey::{ChainCause, ChainLimit, XmipJourney, XmipJourneyMessageRef, XmipJourneyOpening};
 use message::XmipMessage;
 use process::program::{Call, Work};
 use process::{Arrival, Event};
@@ -20,7 +20,7 @@ use xcore::{XmipJourneyId, XmipMessageId};
 use super::keys::promoted;
 use super::running::{Running, Thrown};
 use crate::budget::Budget;
-use crate::ledger::{Opened, journey_record, message_record};
+use crate::ledger::{Opening, journey_record, message_record};
 use crate::message_path::Runtime;
 use crate::pickup::{Pickup, Totals};
 use persist::storage::{Hold, XmipJourneyRecord, XmipMessageRecord};
@@ -310,9 +310,9 @@ fn plan(
     let routing = runtime.route(&promoted, published.length());
     let held = XmipJourneyMessageRef {
         message_id: published.message_id(),
-        stream_id: published.sections()[0].stream.id(),
+        stream_id: published.sections()[0].stream().id(),
     };
-    let mut opened = Vec::new();
+    let mut opening = Vec::new();
     for matched in &routing.matches {
         let name = &matched.subscription_id;
         let cause = match &matched.destination {
@@ -321,14 +321,14 @@ fn plan(
         };
         for to in pickup.reaches(name, &matched.destination) {
             let id = XmipJourneyId::new(runtime.ids.next_u128());
-            let mut journey = XmipJourney::following(id, from, cause.clone(), ChainLimit::DEFAULT)
-                .map_err(|refused| refused.to_string())?
-                .holding(held);
-            journey.pending_publisher = Some(pickup.node().to_string());
+            let limit = ChainLimit::DEFAULT;
+            let mut journey = XmipJourneyOpening::following(id, from, cause.clone(), limit, held)
+                .map_err(|refused| refused.to_string())?;
+            journey.publisher = Some(pickup.node().to_string());
             if let Subscriber::SendPort(port) = &to {
                 journey.send_port = Some(port.clone());
             }
-            opened.push(Opened {
+            opening.push(Opening {
                 journey,
                 subscription: name.clone(),
                 to,
@@ -336,7 +336,7 @@ fn plan(
             });
         }
     }
-    if opened.is_empty() {
+    if opening.is_empty() {
         // Each decline's words: a large Message at a destination that takes
         // none says so (open problem 256).
         let why: Vec<String> = routing
@@ -354,9 +354,10 @@ fn plan(
             }
         ));
     }
-    crate::sequence::delivered(runtime.sends, &mut opened, runtime.ids);
+    crate::sequence::delivered(runtime.sends, &mut opening, runtime.ids);
     let cluster = runtime.work.cluster();
-    let places = crate::sequence::places(cluster, runtime.sends, &mut opened, &promoted)?;
+    let places = crate::sequence::places(cluster, runtime.sends, &mut opening, &promoted)?;
+    let opened: Vec<_> = opening.into_iter().map(Opening::opened).collect();
     made.holds.extend(places);
     let mut holding = pickup
         .holding(&opened, &promoted, || body.to_vec())

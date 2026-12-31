@@ -1,13 +1,18 @@
 //! What a Send Port and a Send Location attach, run before their transport
 //! sends, and a step whose unit is a module's library, on a running node.
 
+use std::sync::Arc;
+
 use file::temporary::Folder;
+use journey::{XmipJourney, XmipJourneyEntry};
 use net::fixture::unheld;
 use node::Stage;
+use persist::storage::{Ask, Query, Span, XmipStorage};
 use tcp::TcpTransport;
+use xcore::XmipJourneyId;
 use xmip_core_runtime::fixture::started;
 
-use super::node::{deliver, linked, node_sending, path_text, written};
+use super::node::{deliver, linked, linked_with, node_sending, path_text, test_storage, written};
 
 /// The node's own lists, which a Location's binding attaches of.
 const NODES: &str = r#"
@@ -72,6 +77,74 @@ fn a_bound_location_decodes_and_a_send_port_transforms_what_its_location_encodes
     assert!(sent.contains(r#""Customer":"A""#), "{sent}");
     assert_eq!(outcomes.sent, 1, "{outcomes:?}");
     assert_eq!(outcomes.refused, 0, "{outcomes:?}");
+}
+
+/// The Xmip Journey of one Message carried by a node of `design`, and the
+/// entry of its send, as Xmip Storage keeps them.
+fn evidence(name: &str, design: impl Fn(&str, &str) -> String) -> (XmipJourney, XmipJourneyEntry) {
+    let folder = Folder::new(name);
+    let far = TcpTransport::loopback();
+    let (listener, target) = far.bind().expect("destination");
+    let receive = unheld().to_string();
+    let path = written(&folder, &design(&receive, &target));
+    let storage: Arc<dyn XmipStorage> = Arc::new(test_storage(&folder.join("kept")));
+    let start = || linked_with(Arc::clone(&storage));
+    let running = started(path_text(&path), start).expect("start");
+    let order = coded(Stage::Send, b"<Order><Customer>A</Customer></Order>");
+    deliver(&TcpTransport::loopback(), &receive, &order);
+    let arrived = far.accept_one(&listener).expect("sent").taken();
+    arrived.expect("read");
+    assert_eq!(running.stop().sent, 1);
+    let sent = Query {
+        ask: Ask::MessagesInState {
+            state: "Completed".to_string(),
+            updated: Span::ALL,
+        },
+        most: 2,
+        newest_first: false,
+    };
+    let found = storage.query(&sent).expect("asked");
+    let [id] = found[..] else {
+        panic!("one Xmip Journey, not {found:?}");
+    };
+    let id = XmipJourneyId::new(id);
+    let journey = storage.read_journey(id).expect("read").expect("kept");
+    let entries = (1..).map_while(|number| storage.read_journey_entry(id, number).expect("read"));
+    let sent = entries.last().expect("an entry of its send");
+    (
+        XmipJourney::from_record(&journey.body).expect("a Xmip Journey"),
+        XmipJourneyEntry::from_record(&sent.body).expect("an entry"),
+    )
+}
+
+/// The owner, 2026-10-09: the Xmip Message is the same before and after a
+/// Preparation, and its Xmip Stream is another.
+#[test]
+fn a_preparation_is_told_as_another_stream_of_the_same_message() {
+    let (journey, sent) = evidence("runtime-prepared", |receive, far| {
+        design(receive, far).replace("transform = \"ToJson\"", "")
+    });
+    let [left] = sent.prepared[..] else {
+        panic!("one far end, not {:?}", sent.prepared);
+    };
+    assert_eq!(left.message, journey.opened_over().message_id);
+    assert_eq!(left.taken, journey.opened_over().stream_id);
+    assert_ne!(left.made, left.taken);
+}
+
+#[test]
+fn a_transformation_at_a_send_port_is_told_as_another_message() {
+    let (journey, sent) = evidence("runtime-transformed", design);
+    let [left] = sent.prepared[..] else {
+        panic!("one far end, not {:?}", sent.prepared);
+    };
+    assert_ne!(left.message, journey.opened_over().message_id);
+    assert_eq!(left.taken, journey.opened_over().stream_id);
+    assert_eq!(
+        sent.message,
+        journey.opened_over(),
+        "it stands where it stood"
+    );
 }
 
 #[test]

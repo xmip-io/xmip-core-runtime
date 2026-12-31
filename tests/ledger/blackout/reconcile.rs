@@ -25,7 +25,7 @@ impl Expected {
         for (id, port) in &self.deliveries {
             let item = journey(storage, *id);
             assert_eq!(item.send_port.as_ref(), Some(port));
-            if item.state != XmipJourneyState::Completed {
+            if item.state() != XmipJourneyState::Completed {
                 missing.push(*id);
             }
         }
@@ -114,7 +114,7 @@ fn every_destination_must_complete_even_after_partial_failure_and_blackouts() {
             );
             for id in &failed {
                 assert_eq!(
-                    journey(storage.as_ref(), *id).state,
+                    journey(storage.as_ref(), *id).state(),
                     XmipJourneyState::Failed
                 );
                 runtime
