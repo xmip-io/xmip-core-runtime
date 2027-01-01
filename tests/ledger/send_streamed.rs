@@ -50,7 +50,7 @@ fn to_all() -> [Subscription; 1] {
     [Subscription::new(
         "all",
         Subscriber::SendGroup("All".to_string()),
-        Expression::parse("xmip.transport.mechanism = 'circumstance'").expect("compiles"),
+        Expression::parse("stream.transport.mechanism == \"circumstance\"").expect("compiles"),
     )]
 }
 

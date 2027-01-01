@@ -275,15 +275,12 @@ fn what_the_program_was_not_built_with_refuses_the_node_at_start() {
     let unread = Folder::new("runtime-running-unread");
     let directory = written(
         &unread,
-        &base.replace(
-            context::property::claim(xcore::Layer::Transport).mechanism,
-            "party:sender",
-        ),
+        &base.replace("stream.transport.mechanism", "message.size"),
     );
     let refused = started(path_text(&directory), || linked(&directory)).expect_err("refused");
     assert_eq!(refused.phase, StartupPhase::ValidateStartup);
     assert!(
-        refused.problems[0].contains("no route technology"),
+        refused.problems[0].contains("nothing here reads it"),
         "{refused}"
     );
 }

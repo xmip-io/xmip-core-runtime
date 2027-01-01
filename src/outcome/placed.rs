@@ -156,11 +156,14 @@ mod tests {
             names(&["orders", "invoices", "dispatch advices"]),
         );
         let subscriptions = [
-            subscription("orders", "kind = 'ORDERS'"),
-            subscription("invoices", "kind = 'INVOIC'"),
-            subscription("dispatch advices", "kind = 'DESADV'"),
+            subscription("orders", "message.kind == \"ORDERS\""),
+            subscription("invoices", "message.kind == \"INVOIC\""),
+            subscription("dispatch advices", "message.kind == \"DESADV\""),
         ];
-        let routing = publish(&Promoted::new().set("kind", "DESADV"), &subscriptions);
+        let routing = publish(
+            &Promoted::new().set("message.kind", "DESADV"),
+            &subscriptions,
+        );
         let place = placed.place("second").expect("placed");
 
         placed.record(place, Some(&routing));

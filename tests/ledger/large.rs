@@ -49,7 +49,7 @@ fn routed(large: bool, length: u64) -> Arrived {
     };
     let subscriptions = [subscription(
         "onward",
-        "xmip.transport.mechanism = 'circumstance'",
+        "stream.transport.mechanism == \"circumstance\"",
     )];
     on_node(
         &storage,
@@ -173,7 +173,7 @@ fn a_large_message_routed_on_its_content_is_a_dead_message_saying_why() {
     assert!(
         declines[0]
             .1
-            .starts_with("content:dot:order.id is not read of a large Message"),
+            .starts_with("message.dot(\"order.id\") is not read of a large Message"),
         "{declines:?}"
     );
 }

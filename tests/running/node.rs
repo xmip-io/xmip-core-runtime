@@ -89,7 +89,7 @@ name = "Out"
 [[xmip_applications.subscriptions]]
 id = "onward"
 destination = { send-port = "Out" }
-filter = "xmip.transport.mechanism = 'circumstance'"
+filter = 'stream.transport.mechanism == "circumstance"'
 "#;
 
 /// The test cluster's first node, and its scope.

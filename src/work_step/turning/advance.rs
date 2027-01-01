@@ -31,7 +31,7 @@ impl Taking<'_> {
         let mut plan = acts::Plan::default();
         let event = acts::work(
             self.runtime,
-            self.running,
+            (self.running, (&input.journey).into()),
             &mut self.made,
             (node, work, message),
             direct.then_some(acts::Direct {
@@ -96,7 +96,7 @@ impl Taking<'_> {
                     } => self.perform(work, node, &asked, message),
                     Act::Combine { node, messages } => acts::combine(
                         self.runtime,
-                        self.running,
+                        (self.running, (&work.journey).into()),
                         &mut self.made,
                         (node, checkpoint.members().chain(messages)),
                     )

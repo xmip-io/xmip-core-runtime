@@ -68,7 +68,7 @@ const BATCHES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     </bpmn:receiveTask>
     <bpmn:task id="Mark">
       <bpmn:dataOutputAssociation id="Marked">
-        <bpmn:assignment><bpmn:from>'batched'</bpmn:from><bpmn:to>Status</bpmn:to></bpmn:assignment>
+        <bpmn:assignment><bpmn:from>"batched"</bpmn:from><bpmn:to>message.Status</bpmn:to></bpmn:assignment>
       </bpmn:dataOutputAssociation>
     </bpmn:task>
     <bpmn:sendTask id="Publish"/>
@@ -82,7 +82,8 @@ const BATCHES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 
 /// The header a client is told apart by.
 pub(super) fn client() -> String {
-    context::property::header("http", "x-client")
+    let header = context::property::header("http", "x-client");
+    expression::context_name(&header).text().to_string()
 }
 
 /// The cluster's Correlation keyed by the client.
@@ -121,7 +122,8 @@ pub(super) fn running_as(name: &str, flow: Box<dyn Flow>, units: Arc<dyn WorkUni
 
 /// The header a Stream names the Work Process it is for by.
 pub(super) fn route_header() -> String {
-    context::property::header("http", "x-route")
+    let header = context::property::header("http", "x-route");
+    expression::context_name(&header).text().to_string()
 }
 
 /// `text`, as a Receive Location takes it, its route header saying `route`.
@@ -140,7 +142,7 @@ pub(super) fn routes_to(names: &[&str]) -> Vec<Subscription> {
     names
         .iter()
         .map(|name| {
-            let filter = format!("exists {client} and {header} = '{name}'");
+            let filter = format!("{client}.is_some() && {header} == \"{name}\"");
             let to = Subscriber::WorkProcess((*name).to_string());
             Subscription::new(*name, to, Expression::parse(&filter).expect("compiles"))
         })
@@ -193,12 +195,13 @@ fn routes() -> Vec<Subscription> {
         Subscription::new(
             "work",
             Subscriber::WorkProcess("Batches".to_string()),
-            Expression::parse(&format!("exists {client} and not exists Status")).expect("compiles"),
+            Expression::parse(&format!("{client}.is_some() && message.Status.is_none()"))
+                .expect("compiles"),
         ),
         Subscription::new(
             "out",
             Subscriber::SendPort("Out".to_string()),
-            Expression::parse("Status = 'batched'").expect("compiles"),
+            Expression::parse("message.Status == \"batched\"").expect("compiles"),
         ),
     ]
 }

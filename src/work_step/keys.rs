@@ -28,6 +28,22 @@ pub struct Keyed<'a> {
 }
 
 impl<'a> Keyed<'a> {
+    /// The value `value` the Journey carries, where it carries one.
+    pub(crate) fn value(self, value: XmipJourneyValue) -> Option<String> {
+        match value {
+            XmipJourneyValue::Origin => self.received.map(|r| r.origin.to_string()),
+            XmipJourneyValue::Subscription => {
+                self.opening.map(|o| o.cause().subscription_id.clone())
+            }
+            XmipJourneyValue::Previous => self
+                .opening?
+                .previous_journey_id()
+                .map(|id| id.value().to_string()),
+            XmipJourneyValue::SendPort => self.opening?.send_port.clone(),
+            XmipJourneyValue::Depth => self.opening.map(|o| o.depth().to_string()),
+        }
+    }
+
     /// The Work Process it is in, where it is in one.
     pub(crate) const fn work_process(self) -> Option<&'a str> {
         self.work_process
@@ -91,7 +107,7 @@ impl ResolvedSet {
         })
     }
 
-    /// The Message Context names its keys read, for a gathering.
+    /// The names its keys read of a Message and its Stream, for a gathering.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.keys.iter().filter_map(KeyWord::context)
     }
@@ -122,7 +138,7 @@ impl ResolvedSet {
                 KeyWord::SendPort => read.opening.and_then(|o| o.send_port.as_deref()),
                 KeyWord::Context(name) => promoted.get(name),
                 KeyWord::Journey(value) => {
-                    owned = journey_value(read, *value);
+                    owned = read.value(*value);
                     owned.as_deref()
                 }
             };
@@ -165,18 +181,6 @@ pub fn shown(text: &str) -> String {
     values.join(", ")
 }
 
-/// The Journey Context value `value` of `read`, where it carries one.
-fn journey_value(read: Keyed<'_>, value: XmipJourneyValue) -> Option<String> {
-    match value {
-        XmipJourneyValue::Origin => read.received.map(|r| r.origin.to_string()),
-        XmipJourneyValue::Subscription => read.opening.map(|o| o.cause().subscription_id.clone()),
-        XmipJourneyValue::Previous => read
-            .opening?
-            .previous_journey_id()
-            .map(|id| id.value().to_string()),
-    }
-}
-
 /// What `message` gives the names `gathering` reads, or why not.
 ///
 /// # Errors
@@ -195,14 +199,10 @@ mod tests {
     fn a_key_word_reads_as_the_artifact_or_a_context_name() {
         assert_eq!(KeyWord::read("receive-port"), Ok(KeyWord::ReceivePort));
         assert_eq!(
-            KeyWord::read("context:Client"),
-            Ok(KeyWord::Context("Client".into()))
+            KeyWord::read("message.Client"),
+            Ok(KeyWord::Context("message.Client".into()))
         );
-        assert_eq!(
-            KeyWord::read("OrderId"),
-            Ok(KeyWord::Context("OrderId".into()))
-        );
-        assert_matches!(KeyWord::read("journey:Step"), Err(_));
+        assert_matches!(KeyWord::read("journey.Step"), Err(_));
         assert_matches!(ResolvedSet::read("Empty", &[]), Err(_));
     }
 
@@ -235,22 +235,23 @@ mod tests {
         let set = ResolvedSet::read(
             "Batch",
             &[
-                "journey:origin".into(),
-                "journey:subscription".into(),
-                "journey:previous".into(),
+                "journey.origin".into(),
+                "journey.subscription".into(),
+                "journey.previous".into(),
+                "journey.depth".into(),
             ],
         )
         .expect("reads");
         let text = set
             .text((&next).into(), &Promoted::default(), "")
             .expect("every value");
-        assert_eq!(text, "2:42;7:billing;1:7;");
-        assert_eq!(shown(&text), "42, billing, 7");
+        assert_eq!(text, "2:42;7:billing;1:7;1:1;");
+        assert_eq!(shown(&text), "42, billing, 7, 1");
         assert_eq!(shown("3:a;b;"), "a;b", "a value holding the separators");
         assert_eq!(shown("not a key"), "not a key");
         let refused = set
             .text((&first).into(), &Promoted::default(), "")
             .expect_err("the first Journey follows none");
-        assert!(refused.contains("journey:previous"), "{refused}");
+        assert!(refused.contains("journey.previous"), "{refused}");
     }
 }

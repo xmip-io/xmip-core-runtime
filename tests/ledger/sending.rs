@@ -385,6 +385,6 @@ pub(crate) fn taking() -> Answer {
 pub(crate) fn onward() -> [route::Subscription; 1] {
     [subscription(
         "onward",
-        "xmip.transport.mechanism = 'circumstance'",
+        "stream.transport.mechanism == \"circumstance\"",
     )]
 }

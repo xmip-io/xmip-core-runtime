@@ -17,7 +17,7 @@ use process::{Arrival, Event};
 use route::Subscriber;
 use xcore::{XmipJourneyId, XmipMessageId};
 
-use super::keys::promoted;
+use super::keys::{Keyed, promoted};
 use super::running::{Running, Thrown};
 use crate::budget::Budget;
 use crate::ledger::{Opening, journey_record, message_record};
@@ -150,7 +150,7 @@ fn stored(runtime: &Runtime<'_>, id: u128) -> Result<XmipMessage, String> {
 /// `work` done at `node` on the Message `on`: the event the flow takes next.
 pub(super) fn work(
     runtime: &Runtime<'_>,
-    running: &Running,
+    (running, journey): (&Running, Keyed<'_>),
     made: &mut Made,
     (node, work, on): (u32, &Work, u128),
     mut direct: Option<Direct<'_>>,
@@ -159,7 +159,7 @@ pub(super) fn work(
     let mut arrivals = Vec::new();
     let mut accept = |message: XmipMessage| {
         let id = made.add(message);
-        arrivals.push(arrival(running, id, made)?);
+        arrivals.push(arrival((running, journey), id, made)?);
         Ok::<(), String>(())
     };
     let outcome = match work {
@@ -188,7 +188,7 @@ pub(super) fn work(
                 } else {
                     stage.charge(child.record().len())?;
                     let id = made.add(child);
-                    arrivals.push(arrival(running, id, made)?);
+                    arrivals.push(arrival((running, journey), id, made)?);
                 }
                 Ok(())
             });
@@ -249,28 +249,21 @@ fn debatch(
     }))
 }
 
-/// The Message `id` as a turn sees it: the values the flow reads of it.
-pub(super) fn arrival(running: &Running, id: u128, made: &Made) -> Result<Arrival, String> {
+/// The Message `id` as a turn sees it: the values the flow reads of it and
+/// of the Journey the turn is on.
+pub(super) fn arrival(
+    (running, journey): (&Running, Keyed<'_>),
+    id: u128,
+    made: &Made,
+) -> Result<Arrival, String> {
     let message = made
         .messages
         .get(&id)
         .map(|member| &member.message)
         .ok_or("a Message the turn did not make")?;
-    let promoted = promoted(&running.gathering, message)?;
-    let values = running
-        .flow
-        .declared()
-        .reads
-        .iter()
-        .filter_map(|name| {
-            promoted
-                .get(name)
-                .map(|value| (name.clone(), value.to_string()))
-        })
-        .collect();
     Ok(Arrival {
         message: id,
-        values,
+        values: running.values(journey, message)?,
         keys: Vec::new(),
     })
 }

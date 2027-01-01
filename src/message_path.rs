@@ -43,9 +43,9 @@ pub struct Runtime<'a> {
 
     /// Every name the Subscriptions' filters use, compiled once, when the
     /// Runtime is built, through the route technologies loaded
-    /// (`Gathering::of`): each reads the properties its prefix names in a
-    /// filter, `header:`, `party:` and the rest (ADR-0046). A bare name is
-    /// context and needs none of them. A node refuses to start while a name
+    /// (`Gathering::of`): each reads the names it knows, `stream.party.sender` and the rest
+    /// (ADR-0046). A property of the Message or its Stream needs none of
+    /// them. A node refuses to start while a name
     /// does not compile (ADR-0066 clause 1); a gathering used without asking
     /// refuses each Message at arrival instead.
     pub gathering: &'a Gathering,

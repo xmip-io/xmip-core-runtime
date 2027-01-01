@@ -69,7 +69,7 @@ const LATER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 fn absorbed_or_direct() -> Vec<Subscription> {
     let header = route_header();
     let route = |name: &str, to: Subscriber, value: &str| {
-        let filter = format!("{header} = '{value}'");
+        let filter = format!("{header} == \"{value}\"");
         Subscription::new(name, to, Expression::parse(&filter).expect("compiles"))
     };
     vec![
@@ -209,7 +209,7 @@ fn a_turn_its_instance_does_not_take_waits_on_the_instance_as_it_read_it() {
     let routes = [Subscription::new(
         "later",
         Subscriber::WorkProcess("Later".into()),
-        Expression::parse("xmip.transport.mechanism = 'circumstance'").expect("compiles"),
+        Expression::parse("stream.transport.mechanism == \"circumstance\"").expect("compiles"),
     )];
     let runs = (sending_nothing(), vec![running("Later", LATER)]);
     on_working_node(&storage, (CHUNK, &routes), runs, |works, pickup, gate| {

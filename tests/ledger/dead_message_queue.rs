@@ -45,12 +45,12 @@ fn invoice(number: u32) -> ReceivedStream {
 /// The Subscription the node routes by first: it matches nothing that
 /// arrives here.
 fn elsewhere() -> Subscription {
-    subscription("elsewhere", "xmip.transport.mechanism = 'nothing'")
+    subscription("elsewhere", "stream.transport.mechanism == \"nothing\"")
 }
 
 /// The Subscription added once the Messages were kept: it matches them.
 fn onward() -> Subscription {
-    subscription("onward", "xmip.transport.mechanism = 'circumstance'")
+    subscription("onward", "stream.transport.mechanism == \"circumstance\"")
 }
 
 /// The node's pickup taken up again with `subscriptions`, as a node
@@ -102,9 +102,10 @@ fn a_message_nothing_matched_is_kept_with_why_and_listed_oldest_first() {
     assert_eq!(first.declines[0][0], "elsewhere");
     assert!(first.declines[0][1].contains("circumstance"), "{first:?}");
     assert!(
-        first.promoted.iter().any(|[name, value]| name
-            == context::property::claim(xcore::Layer::Transport).mechanism
-            && value == "circumstance"),
+        first
+            .promoted
+            .iter()
+            .any(|[name, value]| name == "stream.transport.mechanism" && value == "circumstance"),
         "{first:?}"
     );
     assert_eq!(first.validation[0][0], "transport identity");

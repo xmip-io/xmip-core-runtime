@@ -200,8 +200,8 @@ fn a_promote_unit_a_modules_library_holds_is_called_and_routed_on() {
             "depth = \"context\"\npromote = \"Numbered\"",
         )
         .replace(
-            "xmip.transport.mechanism = 'circumstance'",
-            "OrderNumber = '4711'",
+            "stream.transport.mechanism == \"circumstance\"",
+            "message.OrderNumber == \"4711\"",
         );
     let design = format!(
         r#"{design}

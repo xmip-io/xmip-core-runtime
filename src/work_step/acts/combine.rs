@@ -1,5 +1,5 @@
 //! Assemble a Batch in member order with a cache local to this act.
-use super::{Made, Running, Runtime, arrival, stored};
+use super::{Keyed, Made, Running, Runtime, arrival, stored};
 use crate::budget::Budget;
 use message::XmipMessage;
 use process::Event;
@@ -10,7 +10,7 @@ use xcore::XmipMessageId;
 /// the first one's context.
 pub(in crate::work_step) fn combine(
     runtime: &Runtime<'_>,
-    running: &Running,
+    at: (&Running, Keyed<'_>),
     made: &mut Made,
     (node, mut messages): (u32, impl Iterator<Item = u128>),
 ) -> Result<Event, String> {
@@ -39,7 +39,7 @@ pub(in crate::work_step) fn combine(
     let id = made.add(batch);
     Ok(Event::Done {
         node,
-        made: vec![arrival(running, id, made)?],
+        made: vec![arrival(at, id, made)?],
     })
 }
 

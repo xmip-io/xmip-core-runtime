@@ -33,7 +33,7 @@ pub(super) fn to_both() -> [Subscription; 1] {
     [Subscription::new(
         "both",
         Subscriber::SendGroup("Both".to_string()),
-        Expression::parse("xmip.transport.mechanism = 'circumstance'").expect("compiles"),
+        Expression::parse("stream.transport.mechanism == \"circumstance\"").expect("compiles"),
     )]
 }
 

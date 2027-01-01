@@ -425,9 +425,11 @@ mod tests {
         Expression::parse(text).expect("compiles")
     }
 
-    /// `name = 'text'`, the filter most of these tests route on.
-    fn equals(name: &str, text: &str) -> Expression {
-        filter(&format!("{name} = '{text}'"))
+    /// What the Context keeps under `key` is `text`, the filter most of
+    /// these tests route on.
+    fn equals(key: &str, text: &str) -> Expression {
+        let name = expression::context_name(key);
+        filter(&format!("{name} == \"{text}\""))
     }
 
     /// A clock that does not move. A test asserting on freshness needs the
@@ -1207,7 +1209,7 @@ name = "Billing"
 [[xmip_applications.subscriptions]]
 id = "billing"
 destination = {{ send-port = "Billing" }}
-filter = "xmip.party = '{party}'"
+filter = 'stream.party.sender == "{party}"'
 "#,
             cluster = cluster.name,
             node = cluster.node(0).name,
@@ -1432,7 +1434,7 @@ filter = "xmip.party = '{party}'"
         assert_eq!(declines.len(), 1);
         assert_eq!(declines[0].0, "invoices");
         assert!(
-            declines[0].1.contains("xmip.party is"),
+            declines[0].1.contains("stream.party.sender is"),
             "got: {}",
             declines[0].1
         );
@@ -2117,7 +2119,7 @@ filter = "xmip.party = '{party}'"
         let parties = registry();
         let open: [&dyn Authorizer; 1] = [&Open];
         let clock = Fixed(NOW);
-        let subscriptions = subscribed_on(equals("party:sender", &PartyId::new(7).to_string()));
+        let subscriptions = subscribed_on(equals(PARTY, &PartyId::new(7).to_string()));
         let sends = sends(Recording::ok());
         let bare = runtime(&ids, &authenticators, &parties, &[], &sends, &open, &clock);
         let party: [&dyn route::Source; 1] = [&route_party::PartySource];
@@ -2134,9 +2136,11 @@ filter = "xmip.party = '{party}'"
         };
         assert_eq!(routing.dispatch(), Dispatch::Routed(1));
 
-        // Nothing loaded reads `party:`: a filter that cannot be read is a
-        // configuration mistake, refused, not a decline (ADR-0046).
-        let unread = Gathering::of(&[], &subscriptions);
+        // Nothing loaded reads what a Message knows of itself: a filter that
+        // cannot be read is a configuration mistake, refused, not a decline
+        // (ADR-0046).
+        let of_size = subscribed_on(filter("message.size > 0"));
+        let unread = Gathering::of(&[], &of_size);
         let unloaded = Runtime {
             gathering: &unread,
             ..loaded
@@ -2148,8 +2152,8 @@ filter = "xmip.party = '{party}'"
         else {
             panic!("expected a refusal, got {arrived:?}");
         };
-        assert_eq!(error.technology, "party");
-        assert!(error.reason.contains("no route technology"));
+        assert_eq!(error.name, "message.size");
+        assert!(error.reason.contains("nothing here reads it"));
     }
 
     #[test]
@@ -2168,18 +2172,17 @@ filter = "xmip.party = '{party}'"
         );
 
         let nowhere = Sends::default();
-        let on_bytes = subscribed_on(filter("exists Blob"));
+        let on_bytes = subscribed_on(filter("message.Blob.is_some()"));
         let reading = runtime(&ids, &[], &parties, &on_bytes, &nowhere, &[], &clock);
         let Err(Refused::Promotion(error)) = promoted(&reading, &message, false) else {
             panic!("bytes under a bare name are refused");
         };
-        assert_eq!(error.technology, "context");
-        assert_eq!(error.property, "Blob");
+        assert_eq!(error.name, "message.Blob");
 
-        let on_null = subscribed_on(filter("exists Note"));
+        let on_null = subscribed_on(filter("message.Note.is_some()"));
         let reading = runtime(&ids, &[], &parties, &on_null, &nowhere, &[], &clock);
         let set = promoted(&reading, &message, false).expect("a Null is readable");
-        assert_eq!(set.get("Note"), None);
+        assert_eq!(set.get("message.Note"), None);
         assert_eq!(publish(&set, &on_null).dispatch(), Dispatch::Unroutable);
     }
 }

@@ -5,6 +5,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use expression::{JOURNEY, Name};
 use journey::XmipJourneyStanding;
 use message::XmipMessage;
 use persist::storage::{InstanceRecord, XmipStorage, named};
@@ -13,7 +14,7 @@ use process::program::Call;
 use route::{Gathering, Source, Subscriber};
 use xcore::IdGenerator;
 
-use super::keys::{ResolvedSet, promoted};
+use super::keys::{Keyed, ResolvedSet, XmipJourneyValue, promoted};
 use crate::split::Split;
 
 /// What a Work Process's work on a Message calls: the units a step names
@@ -139,6 +140,9 @@ pub struct Running {
     pub sets: Vec<ResolvedSet>,
     /// What its decisions and its keys read of a Message.
     pub gathering: Gathering,
+    /// What its decisions read of the Journey a Message is on, each by the
+    /// name they read it by.
+    journey: Vec<(String, XmipJourneyValue)>,
     /// Its queue in the Ledger.
     pub queue: u128,
     pub units: Arc<dyn WorkUnits>,
@@ -184,7 +188,19 @@ impl Running {
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let mut names: Vec<&str> = declared.reads.iter().map(String::as_str).collect();
+        let mut names: Vec<&str> = Vec::new();
+        let mut journey = Vec::new();
+        for read in &declared.reads {
+            match Name::parse(read) {
+                Ok(name) if name.root() == JOURNEY => {
+                    let value = XmipJourneyValue::read(&name)
+                        .map_err(|why| format!("the Work Process '{name}': {why}"))?;
+                    journey.push((read.clone(), value));
+                }
+                // One that is no name is refused by the gathering, in words.
+                _ => names.push(read),
+            }
+        }
         for set in &followed {
             names.extend(set.names());
         }
@@ -198,9 +214,34 @@ impl Running {
             flow,
             sets: followed,
             gathering,
+            journey,
             queue: crate::sending::queue(cluster, &Subscriber::WorkProcess(name.to_string())),
             units,
         })
+    }
+
+    /// What its decisions read of `message` on the Journey `on`, by name.
+    ///
+    /// # Errors
+    /// A route technology refused the Message, in words.
+    pub(crate) fn values(
+        &self,
+        on: Keyed<'_>,
+        message: &XmipMessage,
+    ) -> Result<Vec<(String, String)>, String> {
+        let promoted = promoted(&self.gathering, message)?;
+        let of_journey = self
+            .journey
+            .iter()
+            .filter_map(|(name, value)| Some((name.clone(), on.value(*value)?)));
+        Ok(self
+            .flow
+            .declared()
+            .reads
+            .iter()
+            .filter_map(|name| Some((name.clone(), promoted.get(name)?.to_string())))
+            .chain(of_journey)
+            .collect())
     }
 
     /// The name of the Correlation it numbers `set`.

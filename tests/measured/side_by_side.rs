@@ -110,7 +110,7 @@ fn measure(ledger: Ledger) {
     let (far, far_address) = kept_far_end();
     let receive = unheld().to_string();
     let side_by_side = format!(
-        "{}\n[[correlations]]\nname = \"PerSender\"\nkeys = [\"http.header.x-sender\"]\n",
+        "{}\n[[correlations]]\nname = \"PerSender\"\nkeys = ['stream.http.header[\"x-sender\"]']\n",
         node_keeping_connections(&receive, &far_address).replace(
             "receive_port = \"Loopback\"\n",
             "receive_port = \"Loopback\"\ncorrelation = \"PerSender\"\n",

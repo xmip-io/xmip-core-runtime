@@ -161,10 +161,10 @@ mod tests {
             on_failure: configure::OnFailure::Block,
         };
         let (by_order, by_party) = (
-            keyed("PerOrder", "content:dot:order.id"),
-            keyed("PerParty", "context:Party"),
+            keyed("PerOrder", "message.dot(\"order.id\")"),
+            keyed("PerParty", "message.Party"),
         );
-        let gathering = Gathering::new(&sources, &["content:dot:order.id", "Party"]);
+        let gathering = Gathering::new(&sources, &["message.dot(\"order.id\")", "Party"]);
         let files = || "the Receive Location 'Files'".to_string();
         let points = [(files(), &by_order), (files(), &by_party)];
 
@@ -173,7 +173,7 @@ mod tests {
             refused,
             [
                 "the Receive Location 'Files' takes large Messages, and the Correlation \
-                 'PerOrder' it names keys on 'content:dot:order.id' (a path into the content \
+                 'PerOrder' it names keys on 'message.dot(\"order.id\")' (a path into the content \
                  parses all of it); a large Message is read a chunk at a time, never whole, so \
                  key it on what the Message carries beside its content, or set \
                  allow_large_message off"

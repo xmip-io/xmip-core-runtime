@@ -46,7 +46,7 @@ const ENRICH: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     <bpmn:startEvent id="Arrived"/>
     <bpmn:task id="Mark">
       <bpmn:dataOutputAssociation id="Marked">
-        <bpmn:assignment><bpmn:from>'enriched'</bpmn:from><bpmn:to>Status</bpmn:to></bpmn:assignment>
+        <bpmn:assignment><bpmn:from>"enriched"</bpmn:from><bpmn:to>message.Status</bpmn:to></bpmn:assignment>
       </bpmn:dataOutputAssociation>
     </bpmn:task>
     <bpmn:sendTask id="Publish"/>
@@ -58,7 +58,8 @@ const ENRICH: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </bpmn:definitions>"#;
 
 fn route_header() -> String {
-    context::property::header("http", "x-route")
+    let header = context::property::header("http", "x-route");
+    expression::context_name(&header).text().to_string()
 }
 
 pub(super) fn enrich() -> Running {
@@ -84,17 +85,17 @@ pub(super) fn routes() -> Vec<Subscription> {
         route(
             "work",
             Subscriber::WorkProcess("Enrich".into()),
-            format!("{header} = 'process' and not exists Status"),
+            format!("{header} == \"process\" && message.Status.is_none()"),
         ),
         route(
             "direct",
             Subscriber::SendPort("Out".into()),
-            format!("{header} = 'direct'"),
+            format!("{header} == \"direct\""),
         ),
         route(
             "enriched",
             Subscriber::SendPort("Out".into()),
-            "Status = 'enriched'".to_string(),
+            "message.Status == \"enriched\"".to_string(),
         ),
     ]
 }

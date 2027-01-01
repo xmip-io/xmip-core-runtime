@@ -592,11 +592,11 @@ correlation = "PerParty"
 [[xmip_applications.subscriptions]]
 id = "billing"
 destination = {{ send-port = "Billing" }}
-filter = "MessageType = 'Order'"
+filter = 'message.MessageType == "Order"'
 
 [[correlations]]
 name = "PerParty"
-keys = ["context:Party"]
+keys = ["message.Party"]
 "#,
             name = cluster.name,
             node = cluster.node(place).name,

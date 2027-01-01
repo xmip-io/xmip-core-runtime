@@ -303,7 +303,8 @@ impl Taking<'_> {
             self.history.push((Handling::Due, message));
             Event::Due
         } else {
-            let mut arrival = match acts::arrival(self.running, message, &self.made) {
+            let at = (self.running, (&work.journey).into());
+            let mut arrival = match acts::arrival(at, message, &self.made) {
                 Ok(arrival) => arrival,
                 Err(why) => return fail(&work, why),
             };

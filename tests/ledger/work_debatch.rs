@@ -36,7 +36,7 @@ const SPLITS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     <bpmn:startEvent id="Arrived"/>
     <bpmn:task id="Mark">
       <bpmn:dataOutputAssociation id="Marked">
-        <bpmn:assignment><bpmn:from>'split'</bpmn:from><bpmn:to>Status</bpmn:to></bpmn:assignment>
+        <bpmn:assignment><bpmn:from>"split"</bpmn:from><bpmn:to>message.Status</bpmn:to></bpmn:assignment>
       </bpmn:dataOutputAssociation>
     </bpmn:task>
     <bpmn:serviceTask id="Split">
@@ -47,7 +47,7 @@ const SPLITS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     </bpmn:boundaryEvent>
     <bpmn:task id="Unsplit">
       <bpmn:dataOutputAssociation id="Unmarked">
-        <bpmn:assignment><bpmn:from>'refused'</bpmn:from><bpmn:to>Status</bpmn:to></bpmn:assignment>
+        <bpmn:assignment><bpmn:from>"refused"</bpmn:from><bpmn:to>message.Status</bpmn:to></bpmn:assignment>
       </bpmn:dataOutputAssociation>
     </bpmn:task>
     <bpmn:sendTask id="Report"/>
@@ -102,17 +102,17 @@ pub(super) fn routes() -> Vec<Subscription> {
         route(
             "work",
             Subscriber::WorkProcess("Splits".into()),
-            &format!("exists {} and not exists Status", client()),
+            &format!("{}.is_some() && message.Status.is_none()", client()),
         ),
         route(
             "lines",
             Subscriber::SendPort("Lines".into()),
-            "Status = 'split'",
+            "message.Status == \"split\"",
         ),
         route(
             "refused",
             Subscriber::SendPort("Refused".into()),
-            "Status = 'refused'",
+            "message.Status == \"refused\"",
         ),
     ]
 }
@@ -188,7 +188,8 @@ fn an_unroutable_last_child_leaves_no_publishable_prefix() {
         subscriptions[1] = Subscription::new(
             "lines",
             Subscriber::SendPort("Lines".into()),
-            Expression::parse("Status = 'split' and debatch.position < 3").expect("filter"),
+            Expression::parse("message.Status == \"split\" && message.debatch.position < 3")
+                .expect("filter"),
         );
         on_working_node(
             &storage,

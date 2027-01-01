@@ -581,7 +581,7 @@ filter = "true"
         let (text, node) = orders();
         let broken = text.replace(
             "filter = \"true\"",
-            "filter = \"MessageType = 'Order' + 1\"",
+            "filter = 'message.MessageType == \"Order\" + 1'",
         );
         assert_ne!(broken, text);
         let (_directory, path) = written(&broken, "filter");

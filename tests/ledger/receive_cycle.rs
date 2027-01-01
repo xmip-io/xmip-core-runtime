@@ -55,7 +55,7 @@ pub(crate) fn on_runtime<T>(
 ) -> T {
     let subscriptions = [subscription(
         "onward",
-        "xmip.transport.mechanism = 'circumstance'",
+        "stream.transport.mechanism == \"circumstance\"",
     )];
     on_runtime_with(storage, chunk, &subscriptions, run)
 }
@@ -217,7 +217,7 @@ pub(crate) fn receiving_large<T>(
 ) -> T {
     let subscriptions = [subscription(
         "onward",
-        "xmip.transport.mechanism = 'circumstance'",
+        "stream.transport.mechanism == \"circumstance\"",
     )];
     let sender = Sender {
         sends: Sends {

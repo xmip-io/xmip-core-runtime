@@ -49,8 +49,8 @@ contract = "json-schema"
 demote = "WriteCopy""#,
         )
         .replace(
-            "xmip.transport.mechanism = 'circumstance'",
-            "Customer = 'A'",
+            "stream.transport.mechanism == \"circumstance\"",
+            "message.Customer == \"A\"",
         );
     design.push_str(STEPS);
     design

@@ -71,7 +71,7 @@ pub(super) fn by_content() -> [Subscription; 1] {
     [Subscription::new(
         "orders",
         Subscriber::SendPort("Out".to_string()),
-        Expression::parse("\"content:dot:order.id\" = 'A-1'").expect("compiles"),
+        Expression::parse("message.dot(\"order.id\") == \"A-1\"").expect("compiles"),
     )]
 }
 

@@ -44,10 +44,10 @@ pub(super) fn in_parts(deadline: &str) -> String {
     </bpmn:startEvent>
     <bpmn:task id="Note">
       <bpmn:dataOutputAssociation id="NoteOrdered"><bpmn:targetRef>OrderedData</bpmn:targetRef>
-        <bpmn:assignment><bpmn:from>http.header.x-lines</bpmn:from><bpmn:to>Ordered</bpmn:to></bpmn:assignment>
+        <bpmn:assignment><bpmn:from>stream.http.header["x-lines"]</bpmn:from><bpmn:to>workprocess.Ordered</bpmn:to></bpmn:assignment>
       </bpmn:dataOutputAssociation>
       <bpmn:dataOutputAssociation id="NoteDelivered"><bpmn:targetRef>DeliveredData</bpmn:targetRef>
-        <bpmn:assignment><bpmn:from>0</bpmn:from><bpmn:to>Delivered</bpmn:to></bpmn:assignment>
+        <bpmn:assignment><bpmn:from>0</bpmn:from><bpmn:to>workprocess.Delivered</bpmn:to></bpmn:assignment>
       </bpmn:dataOutputAssociation>
     </bpmn:task>
     <bpmn:subProcess id="Deliver">
@@ -61,7 +61,7 @@ pub(super) fn in_parts(deadline: &str) -> String {
       </bpmn:serviceTask>
       <bpmn:task id="Count">
         <bpmn:dataOutputAssociation id="Counted"><bpmn:targetRef>DeliveredData</bpmn:targetRef>
-          <bpmn:assignment><bpmn:from>Delivered + http.header.x-lines</bpmn:from><bpmn:to>Delivered</bpmn:to></bpmn:assignment>
+          <bpmn:assignment><bpmn:from>workprocess.Delivered + stream.http.header["x-lines"]</bpmn:from><bpmn:to>workprocess.Delivered</bpmn:to></bpmn:assignment>
         </bpmn:dataOutputAssociation>
       </bpmn:task>
       <bpmn:exclusiveGateway id="Done" default="NotYet"/>
@@ -72,7 +72,7 @@ pub(super) fn in_parts(deadline: &str) -> String {
       <bpmn:sequenceFlow id="ToCount" sourceRef="Check" targetRef="Count"/>
       <bpmn:sequenceFlow id="ToDone" sourceRef="Count" targetRef="Done"/>
       <bpmn:sequenceFlow id="Delivered" sourceRef="Done" targetRef="All">
-        <bpmn:conditionExpression>Delivered &gt;= Ordered</bpmn:conditionExpression>
+        <bpmn:conditionExpression>workprocess.Delivered &gt;= workprocess.Ordered</bpmn:conditionExpression>
       </bpmn:sequenceFlow>
       <bpmn:sequenceFlow id="NotYet" sourceRef="Done" targetRef="Again"/>
     </bpmn:subProcess>
@@ -82,7 +82,7 @@ pub(super) fn in_parts(deadline: &str) -> String {
     <bpmn:endEvent id="Overdue"><bpmn:errorEventDefinition errorRef="Late"/></bpmn:endEvent>
     <bpmn:task id="Mark">
       <bpmn:dataOutputAssociation id="Marked">
-        <bpmn:assignment><bpmn:from>'delivered'</bpmn:from><bpmn:to>Status</bpmn:to></bpmn:assignment>
+        <bpmn:assignment><bpmn:from>"delivered"</bpmn:from><bpmn:to>message.Status</bpmn:to></bpmn:assignment>
       </bpmn:dataOutputAssociation>
     </bpmn:task>
     <bpmn:sendTask id="Confirm"/>
@@ -153,12 +153,12 @@ fn routes() -> Vec<Subscription> {
         route(
             "work",
             Subscriber::WorkProcess("InParts".into()),
-            &format!("exists {} and not exists Status", client()),
+            &format!("{}.is_some() && message.Status.is_none()", client()),
         ),
         route(
             "out",
             Subscriber::SendPort("Out".into()),
-            "Status = 'delivered'",
+            "message.Status == \"delivered\"",
         ),
     ]
 }

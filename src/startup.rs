@@ -10,7 +10,7 @@ use std::sync::Arc;
 use configure::ConfiguredLocation;
 use identity::authenticate::Authenticator;
 use node::Stage;
-use route::{CONTEXT, Gathering, Source, split};
+use route::{Gathering, Source};
 use transport::{Guard, NodeLocation, NodeStart, Pinned};
 use xcore::settings::Applies;
 
@@ -176,11 +176,7 @@ pub(crate) fn load(
         register(format!("transport:{technology}"), technology, Load::Linked);
     }
 
-    let read: BTreeSet<&str> = gathering
-        .properties()
-        .map(|property| split(property).0)
-        .filter(|technology| *technology != CONTEXT)
-        .collect();
+    let read = gathering.technologies();
     for source in linked
         .sources
         .iter()
