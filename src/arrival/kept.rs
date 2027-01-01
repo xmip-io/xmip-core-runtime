@@ -43,7 +43,7 @@ pub(super) fn keep(
     } else {
         gate.ceiling.bytes().saturating_add(1)
     };
-    let (ledgered, digest) = write_digested(
+    let written = write_digested(
         runtime.storage.as_ref(),
         id,
         &mut (&mut body).take(most),
@@ -51,7 +51,7 @@ pub(super) fn keep(
         source,
     )
     .map_err(|reason| Box::new(Arrived::Failed { reason }))?;
-    let length = ledgered.length;
+    let (length, digest) = (written.kept.length, written.digest);
     if !large && length > gate.ceiling.bytes() {
         let over = gate
             .ceiling
@@ -60,9 +60,7 @@ pub(super) fn keep(
             reason: Refused::Ceiling(over),
         }));
     }
-    let stream = ledgered
-        .base(runtime.storage, None)
-        .whole_within(gate.ceiling.bytes());
+    let stream = written.base(runtime.storage, gate.ceiling);
     Ok((((id, stream), body.head), length, digest))
 }
 

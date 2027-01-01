@@ -31,16 +31,25 @@
 //! read back the same way: [`Kept::stream`] is the Stream kept in the
 //! Ledger, its content [`Chunks`] read a chunk at a time, so Message
 //! creation and every gate after it hold no more of it than they read.
+//!
+//! **One that is a single chunk is not read back** ([`Written::base`]): the
+//! Xmip Stream keeps the bytes that came in, the same ones that were
+//! written, and every gate and every send of this node reads those. They
+//! are let go with the Xmip Message; a node that has started again reads
+//! the Ledger.
 
 use std::io::{self, Read};
 use std::sync::Arc;
 
 use codec::CodecError;
+use persist::PersistError;
 use persist::storage::{
     ChunkReader, Chunked, XmipStorage, XmipStreamChunk, XmipStreamDigest, XmipStreamRecord,
 };
 use stream::{BaseStream, Content, XmipStream};
-use xcore::{Word, XmipStreamId};
+use xcore::{SharedBytes, Word, XmipStreamId};
+
+use crate::budget::Ceiling;
 
 mod audit_chain;
 mod delivery;
@@ -89,6 +98,34 @@ impl Kept {
     pub fn base(&self, storage: &Arc<dyn XmipStorage>, media_type: Option<Word>) -> BaseStream {
         let chunks = Chunks::of(Arc::clone(storage), self.stream, self.length);
         BaseStream::kept(self.length, media_type, Arc::new(chunks))
+    }
+}
+
+/// A Stream [`write_digested`] has written: what the Ledger holds of it, the
+/// SHA-256 of its bytes and, where they are one chunk, the bytes themselves.
+pub(crate) struct Written {
+    pub(crate) kept: Kept,
+    pub(crate) digest: [u8; 32],
+    only: Option<SharedBytes>,
+}
+
+impl Written {
+    fn of(kept: Kept, digest: [u8; 32], last: &SharedBytes) -> Self {
+        let only = (kept.chunks == 1).then(|| last.clone());
+        Self { kept, digest, only }
+    }
+
+    /// What the Xmip Stream made of it encapsulates: the bytes that came in,
+    /// shared with what was written and never read back (the owner,
+    /// 2026-12-30: *Reuse the incoming stream if possible*), and where they
+    /// are more than one chunk, or more than `ceiling`, its bytes where they
+    /// are kept, read whole by nothing above `ceiling`.
+    pub(crate) fn base(self, storage: &Arc<dyn XmipStorage>, ceiling: Ceiling) -> BaseStream {
+        let most = ceiling.bytes();
+        match self.only.filter(|_| self.kept.length <= most) {
+            Some(bytes) => BaseStream::new(bytes, None),
+            None => self.kept.base(storage, None).whole_within(most),
+        }
     }
 }
 
@@ -207,7 +244,7 @@ pub fn write_stream(
     content: &mut dyn Read,
     chunk: usize,
 ) -> Result<Kept, String> {
-    write_digested(storage, stream, content, chunk, None).map(|(kept, _)| kept)
+    write_digested(storage, stream, content, chunk, None).map(|written| written.kept)
 }
 
 pub(crate) fn write_digested(
@@ -216,7 +253,7 @@ pub(crate) fn write_digested(
     content: &mut dyn Read,
     chunk: usize,
     source: Option<&crate::message_path::Source>,
-) -> Result<(Kept, [u8; 32]), String> {
+) -> Result<Written, String> {
     let chunk = chunk.max(1);
     let mut kept = Kept {
         stream,
@@ -237,35 +274,73 @@ pub(crate) fn write_digested(
         let written = XmipStreamChunk {
             stream,
             index: kept.chunks,
-            bytes: pending,
+            bytes: pending.into(),
         };
-        let refused = |failed| format!("Xmip Storage did not take the Stream {stream}: {failed}");
         kept.chunks += 1;
         let Some(next) = next else {
-            // The last chunk, and the Stream's own record with it: the one
-            // home of its length and its digest
-            // (`persist::storage::XmipStreamRecord`).
-            let ended = XmipStreamRecord {
-                stream,
-                length: kept.length,
-                chunks: kept.chunks,
-                digest: digest.finish(),
-                written_unix_nanos: 0,
-            };
-            match source {
-                Some(input) => input.append(written, Some(ended)),
-                None => storage.write_stream(&written, &ended),
-            }
-            .map_err(refused)?;
-            return Ok((kept, ended.digest));
+            return end((storage, source), written, (kept, digest));
         };
         match source {
             Some(input) => input.append(written, None),
             None => storage.write_chunk(&written),
         }
-        .map_err(refused)?;
+        .map_err(|failed| not_taken(stream, &failed))?;
         pending = next;
     }
+}
+
+/// `bytes`, in memory whole, written as [`write_digested`] writes them: as
+/// they are where they are one chunk, shared with what holds them.
+pub(crate) fn write_held(
+    storage: &dyn XmipStorage,
+    stream: XmipStreamId,
+    bytes: SharedBytes,
+    chunk: usize,
+    source: Option<&crate::message_path::Source>,
+) -> Result<Written, String> {
+    if bytes.len() > chunk {
+        return write_digested(storage, stream, &mut &*bytes, chunk, source);
+    }
+    let kept = Kept {
+        stream,
+        length: bytes.len() as u64,
+        chunks: 1,
+    };
+    let mut digest = XmipStreamDigest::default();
+    digest.update(&bytes);
+    let only = XmipStreamChunk {
+        stream,
+        index: 0,
+        bytes,
+    };
+    end((storage, source), only, (kept, digest))
+}
+
+/// The last chunk, and the Stream's own record with it: the one home of its
+/// length and its digest (`persist::storage::XmipStreamRecord`).
+fn end(
+    (storage, source): (&dyn XmipStorage, Option<&crate::message_path::Source>),
+    last: XmipStreamChunk,
+    (kept, digest): (Kept, XmipStreamDigest),
+) -> Result<Written, String> {
+    let ended = XmipStreamRecord {
+        stream: kept.stream,
+        length: kept.length,
+        chunks: kept.chunks,
+        digest: digest.finish(),
+        written_unix_nanos: 0,
+    };
+    let bytes = last.bytes.clone();
+    match source {
+        Some(input) => input.append(last, Some(ended)),
+        None => storage.write_stream(&last, &ended),
+    }
+    .map_err(|failed| not_taken(kept.stream, &failed))?;
+    Ok(Written::of(kept, ended.digest, &bytes))
+}
+
+fn not_taken(stream: XmipStreamId, failed: &PersistError) -> String {
+    format!("Xmip Storage did not take the Stream {stream}: {failed}")
 }
 
 /// Up to `chunk` bytes of `content`: fewer only at its end. Held as they
@@ -350,7 +425,7 @@ mod tests {
                     .read_chunk(stream, index)
                     .expect("read")
                     .expect("there");
-                read.extend(written.bytes);
+                read.extend_from_slice(&written.bytes);
             }
             assert_eq!(read, content, "{chunk}");
             assert_matches!(storage.read_chunk(stream, chunks).expect("read"), None);

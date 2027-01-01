@@ -114,7 +114,7 @@ pub(crate) fn through(
         let chunk = XmipStreamChunk {
             stream: payload.id(),
             index: 0,
-            bytes: payload.load().map_err(|why| why.to_string())?.to_vec(),
+            bytes: payload.shared().map_err(|why| why.to_string())?,
         };
         let (mut child, mut prepared) = plan(&publish, pickup, gate, &arrived)?;
         runtime.send.withdrawn(&prepared.lined);

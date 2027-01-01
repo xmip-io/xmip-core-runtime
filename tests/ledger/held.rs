@@ -115,7 +115,7 @@ fn a_held_message_picked_up_moves_to_its_send_ports_queue_in_one_write() {
         );
         let message = journey.message();
         let chunk = storage.read_chunk(message.stream_id, 0).expect("read");
-        assert_eq!(chunk.expect("its Stream").bytes, b"order 1");
+        assert_eq!(chunk.expect("its Stream").bytes, *b"order 1");
 
         // This node sends no Location of that Port: the move kept no claim,
         // so a node that does takes it up at once.

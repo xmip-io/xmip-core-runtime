@@ -7,7 +7,9 @@
 //! a chunk at a time and held to its length as every read of the Ledger is
 //! (`persist::storage::ChunkReader`); every departure of the same Stream in
 //! flight here takes each chunk from that read, the chunk itself lent, never
-//! copied. Until 2026-10-19 each departure read the Message whole.
+//! copied. Until 2026-10-19 each departure read the Message whole. A Stream
+//! whose bytes are in memory, as one of a single chunk is that this node
+//! received, is read from there and not from Xmip Storage (closed problem 745).
 //!
 //! **What is held is bounded for each Stream.** A read keeps the last
 //! chunks it took — one where a departure reads it alone, and
@@ -47,7 +49,7 @@ use std::time::Duration;
 use xcore::lock::Locked;
 
 use persist::storage::{ChunkReader, XmipStorage};
-use xcore::{Clock, XmipStreamId};
+use xcore::{Clock, SharedBytes, XmipStreamId};
 
 use one_read::{Next, OneRead, leave};
 
@@ -175,7 +177,23 @@ impl XmipStreamShare {
 struct Sections<'a> {
     share: &'a XmipStreamShare,
     remaining: std::slice::Iter<'a, message::XmipMessageSection>,
-    current: Option<Lent>,
+    current: Option<Section<'a>>,
+}
+
+/// What one Section is read from: the bytes that came in, where its Xmip
+/// Stream has them in memory, else the Ledger.
+enum Section<'a> {
+    Held(&'a [u8]),
+    Lent(Lent),
+}
+
+impl Read for Section<'_> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Held(bytes) => bytes.read(out),
+            Self::Lent(lent) => lent.read(out),
+        }
+    }
 }
 
 impl Read for Sections<'_> {
@@ -194,8 +212,11 @@ impl Read for Sections<'_> {
             let Some(section) = self.remaining.next() else {
                 return Ok(0);
             };
-            let stream = &section.stream();
-            self.current = Some(self.share.reader(stream.id(), stream.length()));
+            let stream = section.stream();
+            self.current = Some(match stream.in_memory() {
+                Some(bytes) => Section::Held(bytes),
+                None => Section::Lent(self.share.reader(stream.id(), stream.length())),
+            });
         }
     }
 }
@@ -288,11 +309,7 @@ pub struct Lent {
     place: u64,
     /// The bytes of the chunks it took.
     taken: u64,
-    #[expect(
-        clippy::rc_buffer,
-        reason = "a chunk is lent as Xmip Storage read it: an Arc<[u8]> would copy it once more"
-    )]
-    held: Option<Arc<Vec<u8>>>,
+    held: Option<SharedBytes>,
     at: usize,
 }
 
@@ -308,11 +325,7 @@ impl std::fmt::Debug for Lent {
 
 impl Lent {
     /// The next chunk at its place, from the read that reaches it.
-    #[expect(
-        clippy::rc_buffer,
-        reason = "a chunk is lent as Xmip Storage read it: an Arc<[u8]> would copy it once more"
-    )]
-    fn take(&mut self) -> io::Result<Option<Arc<Vec<u8>>>> {
+    fn take(&mut self) -> io::Result<Option<SharedBytes>> {
         if let Some(to) = self.shared.moved(&self.read, self.number, self.place) {
             self.read = to;
         }
@@ -414,12 +427,12 @@ mod tests {
         for index in 0..chunks {
             let bytes = (0..size)
                 .map(|at| u8::try_from((index as usize * size + at) % 251).unwrap_or_default())
-                .collect();
+                .collect::<Vec<u8>>();
             storage
                 .write_chunk(&XmipStreamChunk {
                     stream,
                     index,
-                    bytes,
+                    bytes: bytes.into(),
                 })
                 .expect("chunk");
         }

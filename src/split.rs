@@ -44,7 +44,7 @@ pub const ITEM: &str = "record";
 /// Process's Debatch throws where any was.
 pub const REFUSED: &str = "record-refused";
 
-use crate::ledger::write_stream;
+use crate::ledger::write_held;
 
 /// One record a [`Split`] found complete.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -179,7 +179,7 @@ impl<'a> Splitting<'a> {
             match record {
                 // Once one failed nothing is made, so nothing more is kept.
                 Record::Part(bytes) if self.failures.is_empty() => {
-                    let part = self.part(&bytes)?;
+                    let part = self.part(bytes)?;
                     self.written.push(part);
                 }
                 Record::Part(_) => self.failures.succeed(position, None),
@@ -202,10 +202,18 @@ impl<'a> Splitting<'a> {
     }
 
     /// `bytes` kept in the Ledger.
-    fn part(&self, mut bytes: &[u8]) -> Result<Part, String> {
+    fn part(&self, bytes: Vec<u8>) -> Result<Part, String> {
         let stream = XmipStreamId::new(self.ids.next_u128());
-        let kept = write_stream(self.storage.as_ref(), stream, &mut bytes, self.chunk)?;
-        Ok((stream, kept.base(self.storage, None)))
+        // Read back where it is asked for: a batch's parts are not held
+        // together in memory.
+        let written = write_held(
+            self.storage.as_ref(),
+            stream,
+            bytes.into(),
+            self.chunk,
+            None,
+        )?;
+        Ok((stream, written.kept.base(self.storage, None)))
     }
 }
 

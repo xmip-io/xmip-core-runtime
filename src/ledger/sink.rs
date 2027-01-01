@@ -1,6 +1,8 @@
 //! The push side of Ledger streaming. A full chunk waits until the next
 //! byte or finish, so the final chunk and Stream record always go together.
-use super::{Kept, XmipStorage, XmipStreamChunk, XmipStreamDigest, XmipStreamId, XmipStreamRecord};
+use super::{
+    Kept, Written, XmipStorage, XmipStreamChunk, XmipStreamDigest, XmipStreamId, XmipStreamRecord,
+};
 use crate::encoding::Head;
 use std::io::{self, Write};
 
@@ -59,11 +61,11 @@ impl<'a> Sink<'a> {
         Ok(XmipStreamChunk {
             stream: self.kept.stream,
             index,
-            bytes,
+            bytes: bytes.into(),
         })
     }
 
-    pub(crate) fn finish(mut self) -> Result<Kept, String> {
+    pub(crate) fn finish(mut self) -> Result<Written, String> {
         if let Some(reason) = self.failure.take() {
             return Err(reason);
         }
@@ -78,6 +80,7 @@ impl<'a> Sink<'a> {
             digest: self.digest.finish(),
             written_unix_nanos: 0,
         };
+        let (digest, bytes) = (record.digest, last.bytes.clone());
         if let Some(private) = self.private {
             private.append(last, Some(record))
         } else if last.index == 0 {
@@ -86,7 +89,7 @@ impl<'a> Sink<'a> {
             self.storage.prepare_chunk(last, Some(record))
         }
         .map_err(|why| why.to_string())?;
-        Ok(self.kept)
+        Ok(Written::of(self.kept, digest, &bytes))
     }
 }
 
@@ -142,7 +145,7 @@ mod tests {
                 assert!(sink.pending.len() <= 8);
             }
             assert!(storage.read_stream(id).expect("uncommitted").is_none());
-            let kept = sink.finish().expect("finished");
+            let kept = sink.finish().expect("finished").kept;
             assert_eq!(kept.chunks, u32::from(length).div_ceil(8).max(1));
             let stream = kept.stream(storage, None);
             let mut read = Vec::new();

@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use persist::storage::ChunkReader;
-use xcore::Clock;
 use xcore::clock::between;
 use xcore::wake::Wake;
+use xcore::{Clock, SharedBytes};
 
 use xcore::lock::Locked;
 
@@ -32,12 +32,7 @@ pub(super) struct Source {
     /// What reads on; `None` while a departure reads the next chunk with it
     /// ([`Taking`]), the source's lock let go of meanwhile.
     reader: Option<ChunkReader<'static>>,
-    #[expect(
-        clippy::rc_buffer,
-        reason = "a chunk is kept as Xmip Storage read it, its Vec moved in whole: an Arc<[u8]> \
-                  would copy every chunk once more"
-    )]
-    pub(super) window: VecDeque<Arc<Vec<u8>>>,
+    pub(super) window: VecDeque<SharedBytes>,
     /// The place in the Stream of the window's first chunk; the read's
     /// next is the window's end, `first + window.len()`.
     first: u64,
@@ -58,11 +53,7 @@ pub(super) struct Reader {
 
 /// What a read gives a departure for the chunk at its place.
 pub(super) enum Next {
-    #[expect(
-        clippy::rc_buffer,
-        reason = "a chunk is lent as Xmip Storage read it: an Arc<[u8]> would copy it once more"
-    )]
-    Chunk(Arc<Vec<u8>>),
+    Chunk(SharedBytes),
     End,
     Behind,
 }
@@ -114,10 +105,10 @@ impl Source {
     }
 
     /// What Xmip Storage answered for the next chunk, kept.
-    fn answered(&mut self, next: io::Result<Option<Vec<u8>>>) {
+    fn answered(&mut self, next: io::Result<Option<SharedBytes>>) {
         match next {
             Ok(Some(chunk)) => {
-                self.window.push_back(Arc::new(chunk));
+                self.window.push_back(chunk);
                 while self.window.len() > kept(self.readers.len()) {
                     self.window.pop_front();
                     self.first += 1;
@@ -205,7 +196,7 @@ impl OneRead {
                 return Ok(Next::Behind);
             };
             let ahead = usize::try_from(ahead).unwrap_or(usize::MAX);
-            if let Some(chunk) = source.window.get(ahead).map(Arc::clone) {
+            if let Some(chunk) = source.window.get(ahead).cloned() {
                 if let Some(me) = source.reader(number) {
                     me.next = place + 1;
                     me.took = self.clock.monotonic_nanos();

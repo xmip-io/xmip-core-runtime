@@ -70,7 +70,7 @@ fn converted(storage: &dyn persist::storage::XmipStorage) {
     let chunk = XmipStreamChunk {
         stream,
         index: 0,
-        bytes,
+        bytes: bytes.into(),
     };
     storage
         .receive_input(ReceiveInput::Append(chunk, Some(end)))

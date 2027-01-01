@@ -366,7 +366,7 @@ fn a_new_history_after_blackout_reuses_matching_records_on_both_disks() {
     let chunk = |index| XmipStreamChunk {
         stream: XmipStreamId::new(900),
         index,
-        bytes: vec![u8::try_from(index).expect("byte"); 64 * 1024],
+        bytes: vec![u8::try_from(index).expect("byte"); 64 * 1024].into(),
     };
     let store = before.connect();
     for index in 0..64 {

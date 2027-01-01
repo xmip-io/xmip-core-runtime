@@ -28,7 +28,7 @@ pub(super) fn read(
             Record::Part(bytes) => {
                 if check_contracts || framing.errors.is_empty() {
                     stage.charge(size_of::<Kept>())?;
-                    stage.save(XmipStreamId::new(runtime.ids.next_u128()), bytes)?;
+                    stage.save(XmipStreamId::new(runtime.ids.next_u128()), bytes.into())?;
                 }
             }
             Record::Refused(why) => {

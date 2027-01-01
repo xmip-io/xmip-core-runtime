@@ -10,6 +10,7 @@ use xcore::{SectionId, Word, XmipMessageId, XmipStreamId};
 use super::{Action, Check, Contracts};
 use crate::budget::Ceiling;
 use crate::encoding::{Head, made};
+use crate::ledger::{write_digested, write_held};
 use crate::message_path::Runtime;
 use crate::outcome::{Arrived, Refused};
 use crate::split::Part;
@@ -242,8 +243,7 @@ impl Contracts {
             source = output
                 .finish()
                 .map_err(failed)?
-                .base(runtime.storage, None)
-                .whole_within(ceiling.bytes());
+                .base(runtime.storage, ceiling);
         }
         Ok(((id, source), head))
     }
@@ -277,18 +277,16 @@ fn keep(
     payload: &XmipStream,
     private: Option<&crate::message_path::Source>,
 ) -> Result<(), Box<Arrived>> {
-    let mut bytes = payload.reader().map_err(|why| {
-        Box::new(Arrived::Failed {
-            reason: why.to_string(),
-        })
-    })?;
-    crate::ledger::write_digested(
-        runtime.storage.as_ref(),
-        payload.id(),
-        &mut bytes,
-        runtime.chunk,
-        private,
-    )
-    .map_err(|reason| Box::new(Arrived::Failed { reason }))?;
+    let (storage, chunk) = (runtime.storage.as_ref(), runtime.chunk);
+    let written = match payload.in_memory() {
+        Some(bytes) => write_held(storage, payload.id(), bytes.clone(), chunk, private),
+        None => payload
+            .reader()
+            .map_err(|why| why.to_string())
+            .and_then(|mut bytes| {
+                write_digested(storage, payload.id(), &mut bytes, chunk, private)
+            }),
+    };
+    written.map_err(|reason| Box::new(Arrived::Failed { reason }))?;
     Ok(())
 }

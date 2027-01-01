@@ -147,7 +147,7 @@ fn ordered_checkpoint_and_journey_survive_both_storage_processes_dying() {
             XmipStreamChunk {
                 stream,
                 index: 0,
-                bytes,
+                bytes: bytes.into(),
             },
             Some(record),
         ))

@@ -13,7 +13,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 pub(super) use through::{streamed, through};
-use xcore::{Outcomes, XmipMessageId, XmipStreamId};
+use xcore::{Outcomes, SharedBytes, XmipMessageId, XmipStreamId};
 
 use crate::ledger::{Chunks, Kept};
 use crate::message_path::Runtime;
@@ -102,7 +102,7 @@ impl Staged {
     pub(crate) fn committed(&self) {
         self.finished.store(true, Ordering::Release);
     }
-    fn save(&mut self, stream: XmipStreamId, bytes: Vec<u8>) -> Result<(), String> {
+    fn save(&mut self, stream: XmipStreamId, bytes: SharedBytes) -> Result<(), String> {
         let length = bytes.len() as u64;
         if self.memory.is_some() {
             self.charge(
@@ -158,7 +158,7 @@ fn inline_chunk((id, base): &Part) -> Result<XmipStreamChunk, String> {
     Ok(XmipStreamChunk {
         stream: *id,
         index: 0,
-        bytes: base.load().map_err(|why| why.to_string())?.to_vec(),
+        bytes: base.shared().map_err(|why| why.to_string())?,
     })
 }
 
@@ -253,7 +253,7 @@ impl Staged {
             if payload.id() != kept.stream {
                 self.save(
                     payload.id(),
-                    payload.load().map_err(|why| why.to_string())?.to_vec(),
+                    payload.shared().map_err(|why| why.to_string())?,
                 )?;
                 if let Some(memory) = &mut self.memory {
                     memory.swap_remove(slot);

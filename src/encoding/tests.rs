@@ -165,9 +165,28 @@ fn a_refusal_says_the_encodings_and_never_the_content() {
 
 #[test]
 fn a_read_that_failed_is_told_as_itself_and_never_as_the_encodings() {
-    let made = message(&[(b"a", Some("UTF-8"))], None);
+    // Said to be kept in the Ledger, and never written there.
+    let kept = crate::ledger::Kept {
+        stream: XmipStreamId::new(0x745),
+        length: 1,
+        chunks: 1,
+    };
+    let base = kept
+        .base(crate::ledger::in_memory(), None)
+        .written_in(Some(Encoding::UTF_8));
+    let stream = XmipStream::of(kept.stream, None, base);
+    let made = XmipMessage::received(
+        XmipMessageId::new(9),
+        vec![XmipMessageSection::new(
+            SectionId::new(1),
+            None,
+            stream,
+            None,
+        )],
+        Context::new(),
+        XmipMessageTreatment::PASS_THROUGH,
+    );
     let leaving = Leaving::of(Some(Encoding::UTF_16LE), &made).expect("another encoding");
-    // Never written to the Ledger, which is where a share reads.
     let (retryable, said) = leaving
         .measured(&share(), made.sections())
         .expect_err("nothing is kept");

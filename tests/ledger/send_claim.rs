@@ -177,9 +177,11 @@ fn a_claim_lost_while_the_message_is_read_starts_no_send() {
     let storage: Arc<dyn XmipStorage> = Arc::<Failing>::clone(&failing);
     let (reading, go) = (Arc::<AtomicBool>::default(), Arc::<AtomicBool>::default());
     let (far, taken) = FarEnd::answering(taking());
+    // In chunks of four bytes the order is two, so its send reads it back;
+    // one of a single chunk is in memory.
     on_node(
         &storage,
-        (CHUNK, &onward()),
+        (4, &onward()),
         sender(node(), far, out(|_| {})),
         |runtime, pickup, gate| {
             let ((), _) = dispatching(runtime, |told| {

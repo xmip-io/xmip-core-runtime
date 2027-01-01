@@ -41,7 +41,7 @@ pub fn apply_assignment(
 pub fn apply_transformation(
     ids: &dyn IdGenerator,
     message: &XmipMessage,
-    bytes: impl Into<std::sync::Arc<[u8]>>,
+    bytes: impl Into<xcore::SharedBytes>,
     media_type: Option<Word>,
 ) -> XmipMessage {
     let stream_id = XmipStreamId::new(ids.next_u128());
