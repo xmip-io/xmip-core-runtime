@@ -72,7 +72,7 @@ pub(super) fn in_parts(deadline: &str) -> String {
       <bpmn:sequenceFlow id="ToCount" sourceRef="Check" targetRef="Count"/>
       <bpmn:sequenceFlow id="ToDone" sourceRef="Count" targetRef="Done"/>
       <bpmn:sequenceFlow id="Delivered" sourceRef="Done" targetRef="All">
-        <bpmn:conditionExpression>workprocess.Delivered &gt;= workprocess.Ordered</bpmn:conditionExpression>
+        <bpmn:conditionExpression>workprocess.Delivered &gt;= workprocess.Ordered as f64</bpmn:conditionExpression>
       </bpmn:sequenceFlow>
       <bpmn:sequenceFlow id="NotYet" sourceRef="Done" targetRef="Again"/>
     </bpmn:subProcess>
