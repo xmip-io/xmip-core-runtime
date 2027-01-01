@@ -80,9 +80,9 @@ mod tests {
 
         assert_eq!(received.arriving, Arriving::Detected);
         assert_eq!(received.source_uri, "http://192.0.2.10:4711/in");
-        let observed = received.observed();
-        assert!(observed.contains(&(PEER_ADDRESS.into(), "192.0.2.10:4711".into())));
-        assert!(observed.contains(&(HTTP_AUTHORIZATION.into(), "Bearer t-1".into())));
+        let arrival = received.arrival();
+        assert_eq!(arrival.property(PEER_ADDRESS), Some("192.0.2.10:4711"));
+        assert_eq!(arrival.property(HTTP_AUTHORIZATION), Some("Bearer t-1"));
         assert_eq!(
             received.headers,
             [(

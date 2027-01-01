@@ -12,7 +12,7 @@
 
 use context::Context;
 use context::property::{HTTP_QUERY_PREFIX, HTTP_URI, SOURCE_URI, header_of, withheld, word};
-use identity::identify::{Presented, StreamArrival};
+use identity::identify::Presented;
 use receive::ReceivedStream;
 use xcore::{ScalarValue, Word};
 
@@ -44,12 +44,7 @@ pub(super) fn proofs(received: &ReceivedStream, claims: &[Presented]) -> Vec<Wor
 /// `proofs` that [`proofs`] found.
 pub(super) fn propagated(received: &ReceivedStream, proofs: &[Word]) -> Context {
     let kept = |name: &str| !withheld(name) && !proofs.iter().any(|proof| *proof == *name);
-    let source = StreamArrival::new(
-        received.arriving,
-        &received.source_uri,
-        &received.transport_properties,
-    )
-    .kept_source();
+    let source = received.arrival().kept_source();
 
     let room = received.headers.len() + received.transport_properties.len() + 1;
     let mut context = Context::with_room(room);

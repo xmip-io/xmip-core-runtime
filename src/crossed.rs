@@ -126,7 +126,11 @@ impl Crossed {
             last: at,
         };
         let mut held = self.held.locked();
-        held.counts.entry(key.clone()).or_default().add(counted);
+        // One it has counted before is found by its key, and copies none of it.
+        match held.counts.get_mut(&key) {
+            Some(counts) => counts.add(counted),
+            None => held.counts.entry(key.clone()).or_default().add(counted),
+        }
         held.changed.insert(key);
     }
 

@@ -118,10 +118,10 @@ pub(crate) fn message_record(message: &XmipMessage) -> XmipMessageRecord {
         facts: XmipMessageFacts {
             previous_message: message.previous_message_id().map(XmipMessageId::value),
             generation: message.generation(),
-            created_by: message.created_by().word().to_string(),
-            priority: treatment.priority.word().to_string(),
-            execution_profile: treatment.execution_profile.word().to_string(),
-            durability: treatment.durability.word().to_string(),
+            created_by: message.created_by().word().into(),
+            priority: treatment.priority.word().into(),
+            execution_profile: treatment.execution_profile.word().into(),
+            durability: treatment.durability.word().into(),
             size_bytes: message
                 .sections()
                 .iter()

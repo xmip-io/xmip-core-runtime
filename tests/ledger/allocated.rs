@@ -1,6 +1,6 @@
 //! How many allocations a Message's Context costs: as a Stream arrives with
 //! headers, as the next Message is made with one value more, and as a Message
-//! is read back from its record (open problem 739). A name Xmip writes and a
+//! is read back from its record (closed problem 739). A name Xmip writes and a
 //! word it fixes are the program's own, and allocate nothing.
 
 use std::hint::black_box;
@@ -29,6 +29,11 @@ const HEADERS: [(&str, &str); 6] = [
     (codec::header::CONTENT_LENGTH, "8"),
     ("X-Order", "INV-0012345"),
 ];
+
+/// The most a whole arrival may allocate, from the incoming stream
+/// taken to the Xmip Message routed and kept. It took 233 on 2027-01-01; an
+/// operating system differs by a few.
+const ARRIVAL: usize = 240;
 
 /// How often each is done for its time.
 const TIMES: u32 = 20_000;
@@ -102,6 +107,7 @@ fn allocated() {
     // address: what arrived. Then the values, the Sections and the Context,
     // and three for the context the Section's Xmip Stream has, whose names and
     // values are the Message's.
+    assert!(arrival <= ARRIVAL, "{arrival} for an arrival");
     assert_eq!(next.0, 1, "the next Message's Context is one allocation");
     assert!(read.0 <= 2 * HEADERS.len() + 12, "{} to read back", read.0);
     eprintln!("ALLOCATED arrival {arrival}, {values} values, next {next:?}, read {read:?}");

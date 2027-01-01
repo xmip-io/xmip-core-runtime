@@ -63,7 +63,7 @@ use context::{IdentityFacts, UncheckedClaim};
 use identity::authenticate::authenticate;
 use identity::authenticate::mechanism;
 use identity::authorize::{Action, Attempt, authorize};
-use identity::identify::{IdentifyError, Presented, StreamArrival, identify_transport};
+use identity::identify::{IdentifyError, Presented, identify_transport};
 use message::{XmipMessage, XmipMessageSection};
 use receive::ReceivedStream;
 use route::{Dispatch, Promoted};
@@ -110,8 +110,9 @@ use propagated::{media_type, proofs, propagated};
 /// The break in the middle is the guarantee. Transport security is mandatory
 /// and finishes before Message creation, so **Xmip never parses content from an
 /// unauthorized sender** — and the type system carries that rather than the
-/// comment, because the transport gate is handed a [`StreamArrival`] and only the
-/// content's gate is handed the Xmip Stream, and neither a [`XmipMessage`].
+/// comment, because the transport gate is handed a
+/// [`StreamArrival`](identity::identify::StreamArrival) and only the content's
+/// gate is handed the Xmip Stream, and neither a [`XmipMessage`].
 #[must_use]
 pub fn arrive(runtime: &Runtime<'_>, gate: &ReceiveGate, received: ReceivedStream) -> Arrived {
     arriving(runtime, gate, received, None, None, &mut None)
@@ -132,8 +133,7 @@ pub(crate) fn arriving(
     // Reading a claim off the connection belongs to a module rather than to
     // whatever transport happened to accept it. It reads everything the
     // transport observed and every text header, under the names it wrote.
-    let observed = received.observed();
-    let arrival = StreamArrival::new(received.arriving, &received.source_uri, &observed);
+    let arrival = received.arrival();
 
     let claims = match identify_transport(runtime.transport_identifiers, &arrival) {
         Ok(claims) => claims,
@@ -411,7 +411,7 @@ mod tests {
     use expression::Expression;
     use identity::authenticate::{Acceptance, Authenticator, Refusal};
     use identity::authorize::Authorizer;
-    use identity::identify::{TransportIdentifier, XmipStreamIdentifier};
+    use identity::identify::{StreamArrival, TransportIdentifier, XmipStreamIdentifier};
     use message::XmipMessageTreatment;
     use party::{Identity, Party, PartyKind};
     use route::{Gathering, Subscriber, Subscription, publish};
