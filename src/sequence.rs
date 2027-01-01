@@ -30,7 +30,7 @@
 //!   go of as it fails where the point's `on_failure` is `skip`, however
 //!   it failed ([`let_go`]).
 //! - **A Send Port Group's is its delivery's** (`group`): held for the
-//!   Messages of the member Journeys one Publication opens through the
+//!   Messages of the member Journeys one Publication creates through the
 //!   Group until every member has succeeded or failed, which Xmip Storage counts too.
 //! - **A Receive Location heads its own by default**: one Stream at a time,
 //!   keyed by its own name, until it names a set that spreads the work.
@@ -58,7 +58,7 @@ pub use late::{Placing, heading, take_late, waits_for_places};
 pub use let_go::{let_go, lets_go};
 pub use queued::Queued;
 
-use crate::ledger::Opening;
+use crate::ledger::Creation;
 use message::XmipMessage;
 use persist::storage::{Hold, named};
 use route::Promoted;
@@ -195,23 +195,23 @@ pub fn received(
     Ok((received, places))
 }
 
-/// The places the Messages of the Journeys of `opening` take in the sequences
+/// The places the Messages of the Journeys of `creation` take in the sequences
 /// of the points they are bound for — a Send Port Group's for their
 /// delivery, a Send Port, the Send Locations it may leave by, or a Work
 /// Process, each naming a Correlation — their keys read from `promoted`,
-/// each Journey opened holding them: taken in the write that opens them, so the
-/// order is the Ledger's.
+/// each Journey created holding them: taken in the write that creates them, so
+/// the order is the Ledger's.
 ///
 /// # Errors
 /// A key part a Message lacks, in words.
 pub fn places(
     cluster: &str,
     sends: &Sends,
-    opening: &mut [Opening],
+    creation: &mut [Creation],
     promoted: &Promoted,
 ) -> Result<Vec<Hold>, String> {
     let mut places = Vec::new();
-    for one in opening {
+    for one in creation {
         let journey = &mut one.journey;
         let group = group_placed(
             cluster,
@@ -227,7 +227,7 @@ pub fn places(
         let member = journey.journey_id().value();
         let points = points_of(sends, &one.to);
         let own = placed(cluster, &points, member, (&*journey).into(), promoted)?;
-        journey.opened_holding = sequenced(&points, &own);
+        journey.created_holding = sequenced(&points, &own);
         places.extend(own);
     }
     Ok(places)

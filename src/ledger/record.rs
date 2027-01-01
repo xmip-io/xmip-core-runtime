@@ -23,7 +23,7 @@ use crate::sequence::lets_go;
 
 /// A Journey as Xmip Storage keeps it, written once: its form, and the
 /// Journey it came from and what caused it, its depth, its Send Port and the
-/// Message it was opened over. Its time is Xmip Storage's.
+/// Message it was created over. Its time is Xmip Storage's.
 pub(crate) fn journey_record(journey: &XmipJourney) -> XmipJourneyRecord {
     let cause = journey.cause();
     XmipJourneyRecord {
@@ -35,7 +35,7 @@ pub(crate) fn journey_record(journey: &XmipJourney) -> XmipJourneyRecord {
             cause_work_process: cause.work_process.clone(),
             depth: journey.depth(),
             send_port: journey.send_port.clone(),
-            message: Some(journey.opened_over().message_id.value()),
+            message: Some(journey.created_over().message_id.value()),
             origin: held(journey).map(|received| received.origin),
             group_delivery: journey.group.as_ref().map(|group| group.delivery),
             ..XmipJourneyFacts::default()
@@ -225,7 +225,7 @@ mod tests {
     use super::*;
     use context::Context;
     use journey::{
-        ChainCause, ChainLimit, XmipJourneyMessageRef, XmipJourneyOpening, XmipJourneyState,
+        ChainCause, ChainLimit, XmipJourneyCreation, XmipJourneyMessageRef, XmipJourneyState,
     };
     use message::{XmipMessageSection, XmipMessageTreatment};
     use stream::XmipStream;
@@ -242,12 +242,12 @@ mod tests {
             stream_id: XmipStreamId::new(9),
         };
         let cause = ChainCause::subscription("billing");
-        let first = XmipJourney::open(XmipJourneyOpening::matched(
+        let first = XmipJourney::create(XmipJourneyCreation::matched(
             XmipJourneyId::new(1),
             cause.clone(),
             over,
         ));
-        let mut opening = XmipJourneyOpening::following(
+        let mut creation = XmipJourneyCreation::following(
             XmipJourneyId::new(2),
             &first,
             cause,
@@ -255,8 +255,8 @@ mod tests {
             over,
         )
         .expect("within the limit");
-        opening.send_port = Some("Billing".to_string());
-        let journey = XmipJourneyStanding::from(XmipJourney::open(opening));
+        creation.send_port = Some("Billing".to_string());
+        let journey = XmipJourneyStanding::from(XmipJourney::create(creation));
         let made = journey_record(&journey);
         assert_eq!(made.facts.depth, 1);
         assert_eq!(made.facts.send_port.as_deref(), Some("Billing"));

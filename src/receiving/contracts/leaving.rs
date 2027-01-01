@@ -69,10 +69,13 @@ impl Contracts {
         } else {
             said
         };
-        let whole = BaseStream::new(whole.bytes, media).written_in(encoding);
-        let first = sections.first().map(|one| one.stream().id());
+        let mut whole = BaseStream::new(whole.bytes, media).written_in(encoding);
+        let first = sections.first().map(message::XmipMessageSection::stream);
+        if let Some(first) = first {
+            whole = whole.with_context_of(first);
+        }
         let id = XmipStreamId::new(runtime.ids.next_u128());
-        let whole = XmipStream::of(id, first, whole);
+        let whole = XmipStream::of(id, first.map(XmipStream::id), whole);
         let routed = message.message_id();
         let mut message = rewritten(runtime, message, whole);
         let gathered = message.message_id();
@@ -102,7 +105,8 @@ impl Contracts {
                 return Err(refused(check.refused()));
             }
             let id = XmipStreamId::new(runtime.ids.next_u128());
-            stream = XmipStream::of(id, Some(stream.id()), BaseStream::new(output.bytes, None));
+            let base = BaseStream::new(output.bytes, None).with_context_of(&stream);
+            stream = XmipStream::of(id, Some(stream.id()), base);
         }
         Ok((leaves, stream))
     }
@@ -131,6 +135,8 @@ fn encoded(
     })?;
     let media = made.shared_media_type();
     let stream = XmipStreamId::new(runtime.ids.next_u128());
-    let base = BaseStream::new(output.bytes, media).written_in(Some(leaving.to));
+    let base = BaseStream::new(output.bytes, media)
+        .written_in(Some(leaving.to))
+        .with_context_of(made);
     Ok(XmipStream::of(stream, Some(made.id()), base))
 }

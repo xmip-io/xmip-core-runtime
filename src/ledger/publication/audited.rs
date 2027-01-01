@@ -8,7 +8,7 @@ use xaudit::audit_record::{AuditRecord, Properties};
 use xaudit::origin::Origin;
 use xcore::{AuditId, Clock, ExecutionPhase, IdGenerator, Severity};
 
-use super::Opened;
+use super::Created;
 use crate::pickup::Versions;
 
 /// The audit record of a Publication (`runtime-model.md` section 9: *every
@@ -16,12 +16,12 @@ use crate::pickup::Versions;
 /// to the runtime database where an audit record is first written
 /// (ADR-0062, amendment 2026-10-01): its identifier minted by `ids`, its
 /// time `clock`'s, from `origin`, saying what the Publication of `message`
-/// at `location` that `opened` its Journeys was ([`Said`]).
+/// at `location` that `created` its Journeys was ([`Said`]).
 pub(super) fn audited(
     (ids, clock, origin): (&dyn IdGenerator, &dyn Clock, &Origin),
     location: &str,
     message: &XmipMessage,
-    opened: &[Opened],
+    created: &[Created],
     versions: &Versions,
 ) -> AuditEntry {
     let record = AuditRecord {
@@ -36,7 +36,7 @@ pub(super) fn audited(
         properties: Said {
             location,
             message,
-            opened,
+            created,
             versions,
         },
     };
@@ -45,50 +45,50 @@ pub(super) fn audited(
 
 /// What a Publication's audit record says of it beside its own fields:
 /// whether it was routed or kept in the Dead Message Queue, the Journeys
-/// it opened, its first Stream's length, where it came in, its Message,
+/// it created, its first Stream's length, where it came in, its Message,
 /// that Stream, and the Subscriptions its Journeys are for — typed, in
 /// their names' order, each written where the record is, never made a
 /// string first (`xaudit::audit_record::Properties`; 2026-11-14).
 struct Said<'a> {
     location: &'a str,
     message: &'a XmipMessage,
-    opened: &'a [Opened],
+    created: &'a [Created],
     versions: &'a Versions,
 }
 
 impl<'a> Properties for Said<'a> {
     fn each(&self, said: &mut dyn FnMut(&str, &dyn Display)) {
         let stream = &self.message.sections()[0].stream();
-        let disposition = if self.opened.is_empty() {
+        let disposition = if self.created.is_empty() {
             "dead-message-queue"
         } else {
             "routed"
         };
         said("disposition", &disposition);
-        let journey = |one: &'a Opened| Some(one.journey.journey_id());
-        said("journeys", &Listed(self.opened, journey));
+        let journey = |one: &'a Created| Some(one.journey.journey_id());
+        said("journeys", &Listed(self.created, journey));
         said("length", &self.message.length());
         said("location", &self.location);
         said("message", &self.message.message_id());
         said("stream", &stream.id());
-        let subscription = |one: &'a Opened| Some(one.journey.cause().subscription_id.as_str());
+        let subscription = |one: &'a Created| Some(one.journey.cause().subscription_id.as_str());
         if !self.versions.set.is_empty() {
             said("subscription_set_version", &self.versions.set);
-            if !self.opened.is_empty() {
+            if !self.created.is_empty() {
                 let versions = self.versions;
-                let version = |one: &Opened| Some(versions.get(&one.subscription).unwrap_or(""));
-                said("subscription_versions", &Listed(self.opened, version));
+                let version = |one: &Created| Some(versions.get(&one.subscription).unwrap_or(""));
+                said("subscription_versions", &Listed(self.created, version));
             }
         }
-        said("subscriptions", &Listed(self.opened, subscription));
+        said("subscriptions", &Listed(self.created, subscription));
     }
 }
 
-/// What its reading says of each Journey opened, where it says anything,
+/// What its reading says of each Journey created, where it says anything,
 /// one after another, a comma between.
-struct Listed<'a, F>(&'a [Opened], F);
+struct Listed<'a, F>(&'a [Created], F);
 
-impl<'a, T: Display, F: Fn(&'a Opened) -> Option<T>> Display for Listed<'a, F> {
+impl<'a, T: Display, F: Fn(&'a Created) -> Option<T>> Display for Listed<'a, F> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (at, value) in self.0.iter().filter_map(&self.1).enumerate() {
             if at > 0 {
@@ -104,13 +104,13 @@ impl<'a, T: Display, F: Fn(&'a Opened) -> Option<T>> Display for Listed<'a, F> {
 mod tests {
     use super::*;
     use context::Context;
-    use journey::{ChainCause, XmipJourney, XmipJourneyMessageRef, XmipJourneyOpening};
+    use journey::{ChainCause, XmipJourney, XmipJourneyCreation, XmipJourneyMessageRef};
     use message::{XmipMessageSection, XmipMessageTreatment};
     use route::Subscriber;
     use stream::XmipStream;
     use xcore::{SectionId, XmipJourneyId, XmipMessageId, XmipStreamId};
 
-    /// The Message each is opened over.
+    /// The Message each is created over.
     const OVER: XmipJourneyMessageRef = XmipJourneyMessageRef {
         message_id: XmipMessageId::new(5),
         stream_id: XmipStreamId::new(9),
@@ -132,12 +132,12 @@ mod tests {
         }
     }
 
-    /// A Journey opened by `cause`'s Subscription, to the Send Port
+    /// A Journey created by `cause`'s Subscription, to the Send Port
     /// `Billing`.
-    fn opened(id: u128, cause: ChainCause) -> Opened {
-        Opened {
+    fn created(id: u128, cause: ChainCause) -> Created {
+        Created {
             subscription: cause.subscription_id.clone(),
-            journey: XmipJourney::open(XmipJourneyOpening::matched(
+            journey: XmipJourney::create(XmipJourneyCreation::matched(
                 XmipJourneyId::new(id),
                 cause,
                 OVER,
@@ -154,8 +154,8 @@ mod tests {
     }
 
     /// The body of the audit record of a Publication of an eight-byte
-    /// Message at `Orders` that opened `journeys`, made at [`here`].
-    fn body(journeys: &[Opened], versions: &Versions) -> String {
+    /// Message at `Orders` that created `journeys`, made at [`here`].
+    fn body(journeys: &[Created], versions: &Versions) -> String {
         let origin = Origin {
             program: "xmip-service".to_string(),
             host: "edge-01".to_string(),
@@ -190,8 +190,8 @@ mod tests {
     #[test]
     fn a_publication_s_audit_record_is_written_as_it_always_has_been() {
         let journeys = [
-            opened(7, ChainCause::subscription("billing")),
-            opened(8, ChainCause::process("audit", "Approval")),
+            created(7, ChainCause::subscription("billing")),
+            created(8, ChainCause::process("audit", "Approval")),
         ];
         assert_eq!(
             body(&journeys, &Versions::default()),
@@ -211,11 +211,11 @@ mod tests {
             ["billing", "audit"].map(|id| ConfiguredSubscription::unfiled(subscription(id)));
         let versions = Versions::of(&rules);
         let journeys = [
-            opened(7, ChainCause::subscription("audit")),
-            opened(8, ChainCause::subscription("billing")),
-            opened(9, ChainCause::subscription("billing")),
+            created(7, ChainCause::subscription("audit")),
+            created(8, ChainCause::subscription("billing")),
+            created(9, ChainCause::subscription("billing")),
         ];
-        let read = |items: &[Opened]| {
+        let read = |items: &[Created]| {
             xaudit::audit_entry::parse(body(items, &versions).as_bytes())
                 .entries
                 .remove(0)
@@ -259,7 +259,7 @@ severity = "Information"
 
 "#;
 
-    /// As [`ROUTED`], of a Publication that opened none.
+    /// As [`ROUTED`], of a Publication that created none.
     const UNMATCHED: &str = r#"[[record]]
 audit_id = "00000000-0000-0000-0000-000000000003"
 at = "2026-09-21T14:13:20.123456789Z"

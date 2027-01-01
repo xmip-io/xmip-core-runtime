@@ -111,7 +111,7 @@ pub(super) fn drawn(cluster: &str, node: &str, snapshot: &Snapshot, seen: Seen<'
 /// A link from each Receive Location drawn to each Subscription drawn that
 /// it routed by, carrying the Streams routed along it: publish → consume,
 /// configured and observed. A Stream a Send Port Group's Subscription
-/// routed counts once here, however many Journeys it opened.
+/// routed counts once here, however many Journeys it created.
 fn routes(topology: &Topology, node: &str, routed: &[(String, String, u64)]) -> Vec<TopologyLink> {
     let at = |stage: Stage, name: &str| format!("{}/{}/{name}", node_id(node), stage.name());
     let drawn = |id: &str| topology.nodes.iter().any(|one| one.id == id);

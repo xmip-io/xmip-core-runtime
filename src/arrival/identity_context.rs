@@ -1,14 +1,15 @@
 //! Who a stream came from, written on the Xmip Stream where a Subscription can
 //! read it, and what the Xmip Message made of it has from the start.
 
-use context::property::{ARRIVING, MISALIGNED, PARTY, PAYLOAD_ENCODING, claim, word};
+use codec::civil::rfc3339_nanos;
+use context::property::{ARRIVAL_TIME, ARRIVING, MISALIGNED, PARTY, PAYLOAD_ENCODING, claim, word};
 use context::{AuthenticatedIdentity, Context, IdentityFacts};
 use stream::BaseStream;
 use xcore::{Arriving, Layer, ScalarValue};
 
-/// The most values [`with_sender`] writes: each layer's six, how it arrived,
-/// the alignment and the Party. So nothing is moved to make room.
-const OF_SENDER: usize = 15;
+/// The most values [`with_sender`] writes: each layer's six, when and how it
+/// arrived, the alignment and the Party. So nothing is moved to make room.
+const OF_SENDER: usize = 16;
 
 /// `context`, an incoming stream's, with who the stream came from: each
 /// identity it was identified and authenticated by, its connection's and its
@@ -17,7 +18,8 @@ const OF_SENDER: usize = 15;
 /// that the incoming stream was identified, authenticated and authorized with,
 /// to the Xmip Stream*). Written once the last gate has passed it, so a Xmip
 /// Stream never names a Party that was refused, and the Xmip Message made of
-/// it keeps them all.
+/// it keeps them all. When it arrived is written with them, `at`, the time the
+/// gates concluded.
 ///
 /// `xmip.<layer>.proven` and `xmip.<layer>.verified` are the gate's verdict
 /// on that layer's claim, never the assurance its mechanism's catalog
@@ -30,9 +32,14 @@ const OF_SENDER: usize = 15;
 /// separate facts and a Subscription may route on either: collapsing them
 /// would make "who sent it" unanswerable for exactly the relayed integrations
 /// where the question matters.
-pub(super) fn with_sender(context: &Context, arriving: Arriving, facts: &IdentityFacts) -> Context {
+pub(super) fn with_sender(
+    context: &Context,
+    (arriving, at): (Arriving, i128),
+    facts: &IdentityFacts,
+) -> Context {
     let mut context = context
         .with_more_room(OF_SENDER)
+        .with_value(ARRIVAL_TIME, ScalarValue::Text(rfc3339_nanos(at).into()))
         .with_value(ARRIVING, ScalarValue::Text(arriving.word().into()));
     context = concluded(context, Layer::Transport, &facts.transport);
     if let Some(content) = &facts.message {

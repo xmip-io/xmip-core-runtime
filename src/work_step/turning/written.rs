@@ -194,7 +194,7 @@ pub(in crate::work_step) fn hand_on(
         claim: claim.clone(),
         result,
         messages: made.finish_records(),
-        next: made.plan.opened,
+        next: made.plan.created,
         leaves: Vec::new(),
         queued: made.plan.holds,
         requeued: Vec::new(),

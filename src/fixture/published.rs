@@ -10,7 +10,7 @@ use persist::storage::{
 use route::{Promoted, Subscriber, publish};
 use xcore::{AuditId, IdGenerator, UuidV7Generator, XmipMessageId, XmipStreamId};
 
-use crate::ledger::Opening;
+use crate::ledger::Creation;
 use crate::pickup::Pickup;
 
 /// A Subscription named `name` that matches every Message and sends it to
@@ -47,16 +47,16 @@ pub fn published(
         message_id: message,
         stream_id: XmipStreamId::new(ids.next_u128()),
     };
-    let opened = crate::ledger::opened(&routing, pickup, held, &ids);
-    let opened: Vec<_> = opened.into_iter().map(Opening::opened).collect();
-    let holding = pickup.holding(&opened, &Promoted::new(), || body.as_bytes().to_vec());
+    let created = crate::ledger::created(&routing, pickup, held, &ids);
+    let created: Vec<_> = created.into_iter().map(Creation::created).collect();
+    let holding = pickup.holding(&created, &Promoted::new(), || body.as_bytes().to_vec());
     let publication = Publication {
         message: XmipMessageRecord {
             message,
             body: Vec::new(),
             facts: XmipMessageFacts::default(),
         },
-        journeys: opened
+        journeys: created
             .iter()
             .map(|one| crate::ledger::journey_record(&one.journey))
             .collect(),

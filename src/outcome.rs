@@ -130,7 +130,7 @@ pub struct Outcomes {
     pub unroutable: u64,
     /// Matches a paused Subscription held rather than picked up.
     pub held: u64,
-    /// Refused at a gate before a Journey opened.
+    /// Refused at a gate before a Journey created.
     pub refused: u64,
     /// Permitted, and not kept: Xmip Storage did not take it, so it was
     /// not acknowledged.

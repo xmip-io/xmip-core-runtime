@@ -3,7 +3,7 @@
 //! one Journey per Send Port in it*; section 15: *the key Xmip hands it is
 //! the Journey id*):
 //!
-//! - a Subscription to a Group opens one Journey per Port of the Group in
+//! - a Subscription to a Group creates one Journey per Port of the Group in
 //!   the Publication's one write, each led to its Port and waiting in its
 //!   Port's queue, and each Port is sent, or fails, alone;
 //! - every send of a Journey carries its identifier as its deduplication

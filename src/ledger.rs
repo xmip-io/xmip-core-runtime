@@ -51,8 +51,8 @@ pub(crate) use sink::Sink;
 
 pub use audit_chain::verify_audit_chain;
 pub(crate) use delivery::delivered;
-pub use publication::{Opened, Published, Publisher, publish};
-pub(crate) use publication::{Opening, commit, opened, plan, through};
+pub use publication::{Created, Published, Publisher, publish};
+pub(crate) use publication::{Creation, commit, created, plan, through};
 pub(crate) use record::{audit_entry, audited, entered, journey_record, message_record, standing};
 
 /// The TCP segments one chunk holds: 44 of them, 64,240 bytes, just under

@@ -14,7 +14,7 @@ use message::{XmipMessage, XmipMessageCreationSource, XmipMessageSection};
 use stream::{BaseStream, XmipStream};
 use xcore::{IdGenerator, SectionId, Word, XmipMessageId, XmipStreamId};
 
-/// One Message and where the Journey opened over it stands.
+/// One Message and where the Journey created over it stands.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReceivedWork {
     pub journey: XmipJourneyStanding,
@@ -48,7 +48,7 @@ pub fn apply_transformation(
     let message_id = XmipMessageId::new(ids.next_u128());
 
     let from = &message.sections()[0];
-    let base = BaseStream::new(bytes, media_type);
+    let base = BaseStream::new(bytes, media_type).with_context_of(from.stream());
     let section = XmipMessageSection::new(
         SectionId::new(ids.next_u128()),
         from.name().map(str::to_owned),

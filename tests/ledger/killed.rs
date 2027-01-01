@@ -76,7 +76,7 @@ fn a_message_acknowledged_before_the_kill_is_in_the_ledger_after_it() {
                 .expect("read")
                 .unwrap_or_else(|| panic!("the Journey of Message {} lost", one.number));
             let journey = XmipJourney::from_record(&record.body).expect("the Journey reads back");
-            assert_eq!(journey.opened_over().message_id, one.message);
+            assert_eq!(journey.created_over().message_id, one.message);
             assert_eq!(journey.cause().subscription_id, "onward");
         }
     }

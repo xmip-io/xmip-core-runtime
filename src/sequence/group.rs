@@ -8,7 +8,7 @@
 //! is a set of ports that succeeded or failed … one has to accumulate the
 //! results. Report the results as a set.* So a Group naming a Correlation
 //! holds its key for a delivery — the member Journeys one Publication
-//! opens through it — until the set is complete. Its members go side by
+//! creates through it — until the set is complete. Its members go side by
 //! side; the next delivery of the same key waits until the set before it
 //! is complete, and where that set holds a failure, its key follows
 //! `on_failure`: blocked until an operator retries or dismisses the
@@ -22,7 +22,7 @@ use route::{Promoted, Subscriber};
 use xcore::IdGenerator;
 
 use super::{OnFailure, Point, PointKind, heads};
-use crate::ledger::Opening;
+use crate::ledger::Creation;
 use crate::sending::Sends;
 use crate::work_step::Keyed;
 
@@ -34,31 +34,31 @@ fn point<'a>(sends: &'a Sends, name: &str) -> Option<&'a Point> {
         .find(|point| point.kind == PointKind::SendPortGroup && point.name == name)
 }
 
-/// Each delivery among those of `opening` by a Send Port Group naming a Correlation
+/// Each delivery among those of `creation` by a Send Port Group naming a Correlation
 /// told to its members: one delivery for the Journeys one Subscription
-/// opened through the Group, its identifier minted by `ids`, every member
+/// created through the Group, its identifier minted by `ids`, every member
 /// knowing every other.
-pub fn delivered(sends: &Sends, opened: &mut [Opening], ids: &dyn IdGenerator) {
+pub fn delivered(sends: &Sends, created: &mut [Creation], ids: &dyn IdGenerator) {
     let mut at = 0;
-    while at < opened.len() {
-        let one = &opened[at];
-        let end = opened[at..]
+    while at < created.len() {
+        let one = &created[at];
+        let end = created[at..]
             .iter()
             .position(|other| other.subscription != one.subscription || other.group != one.group)
-            .map_or(opened.len(), |length| at + length);
+            .map_or(created.len(), |length| at + length);
         if let Some(point) = one.group.as_deref().and_then(|name| point(sends, name)) {
             let delivery = GroupDelivery {
                 name: point.name.clone(),
                 delivery: ids.next_u128(),
                 queue: None,
                 skips: point.on_failure == OnFailure::Skip,
-                members: opened[at..end]
+                members: created[at..end]
                     .iter()
                     .map(|member| member.journey.journey_id().value())
                     .collect(),
             };
             // Every member but the last told a copy; the last takes it.
-            if let Some((last, others)) = opened[at..end].split_last_mut() {
+            if let Some((last, others)) = created[at..end].split_last_mut() {
                 for member in others {
                     member.journey.group = Some(delivery.clone());
                 }
@@ -71,7 +71,7 @@ pub fn delivered(sends: &Sends, opened: &mut [Opening], ids: &dyn IdGenerator) {
 
 /// The place the delivery `group` takes in its Group's sequence for its key,
 /// read from `read`, a member Journey, and `promoted`: nothing where there is
-/// no delivery or it was opened with its place.
+/// no delivery or it was created with its place.
 ///
 /// # Errors
 /// A key part its Message lacks, in words.

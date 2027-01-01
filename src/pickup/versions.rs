@@ -53,7 +53,7 @@ impl Versions {
 }
 
 // Use the codec's length-delimited fields. The order of required capabilities
-// is immaterial. Send Port Group order affects the Journeys a match opens.
+// is immaterial. Send Port Group order affects the Journeys a match creates.
 fn fingerprint(item: &ConfiguredSubscription) -> [u8; 32] {
     let rule = &item.subscription;
     let mut bytes = b"xmip-subscription-v1".to_vec();
@@ -72,6 +72,7 @@ fn fingerprint(item: &ConfiguredSubscription) -> [u8; 32] {
     for capability in required {
         text(&mut bytes, capability);
     }
+    context::record::write(&mut bytes, rule.journey.shared());
     for port in &item.ports {
         text(&mut bytes, port);
     }
@@ -175,7 +176,12 @@ mod tests {
         let second = fingerprint(&item);
         assert_ne!(first, second);
         item.subscription.transformation = Some("ToInvoice".into());
-        assert_ne!(second, fingerprint(&item));
+        let transformed = fingerprint(&item);
+        assert_ne!(second, transformed);
+        let eu =
+            context::Context::new().with_value("Region", xcore::ScalarValue::Text("EU".into()));
+        item.subscription.journey = route::JourneyProperties::new(eu).expect("a name to give");
+        assert_ne!(transformed, fingerprint(&item));
         item.subscription.destination = route::Subscriber::SendGroup("all".into());
         item.ports.push("Other".into());
         let third = fingerprint(&item);

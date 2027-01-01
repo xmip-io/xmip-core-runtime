@@ -40,8 +40,8 @@ pub fn journey_record(journey: &journey::XmipJourney) -> persist::storage::XmipJ
     crate::ledger::journey_record(journey)
 }
 
-/// `message` with a Journey opened over it, as a Subscription `test` that
-/// matched it opens one.
+/// `message` with a Journey created over it, as where a Subscription `test`
+/// matched it.
 #[must_use]
 pub fn work(message: message::XmipMessage) -> ReceivedWork {
     let over = journey::XmipJourneyMessageRef {
@@ -50,9 +50,9 @@ pub fn work(message: message::XmipMessage) -> ReceivedWork {
     };
     let id = xcore::XmipJourneyId::new(message.message_id().value() + 1);
     let cause = journey::ChainCause::subscription("test");
-    let opening = journey::XmipJourneyOpening::matched(id, cause, over);
+    let opening = journey::XmipJourneyCreation::matched(id, cause, over);
     ReceivedWork {
-        journey: journey::XmipJourney::open(opening).into(),
+        journey: journey::XmipJourney::create(opening).into(),
         message,
     }
 }

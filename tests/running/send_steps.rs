@@ -139,8 +139,8 @@ fn a_preparation_is_told_as_another_stream_of_the_same_message() {
     let [left] = sent.prepared[..] else {
         panic!("one far end, not {:?}", sent.prepared);
     };
-    assert_eq!(left.message, journey.opened_over().message_id);
-    assert_eq!(left.taken, journey.opened_over().stream_id);
+    assert_eq!(left.message, journey.created_over().message_id);
+    assert_eq!(left.taken, journey.created_over().stream_id);
     assert_ne!(left.made, left.taken);
     proves(left, &took);
 }
@@ -151,11 +151,11 @@ fn a_transformation_at_a_send_port_is_told_as_another_message() {
     let [left] = sent.prepared[..] else {
         panic!("one far end, not {:?}", sent.prepared);
     };
-    assert_ne!(left.message, journey.opened_over().message_id);
-    assert_eq!(left.taken, journey.opened_over().stream_id);
+    assert_ne!(left.message, journey.created_over().message_id);
+    assert_eq!(left.taken, journey.created_over().stream_id);
     assert_eq!(
         sent.message,
-        journey.opened_over(),
+        journey.created_over(),
         "it stands where it stood"
     );
     proves(left, &took);

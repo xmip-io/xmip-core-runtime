@@ -103,13 +103,13 @@ fn allocated() {
         })
         .expect("read")
     });
-    // Six headers, each its name and its value, the circumstance and its
-    // address: what arrived. Then the values, the Sections and the Context,
+    // Six headers, each its name and its value, the circumstance, its address
+    // and the time it arrived: what arrived. Then the values, the Sections and the Context,
     // and three for the context the Section's Xmip Stream has, whose names and
     // values are the Message's.
     assert!(arrival <= ARRIVAL, "{arrival} for an arrival");
     assert_eq!(next.0, 1, "the next Message's Context is one allocation");
-    assert!(read.0 <= 2 * HEADERS.len() + 12, "{} to read back", read.0);
+    assert!(read.0 <= 2 * HEADERS.len() + 13, "{} to read back", read.0);
     eprintln!("ALLOCATED arrival {arrival}, {values} values, next {next:?}, read {read:?}");
 }
 

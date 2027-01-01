@@ -132,6 +132,7 @@ mod blackout;
 mod bounded;
 mod child_process;
 mod claim_ahead;
+mod context_kept;
 mod dead_message_queue;
 mod debugging;
 mod direct_recovery;

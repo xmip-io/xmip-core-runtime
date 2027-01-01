@@ -86,7 +86,7 @@ settings={delimiter=",",max_records=10,max_record_bytes=100}
 "#;
 
 /// `test` run for each design a file is received through, its body, and how
-/// many Journeys it opens; over a Ledger whose next Publication is kept and
+/// many Journeys it creates; over a Ledger whose next Publication is kept and
 /// its reply lost.
 fn through_each(
     name: &str,

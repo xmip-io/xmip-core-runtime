@@ -100,7 +100,7 @@ pub(super) fn planned(
 }
 
 /// Each of `children`, published as its plan says, handed to the steps that
-/// carry it on: how many of its Messages are held, and the Journeys opened.
+/// carry it on: how many of its Messages are held, and the Journeys created.
 pub(super) fn handed(
     runtime: &Runtime<'_>,
     pickup: &Pickup,

@@ -8,7 +8,7 @@
 use std::fmt;
 
 use journey::{
-    ChainCause, Received, XmipJourney, XmipJourneyMessageRef, XmipJourneyOpening,
+    ChainCause, Received, XmipJourney, XmipJourneyCreation, XmipJourneyMessageRef,
     XmipJourneyStanding,
 };
 use message::XmipMessage;
@@ -62,35 +62,35 @@ impl fmt::Debug for Publisher<'_> {
     }
 }
 
-/// A Journey a Publication opens, made: the Subscription that matched and
+/// A Journey routing created: the Subscription that matched and
 /// where the Message leads on it — a Send Port, a Work Process, or a Send
 /// Port Group no Application of this node declares.
 #[derive(Clone, Debug)]
-pub struct Opened {
+pub struct Created {
     pub journey: XmipJourneyStanding,
     pub subscription: String,
     pub to: Subscriber,
 }
 
-/// What a Journey is opened with, gathered before it is made: where its
+/// What a Journey is created with, gathered before it is made: where its
 /// Stream came in, its Send Port Group's delivery and the places its Message
-/// takes. Once made ([`Opening::opened`]) nothing of it changes.
+/// takes. Once made ([`Creation::created`]) nothing of it changes.
 #[derive(Clone, Debug)]
-pub struct Opening {
-    pub journey: XmipJourneyOpening,
+pub struct Creation {
+    pub journey: XmipJourneyCreation,
     pub subscription: String,
     pub to: Subscriber,
-    /// The Send Port Group it is opened through, where its Subscription
+    /// The Send Port Group it is created through, where its Subscription
     /// routes to one (`crate::sequence::delivered`).
     pub group: Option<String>,
 }
 
-impl Opening {
+impl Creation {
     /// The Journey made of it.
     #[must_use]
-    pub fn opened(self) -> Opened {
-        Opened {
-            journey: XmipJourney::open(self.journey).into(),
+    pub fn created(self) -> Created {
+        Created {
+            journey: XmipJourney::create(self.journey).into(),
             subscription: self.subscription,
             to: self.to,
         }
@@ -98,7 +98,7 @@ impl Opening {
 }
 
 /// The Send Port Group a Journey of a Message routed to `destination` is
-/// opened through, where it is one.
+/// created through, where it is one.
 pub(crate) fn through(destination: &Subscriber) -> Option<String> {
     match destination {
         Subscriber::SendGroup(group) => Some(group.clone()),
@@ -111,15 +111,15 @@ pub(crate) fn through(destination: &Subscriber) -> Option<String> {
 /// to its Port (`runtime-model.md` section 10: *A Send Port Group is only a
 /// named set: routing already made one Journey per Send Port in it*) — in
 /// the order they were asked, holding `held`, caused by that Subscription,
-/// at depth zero, its identifier minted by `ids`: what a Publication opens with,
-/// and a Replay from the Dead Message Queue.
-pub(crate) fn opened(
+/// at depth zero, its identifier minted by `ids`: at a Publication,
+/// and at a Replay from the Dead Message Queue.
+pub(crate) fn created(
     routing: &Routing,
     pickup: &Pickup,
     held: XmipJourneyMessageRef,
     ids: &dyn IdGenerator,
-) -> Vec<Opening> {
-    let mut opened = Vec::new();
+) -> Vec<Creation> {
+    let mut created = Vec::new();
     for matched in &routing.matches {
         let name = &matched.subscription_id;
         let cause = match &matched.destination {
@@ -127,14 +127,15 @@ pub(crate) fn opened(
             Subscriber::SendPort(_) | Subscriber::SendGroup(_) => ChainCause::subscription(name),
         };
         let group = through(&matched.destination);
-        let open = |cause: ChainCause, group: Option<String>, to: Subscriber| {
+        let create = |cause: ChainCause, group: Option<String>, to: Subscriber| {
             let id = XmipJourneyId::new(ids.next_u128());
-            let mut journey = XmipJourneyOpening::matched(id, cause, held);
+            let mut journey = XmipJourneyCreation::matched(id, cause, held)
+                .with_context(matched.journey.shared());
             journey.publisher = Some(pickup.node().to_string());
             if let Subscriber::SendPort(port) = &to {
                 journey.send_port = Some(port.clone());
             }
-            Opening {
+            Creation {
                 journey,
                 subscription: name.clone(),
                 to,
@@ -146,20 +147,20 @@ pub(crate) fn opened(
         let mut reaches = pickup.reaches(name, &matched.destination);
         let last = reaches.pop();
         for to in reaches {
-            opened.push(open(cause.clone(), group.clone(), to));
+            created.push(create(cause.clone(), group.clone(), to));
         }
         if let Some(to) = last {
-            opened.push(open(cause, group, to));
+            created.push(create(cause, group, to));
         }
     }
-    opened
+    created
 }
 
 /// Publication's write, through `publisher`: `message`'s record, a Journey
 /// for every Subscription `routing` matched over `promoted`, what arrival
 /// promoted of it — the places its Journeys take read from it too, so the
 /// Message is promoted once — and every Send Port it reaches
-/// (`opened`), those of them
+/// (`created`), those of them
 /// `pickup` says a Subscription holds, the rest each in the queue of where
 /// it leads, to be sent — claimed by this node where it sends it
 /// ([`SendStep::line_up`]) — each with what `body` says is kept beside it,
@@ -214,31 +215,31 @@ pub(crate) fn plan(
     let (received, places) = received;
     // Every Journey born from the Stream says where it came in and which
     // sequences its Stream holds a place in (`crate::sequence`).
-    let mut opening = opened(routing, pickup, held, publisher.ids);
-    for one in &mut opening {
+    let mut creation = created(routing, pickup, held, publisher.ids);
+    for one in &mut creation {
         one.journey.received = Some(received.clone());
     }
     // The members of each delivery by a Send Port Group naming a
     // Correlation know their delivery (`crate::sequence::delivered`).
-    crate::sequence::delivered(publisher.sends, &mut opening, publisher.ids);
+    crate::sequence::delivered(publisher.sends, &mut creation, publisher.ids);
     // A Stream holding sequences end to end has its Messages take no place
     // where they are bound yet: each takes its places once its Stream heads
     // its own, so destinations hold Streams in the order they are let
     // through (`crate::sequence::take_late`). One holding none takes them
     // now, in this write.
     let send_places = if received.sequences.is_empty() {
-        crate::sequence::places(publisher.cluster, publisher.sends, &mut opening, promoted)?
+        crate::sequence::places(publisher.cluster, publisher.sends, &mut creation, promoted)?
     } else {
         Vec::new()
     };
-    let opened: Vec<Opened> = opening.into_iter().map(Opening::opened).collect();
+    let created: Vec<Created> = creation.into_iter().map(Creation::created).collect();
     // What the write keeps at the end of each queue: what a Subscription
     // holds, each Message lined up with what is kept beside it, and the
     // Stream's places — moved in, never copied.
-    let (holding, lined, mut waiting, dead) = if opened.is_empty() {
+    let (holding, lined, mut waiting, dead) = if created.is_empty() {
         let now = publisher.clock.unix_timestamp_nanos();
         let at = (pickup.node(), location, now);
-        // A Replay opens its Journeys holding no place of the Stream's.
+        // A Replay creates its Journeys holding no place of the Stream's.
         let kept = crate::sequence::Kept::write(std::iter::empty(), &body());
         let entry = dead_message::entry(at, held, routing, unmatched, kept);
         (
@@ -253,11 +254,11 @@ pub(crate) fn plan(
         let identity = body();
         let streamed = crate::sequence::streamed(Some(&received));
         let holding = pickup
-            .holding(&opened, promoted, || {
+            .holding(&created, promoted, || {
                 crate::sequence::Kept::write(streamed, &identity)
             })
             .measured(message.length());
-        let departing = holding.departing(&opened);
+        let departing = holding.departing(&created);
         let lined = (publisher.send).line_up(publisher.sends, &departing, publisher.ids);
         let mut waiting = holding.holds().to_vec();
         waiting.extend(lined.holds(&departing, &identity));
@@ -267,13 +268,13 @@ pub(crate) fn plan(
     waiting.extend(send_places);
     let record = super::message_record(message);
     let said = (publisher.ids, publisher.clock, publisher.origin);
-    let mut audit = audited(said, location, message, &opened, &pickup.versions);
+    let mut audit = audited(said, location, message, &created, &pickup.versions);
     // The Message spelled out in its audit record, and its Stream's bytes
     // kept beside it by the audit keeper (ADR-0070).
     audit.audited = Some(super::audited(message, &record.body));
     let publication = Publication {
         message: record,
-        journeys: opened
+        journeys: created
             .iter()
             .map(|one| super::journey_record(&one.journey))
             .collect(),
@@ -294,7 +295,7 @@ pub(crate) fn plan(
     Ok((
         publication,
         Published {
-            journeys: opened.into_iter().map(|one| one.journey).collect(),
+            journeys: created.into_iter().map(|one| one.journey).collect(),
             holding,
             lined,
             durable: Durable::kept(),

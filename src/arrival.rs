@@ -271,7 +271,7 @@ pub(crate) fn arriving(
     // The Xmip Stream, made whole here and never changed after: the bytes, the
     // context properties of the incoming stream and the Party it came from.
     // One a Preparation Step made names the one that arrived.
-    let sender = with_sender(incoming.context(), received.arriving, &facts);
+    let sender = with_sender(incoming.context(), (received.arriving, now), &facts);
     let previous = (id != stream_id).then_some(stream_id);
     let stream = XmipStream::of(id, previous, incoming.with_context(sender));
 
@@ -344,7 +344,7 @@ fn routed(
         return failed;
     }
 
-    // No Journey opens here: a Subscription that matches makes one, as the
+    // No Journey is created here: a Subscription that matches makes one, as the
     // Message is published (`crate::ledger::publish`).
     let routing = runtime.route(&promoted, length);
 
@@ -1256,7 +1256,7 @@ filter = 'stream.party.sender == "{party}"'
     }
 
     #[test]
-    fn a_refused_arrival_opens_no_journey() {
+    fn a_refused_arrival_creates_no_journey() {
         // ADR-0013: a Journey exists only after Validation. There is nothing to
         // suspend, resume or dismiss, and the type says so.
         let ids = Counter::default();

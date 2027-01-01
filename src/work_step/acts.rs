@@ -10,7 +10,7 @@ mod combine;
 pub(super) use combine::combine;
 use std::collections::HashMap;
 
-use journey::{ChainCause, ChainLimit, XmipJourney, XmipJourneyMessageRef, XmipJourneyOpening};
+use journey::{ChainCause, ChainLimit, XmipJourney, XmipJourneyCreation, XmipJourneyMessageRef};
 use message::XmipMessage;
 use process::program::{Call, Work};
 use process::{Arrival, Event};
@@ -20,13 +20,13 @@ use xcore::{XmipJourneyId, XmipMessageId};
 use super::keys::{Keyed, promoted};
 use super::running::{Running, Thrown};
 use crate::budget::Budget;
-use crate::ledger::{Opening, journey_record, message_record};
+use crate::ledger::{Creation, journey_record, message_record};
 use crate::message_path::Runtime;
 use crate::pickup::{Pickup, Totals};
 use persist::storage::{Hold, XmipJourneyRecord, XmipMessageRecord};
 
 /// What a turn has made so far: the Messages, by identifier, and which of
-/// them are new; the Journeys it opened and the places they take.
+/// them are new; the Journeys it created and the places they take.
 #[derive(Default)]
 pub(super) struct Made {
     pub(super) staged: Vec<crate::arrival::Staged>,
@@ -42,17 +42,17 @@ pub(super) struct Made {
 /// Keep sibling plans apart until the flow accepts each Done event.
 #[derive(Default)]
 pub(super) struct Plan {
-    pub(super) opened: Vec<XmipJourneyRecord>,
+    pub(super) created: Vec<XmipJourneyRecord>,
     pub(super) holds: Vec<Hold>,
     pub(super) pickups: Totals,
 }
 
 impl Plan {
     pub(super) fn append(&mut self, mut other: Self) {
-        if self.opened.is_empty() && self.holds.is_empty() {
+        if self.created.is_empty() && self.holds.is_empty() {
             *self = other;
         } else {
-            self.opened.append(&mut other.opened);
+            self.created.append(&mut other.created);
             self.holds.append(&mut other.holds);
             self.pickups.merge(other.pickups);
         }
@@ -305,7 +305,7 @@ fn plan(
         message_id: published.message_id(),
         stream_id: published.sections()[0].stream().id(),
     };
-    let mut opening = Vec::new();
+    let mut creation = Vec::new();
     for matched in &routing.matches {
         let name = &matched.subscription_id;
         let cause = match &matched.destination {
@@ -315,13 +315,14 @@ fn plan(
         for to in pickup.reaches(name, &matched.destination) {
             let id = XmipJourneyId::new(runtime.ids.next_u128());
             let limit = ChainLimit::DEFAULT;
-            let mut journey = XmipJourneyOpening::following(id, from, cause.clone(), limit, held)
-                .map_err(|refused| refused.to_string())?;
+            let mut journey = XmipJourneyCreation::following(id, from, cause.clone(), limit, held)
+                .map_err(|refused| refused.to_string())?
+                .with_context(matched.journey.shared());
             journey.publisher = Some(pickup.node().to_string());
             if let Subscriber::SendPort(port) = &to {
                 journey.send_port = Some(port.clone());
             }
-            opening.push(Opening {
+            creation.push(Creation {
                 journey,
                 subscription: name.clone(),
                 to,
@@ -329,7 +330,7 @@ fn plan(
             });
         }
     }
-    if opening.is_empty() {
+    if creation.is_empty() {
         // Each decline's words: a large Message at a destination that takes
         // none says so (open problem 256).
         let why: Vec<String> = routing
@@ -347,15 +348,15 @@ fn plan(
             }
         ));
     }
-    crate::sequence::delivered(runtime.sends, &mut opening, runtime.ids);
+    crate::sequence::delivered(runtime.sends, &mut creation, runtime.ids);
     let cluster = runtime.work.cluster();
-    let places = crate::sequence::places(cluster, runtime.sends, &mut opening, &promoted)?;
-    let opened: Vec<_> = opening.into_iter().map(Opening::opened).collect();
+    let places = crate::sequence::places(cluster, runtime.sends, &mut creation, &promoted)?;
+    let created: Vec<_> = creation.into_iter().map(Creation::created).collect();
     made.holds.extend(places);
     let mut holding = pickup
-        .holding(&opened, &promoted, || body.to_vec())
+        .holding(&created, &promoted, || body.to_vec())
         .measured(published.length());
-    let departing = holding.departing(&opened);
+    let departing = holding.departing(&created);
     made.holds.extend(holding.take_holds());
     made.pickups.add(&mut holding);
     let identity = crate::sequence::Kept::read(body)?.identity;
@@ -366,7 +367,7 @@ fn plan(
             body: crate::sequence::Kept::bound(to, journey, identity),
         });
     }
-    made.opened
-        .extend(opened.into_iter().map(|one| journey_record(&one.journey)));
+    made.created
+        .extend(created.into_iter().map(|one| journey_record(&one.journey)));
     Ok(())
 }

@@ -252,9 +252,12 @@ pub(crate) fn part(
         .sections()
         .iter()
         .any(|one| one.stream().encoding().is_some());
-    let base = base.written_in(text.then_some(Encoding::UTF_8));
-    let whole = from.sections().first().map(|one| one.stream().id());
-    let stream = XmipStream::of(id, whole, base);
+    let mut base = base.written_in(text.then_some(Encoding::UTF_8));
+    let whole = from.sections().first().map(XmipMessageSection::stream);
+    if let Some(whole) = whole {
+        base = base.with_context_of(whole);
+    }
+    let stream = XmipStream::of(id, whole.map(XmipStream::id), base);
     let section = XmipMessageSection::new(SectionId::new(ids.next_u128()), None, stream, None);
     from.debatched(XmipMessageId::new(ids.next_u128()), vec![section], context)
 }

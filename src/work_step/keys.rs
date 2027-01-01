@@ -9,38 +9,43 @@
 //! is: the identifier a key is kept by is named from that text, and the
 //! text is kept with it ([`ResolvedSet::text`]).
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
-use journey::{Received, XmipJourneyOpening, XmipJourneyStanding};
+use journey::{Received, XmipJourneyCreation, XmipJourneyStanding};
 use message::XmipMessage;
 use route::{Gathering, Promoted};
 
 pub use configure::correlation::{KeyWord, XmipJourneyValue};
 
 /// What a key reads of a Journey: where its Stream came in, what it is
-/// opened with and the Work Process it is in, each where there is one. Read
+/// created with and the Work Process it is in, each where there is one. Read
 /// alike before the Journey is made and wherever it stands after.
 #[derive(Clone, Copy, Debug)]
 pub struct Keyed<'a> {
     received: Option<&'a Received>,
-    opening: Option<&'a XmipJourneyOpening>,
+    creation: Option<&'a XmipJourneyCreation>,
     work_process: Option<&'a str>,
 }
 
 impl<'a> Keyed<'a> {
     /// The value `value` the Journey carries, where it carries one.
-    pub(crate) fn value(self, value: XmipJourneyValue) -> Option<String> {
+    pub(crate) fn value(self, value: &XmipJourneyValue) -> Option<String> {
         match value {
             XmipJourneyValue::Origin => self.received.map(|r| r.origin.to_string()),
             XmipJourneyValue::Subscription => {
-                self.opening.map(|o| o.cause().subscription_id.clone())
+                self.creation.map(|o| o.cause().subscription_id.clone())
             }
             XmipJourneyValue::Previous => self
-                .opening?
+                .creation?
                 .previous_journey_id()
                 .map(|id| id.value().to_string()),
-            XmipJourneyValue::SendPort => self.opening?.send_port.clone(),
-            XmipJourneyValue::Depth => self.opening.map(|o| o.depth().to_string()),
+            XmipJourneyValue::SendPort => self.creation?.send_port.clone(),
+            XmipJourneyValue::Depth => self.creation.map(|o| o.depth().to_string()),
+            XmipJourneyValue::Property(name) => {
+                let value = self.creation?.context().get(name)?;
+                value.text().map(Cow::into_owned)
+            }
         }
     }
 
@@ -51,21 +56,21 @@ impl<'a> Keyed<'a> {
 }
 
 impl<'a> From<&'a Received> for Keyed<'a> {
-    /// A Stream received, no Journey opened over it yet.
+    /// A Stream received, no Journey created over it yet.
     fn from(received: &'a Received) -> Self {
         Self {
             received: Some(received),
-            opening: None,
+            creation: None,
             work_process: None,
         }
     }
 }
 
-impl<'a> From<&'a XmipJourneyOpening> for Keyed<'a> {
-    fn from(opening: &'a XmipJourneyOpening) -> Self {
+impl<'a> From<&'a XmipJourneyCreation> for Keyed<'a> {
+    fn from(creation: &'a XmipJourneyCreation) -> Self {
         Self {
-            received: opening.received.as_ref(),
-            opening: Some(opening),
+            received: creation.received.as_ref(),
+            creation: Some(creation),
             work_process: None,
         }
     }
@@ -132,13 +137,13 @@ impl ResolvedSet {
                 KeyWord::ReceivePort => read.received.map(|r| r.port.as_str()),
                 KeyWord::WorkProcess => Some(work_process),
                 KeyWord::SendPortGroup => {
-                    let group = read.opening.and_then(|opening| opening.group.as_ref());
+                    let group = read.creation.and_then(|creation| creation.group.as_ref());
                     group.map(|group| group.name.as_str())
                 }
-                KeyWord::SendPort => read.opening.and_then(|o| o.send_port.as_deref()),
+                KeyWord::SendPort => read.creation.and_then(|o| o.send_port.as_deref()),
                 KeyWord::Context(name) => promoted.get(name),
                 KeyWord::Journey(value) => {
-                    owned = read.value(*value);
+                    owned = read.value(value);
                     owned.as_deref()
                 }
             };
@@ -202,7 +207,7 @@ mod tests {
             KeyWord::read("message.Client"),
             Ok(KeyWord::Context("message.Client".into()))
         );
-        assert_matches!(KeyWord::read("journey.Step"), Err(_));
+        assert_matches!(KeyWord::read("journey.Step.One"), Err(_));
         assert_matches!(ResolvedSet::read("Empty", &[]), Err(_));
     }
 
@@ -216,7 +221,7 @@ mod tests {
         };
         let cause = ChainCause::subscription("billing");
         let id = XmipJourneyId::new(7);
-        let mut first = XmipJourneyOpening::matched(id, cause.clone(), over);
+        let mut first = XmipJourneyCreation::matched(id, cause.clone(), over);
         first.received = Some(Received {
             location: "In".into(),
             port: "Orders".into(),
@@ -224,9 +229,9 @@ mod tests {
             sequences: Vec::new(),
             skips: false,
         });
-        let next = XmipJourneyOpening::following(
+        let next = XmipJourneyCreation::following(
             XmipJourneyId::new(8),
-            &XmipJourney::open(first.clone()),
+            &XmipJourney::create(first.clone()),
             cause,
             ChainLimit::DEFAULT,
             over,

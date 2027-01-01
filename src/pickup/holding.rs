@@ -13,7 +13,7 @@ use xcore::{ExecutionPhase, Severity};
 
 use super::Pickup;
 use crate::debugging::{PausedHere, Reaching};
-use crate::ledger::Opened;
+use crate::ledger::Created;
 
 /// Which Messages of a Publication's Journeys a Subscription holds: what the
 /// Publication's write keeps, and what the node counts once it is durable.
@@ -126,20 +126,20 @@ impl Holding {
         std::mem::take(&mut self.holds)
     }
 
-    /// Of the Journeys a Publication `opened`, those whose Message no
+    /// Of the Journeys a Publication `created`, those whose Message no
     /// Subscription holds and no breakpoint paused, each with where it leads:
     /// what goes on to be sent now.
     #[must_use]
     pub fn departing<'a>(
         &self,
-        opened: &'a [Opened],
+        created: &'a [Created],
     ) -> Vec<(&'a XmipJourneyStanding, &'a Subscriber)> {
         let held = |name: &str| self.held.iter().any(|(_, held)| held == name);
         let paused = |journey: &XmipJourneyStanding| {
             let id = journey.journey_id().value();
             self.paused.iter().any(|paused| paused.journey() == id)
         };
-        opened
+        created
             .iter()
             .filter(|one| !held(&one.subscription) && !paused(&one.journey))
             .map(|one| (&one.journey, &one.to))
@@ -148,7 +148,7 @@ impl Holding {
 }
 
 impl Pickup {
-    /// Which Messages of the Journeys a Publication `opened` — one for each
+    /// Which Messages of the Journeys a Publication `created` — one for each
     /// Subscription routing matched and each Send Port it reaches, in
     /// routing's order — a Subscription holds: one that is paused, or whose
     /// queue holds anything still; and which of the rest a breakpoint pauses,
@@ -157,25 +157,25 @@ impl Pickup {
     /// held.
     pub fn holding(
         &self,
-        opened: &[Opened],
+        created: &[Created],
         promoted: &Promoted,
         body: impl FnOnce() -> Vec<u8>,
     ) -> Holding {
         let reaching = self.debugging.reaching();
         self.held(
-            opened,
+            created,
             body,
             (false, reaching.as_ref().map(|at| (at, promoted))),
         )
     }
 
-    /// Which Messages of the Journeys `opened` its Subscription holds — as [`Pickup::holding`]
-    /// decides, or, where `every` says, all of them: what a Replay from the
-    /// Dead Message Queue opens has no receive cycle to depart from, so each
+    /// Which Messages of the Journeys `created` its Subscription holds — as
+    /// [`Pickup::holding`] decides, or, where `every` says, all of them: what a Replay from the
+    /// Dead Message Queue creates has no receive cycle to depart from, so each
     /// is held and picked up from its queue as a resume picks up.
     pub(super) fn held(
         &self,
-        opened: &[Opened],
+        created: &[Created],
         body: impl FnOnce() -> Vec<u8>,
         (every, reaching): (bool, Option<(&Reaching, &Promoted)>),
     ) -> Holding {
@@ -183,11 +183,11 @@ impl Pickup {
         let mut queued = Vec::new();
         let mut at = Vec::new();
         let state = self.lock();
-        for Opened {
+        for Created {
             journey,
             subscription,
             ..
-        } in opened
+        } in created
         {
             let name = subscription.as_str();
             let Some(index) = state.index(name) else {

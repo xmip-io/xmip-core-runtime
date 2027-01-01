@@ -233,7 +233,7 @@ impl Running {
         let of_journey = self
             .journey
             .iter()
-            .filter_map(|(name, value)| Some((name.clone(), on.value(*value)?)));
+            .filter_map(|(name, value)| Some((name.clone(), on.value(value)?)));
         Ok(self
             .flow
             .declared()

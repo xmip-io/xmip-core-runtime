@@ -37,7 +37,7 @@ pub(crate) type Received<'a> = (&'a str, &'a str, i128);
 /// The entry the node's Dead Message Queue keeps for the Message `held`
 /// names, received as `received` says, that `routing` matched to nothing:
 /// with what `unmatched` says, every Subscription's decline in the order
-/// asked, and `body`, what a Replay holds beside each Journey it opens.
+/// asked, and `body`, what a Replay holds beside each Journey it creates.
 pub(crate) fn entry(
     (node, location, received_unix_nanos): Received<'_>,
     held: XmipJourneyMessageRef,

@@ -95,7 +95,7 @@ fn queue_redelivery_survives_receiver_and_storage_process_loss() {
             "{:?}",
             replay.arrived
         );
-        assert_eq!(replay.journeys.len(), 0, "redelivery opened a Journey");
+        assert_eq!(replay.journeys.len(), 0, "redelivery created a Journey");
         ack.acknowledge(Verdict::Accepted).expect("acknowledge");
         assert_eq!(queue.receive().expect("query").len(), 0);
         let changed = carry_record(runtime, pickup, gate, order(99), key);

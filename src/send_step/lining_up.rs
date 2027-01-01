@@ -67,7 +67,7 @@ impl LinedUp {
 }
 
 impl SendStep {
-    /// The Messages of the Journeys a Publication opens that go on to be
+    /// The Messages of the Journeys a Publication creates that go on to be
     /// sent — each with
     /// where it leads — lined up: each kept at the end of its destination's
     /// queue, beside it the identity it arrived with in its one form

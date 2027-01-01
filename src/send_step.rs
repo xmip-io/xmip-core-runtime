@@ -14,7 +14,7 @@
 //!                 released
 //! ```
 //!
-//! **One Journey per Send Port.** A Send Port Group's Journeys are opened
+//! **One Journey per Send Port.** A Send Port Group's Journeys are created
 //! one per Port at the Publication, the Message in each Port's own queue
 //! (`runtime-model.md` section 10), so each Port of a Group is sent, retried,
 //! failed and acted on alone.

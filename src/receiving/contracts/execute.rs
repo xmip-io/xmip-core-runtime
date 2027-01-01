@@ -154,17 +154,19 @@ impl Check {
         ceiling: Ceiling,
     ) -> Result<XmipStream, Refused> {
         let mut output = Output::new(ceiling);
+        let from = message.sections()[0].stream();
         let mut input = self
-            .text(message.sections()[0].stream())?
+            .text(from)?
             .reader()
             .map_err(|_private| self.refused())?;
         unit.transform(message, &mut input, &mut output)
             .map_err(|_private| self.refused())?;
         let stream = XmipStreamId::new(runtime.ids.next_u128());
         let encoding = made(&output.bytes);
-        let made_of = message.sections()[0].stream().id();
-        let base = BaseStream::new(output.bytes, media).written_in(encoding);
-        Ok(XmipStream::of(stream, Some(made_of), base))
+        let base = BaseStream::new(output.bytes, media)
+            .written_in(encoding)
+            .with_context_of(from);
+        Ok(XmipStream::of(stream, Some(from.id()), base))
     }
 }
 

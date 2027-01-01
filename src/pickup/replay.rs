@@ -3,7 +3,7 @@
 //! fixed (ADR-0013, amendment 2026-10-01; ADR-0052, amendment 2026-10-01).
 //!
 //! **A Replay routes the Message again**, its promoted properties as they
-//! were kept against the node's Subscriptions of now, and opens a Journey
+//! were kept against the node's Subscriptions of now, and creates a Journey
 //! for each that matches, as its Publication would have. Every one is held
 //! at the end of its Subscription's queue, since no receive cycle is left
 //! to depart from: the node picks each up from there as a resume does, and
@@ -32,7 +32,7 @@ use xcore::{
 
 use super::Pickup;
 use crate::dead_message;
-use crate::ledger::Opening;
+use crate::ledger::Creation;
 
 /// The most of its Dead Message Queue a node publishes: the oldest.
 pub const PUBLISHED: u32 = 100;
@@ -117,9 +117,10 @@ impl Pickup {
             message_id: id,
             stream_id: entry.stream,
         };
-        let opening = crate::ledger::opened(&routing, self, held, &ids);
-        let opened: Vec<_> = opening.into_iter().map(Opening::opened).collect();
-        let journeys: Vec<XmipJourneyStanding> = opened.iter().map(|o| o.journey.clone()).collect();
+        let creation = crate::ledger::created(&routing, self, held, &ids);
+        let created: Vec<_> = creation.into_iter().map(Creation::created).collect();
+        let journeys: Vec<XmipJourneyStanding> =
+            created.iter().map(|o| o.journey.clone()).collect();
         if journeys.is_empty() {
             let why: Vec<String> = routing
                 .declines()
@@ -156,7 +157,7 @@ impl Pickup {
             Err(error) => return Err(self.not_replayed(id, &error.to_string())),
         };
         audit.audited = Some(crate::ledger::audited(&message, &record.body));
-        let holding = self.held(&opened, || entry.body.clone(), (true, None));
+        let holding = self.held(&created, || entry.body.clone(), (true, None));
         let replay = Replay {
             queue,
             message: id,
@@ -171,7 +172,7 @@ impl Pickup {
             Ok(Replayed::Now) => {
                 self.published(&holding);
                 let said = format!(
-                    "Message {id} replayed by {who}: {} Journey(s) opened, picked up from \
+                    "Message {id} replayed by {who}: {} Journey(s) created, picked up from \
                      their Subscriptions' queues oldest first",
                     journeys.len()
                 );
@@ -193,7 +194,7 @@ impl Pickup {
         who: &str,
         ids: &dyn IdGenerator,
     ) -> AuditEntry {
-        let opened: Vec<String> = journeys
+        let created: Vec<String> = journeys
             .iter()
             .map(|j| j.journey_id().to_string())
             .collect();
@@ -201,7 +202,7 @@ impl Pickup {
             ("node".to_string(), self.node.clone()),
             ("message".to_string(), id.to_string()),
             ("by".to_string(), who.to_string()),
-            ("journeys".to_string(), opened.join(",")),
+            ("journeys".to_string(), created.join(",")),
         ]);
         self.replay_versions(journeys, &mut properties);
         let record = AuditRecord {
@@ -241,7 +242,7 @@ impl Pickup {
         properties.insert("subscription_set_version".into(), self.versions.set.clone());
     }
 
-    fn audited_replay(&self, id: XmipMessageId, who: &str, opened: usize, said: &str) {
+    fn audited_replay(&self, id: XmipMessageId, who: &str, created: usize, said: &str) {
         let Some(audit) = &self.audit else {
             return;
         };
@@ -249,7 +250,7 @@ impl Pickup {
             ("node".to_string(), self.node.clone()),
             ("message".to_string(), id.to_string()),
             ("by".to_string(), who.to_string()),
-            ("journeys".to_string(), opened.to_string()),
+            ("journeys".to_string(), created.to_string()),
         ]);
         let action = MESSAGE.audit(Act::Replay);
         let phase = ExecutionPhase::Execute;
@@ -268,7 +269,7 @@ impl Pickup {
     /// Whether the Message `message` has a Journey now, in the words its
     /// type's state is said in (`action::MESSAGE`): `no XmipJourney`
     /// while this node's Dead Message Queue keeps it, `has Journeys` once a
-    /// Replay opened them; none where the queue never kept it.
+    /// Replay created them; none where the queue never kept it.
     ///
     /// # Errors
     /// FAILED where Xmip Storage did not answer.
