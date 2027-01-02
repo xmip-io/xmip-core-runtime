@@ -310,13 +310,15 @@ pub(crate) fn arriving(
         }
         return debatch::receive(runtime, gate, debatching, &message, received_bytes, &facts);
     }
-    let message = match gate
-        .contracts
-        .process(runtime, message, source.as_ref(), gate.ceiling)
-    {
-        Ok(done) => done,
-        Err(failed) => return unreadable(gate, &kept).unwrap_or(*failed),
-    };
+    // What the steps parsed is held until the routing has read it.
+    let (message, _forms) =
+        match gate
+            .contracts
+            .process(runtime, message, source.as_ref(), gate.ceiling)
+        {
+            Ok(done) => done,
+            Err(failed) => return unreadable(gate, &kept).unwrap_or(*failed),
+        };
     routed(runtime, gate, message, received_bytes, facts)
 }
 
@@ -389,6 +391,7 @@ fn promoted(
 #[cfg(test)]
 mod tests {
     mod conversion;
+    mod parsed_once;
     use super::*;
     use crate::fixture::{Always, Open};
     use std::assert_matches;

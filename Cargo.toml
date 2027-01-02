@@ -204,7 +204,7 @@ net = { workspace = true, features = ["test-support"] }
 # A record's one binary form (`codec::form::Form`), which a test of the
 # audit chain writes a changed record back in; and the wide string a test of
 # a pinned library names it to Windows by (`codec::wide`).
-codec = { workspace = true }
+codec = { workspace = true, features = ["model"] }
 # A runtime store in memory, sealed under a key held in memory, so a test
 # stops and starts a node over the same records without a machine's key store.
 persist = { workspace = true, features = ["test-support"] }

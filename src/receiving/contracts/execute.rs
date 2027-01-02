@@ -4,7 +4,7 @@
 use std::io::{self, Read, Write};
 
 use message::{XmipMessage, XmipMessageCreationSource, XmipMessageSection};
-use stream::{BaseStream, XmipStream};
+use stream::{BaseStream, KeptForms, XmipStream};
 use xcore::{SectionId, Word, XmipMessageId, XmipStreamId};
 
 use super::{Action, Check, Contracts};
@@ -56,10 +56,16 @@ impl Check {
         Refused::Contract(format!("{} rejected the Message", self.at))
     }
 
-    /// `source` as a step reads it: in UTF-8 where it says an encoding.
-    fn text<'a>(&self, source: &'a BaseStream) -> Result<&'a BaseStream, Refused> {
+    /// `source` as a step reads it: in UTF-8 where it says an encoding, and
+    /// what it is parsed into kept in `forms` for the steps after it.
+    fn text<'a>(
+        &self,
+        source: &'a BaseStream,
+        forms: &mut Option<KeptForms>,
+    ) -> Result<&'a BaseStream, Refused> {
         source
             .utf8()
+            .inspect(|text| *forms = Some(text.keep_forms()))
             .map_err(|refused| match (refused, source.encoding()) {
                 (stream::TextError::NotEncoded(_), Some(encoding)) => Refused::Contract(format!(
                     "{} cannot read the Message: it is not {}, the encoding it arrived in",
@@ -75,13 +81,14 @@ impl Check {
         runtime: &Runtime<'_>,
         message: XmipMessage,
         ceiling: Ceiling,
+        forms: &mut Option<KeptForms>,
     ) -> Result<XmipMessage, Refused> {
         let source = &message.sections()[0].stream();
         let changed = match self.action.as_ref() {
             Action::Prepare(_) | Action::Debatch(_) => return Ok(message),
             Action::Validate(contract) => {
                 let result = contract
-                    .validate(self.text(source)?)
+                    .validate(self.text(source, forms)?)
                     .map_err(|_private| self.refused())?;
                 if !result.valid || !result.issues.is_empty() {
                     return Err(self.refused());
@@ -90,7 +97,10 @@ impl Check {
             }
             Action::Promote(unit, _) => {
                 let value = unit
-                    .read(&path::Content::of(self.text(source)?), message.context())
+                    .read(
+                        &path::Content::of(self.text(source, forms)?),
+                        message.context(),
+                    )
                     .map_err(|_private| self.refused())?;
                 let Some(value) = value else {
                     return Ok(message);
@@ -102,7 +112,7 @@ impl Check {
             }
             #[cfg(feature = "dynamic-loading")]
             Action::Promoted(unit) => {
-                let text = self.text(source)?;
+                let text = self.text(source, forms)?;
                 let read = text.reader().map_err(|_private| self.refused());
                 let values = read.and_then(|mut content| {
                     let promoted = unit.promote(&mut content);
@@ -120,12 +130,14 @@ impl Check {
             }
             Action::Transform(unit, _, media) => {
                 let media = media.map(Word::known);
-                self.transformed(unit.as_ref(), runtime, (&message, media), ceiling)?
+                let text = self.text(source, forms)?;
+                self.transformed(unit.as_ref(), runtime, (&message, text, media), ceiling)?
             }
             #[cfg(feature = "dynamic-loading")]
             Action::Rewrite(unit) => {
                 let media = source.shared_media_type();
-                self.transformed(unit.as_ref(), runtime, (&message, media), ceiling)?
+                let text = self.text(source, forms)?;
+                self.transformed(unit.as_ref(), runtime, (&message, text, media), ceiling)?
             }
             Action::Demote(unit) => {
                 if !message.context().contains_key(&unit.context_key) {
@@ -142,25 +154,24 @@ impl Check {
                 rewrite.finish().map_err(|_private| self.refused())?
             }
         };
+        // A next Stream is parsed anew, and nothing reads this one again.
+        *forms = None;
         ceiling.admits(changed.length()).map_err(Refused::Ceiling)?;
         Ok(rewritten(runtime, &message, changed))
     }
 
-    /// What `unit` makes of the content of `message`, of the type `media`.
+    /// What `unit` makes of `text`, the content of `message`, of the type
+    /// `media`.
     fn transformed(
         &self,
         unit: &dyn transform::Transform,
         runtime: &Runtime<'_>,
-        (message, media): (&XmipMessage, Option<Word>),
+        (message, text, media): (&XmipMessage, &BaseStream, Option<Word>),
         ceiling: Ceiling,
     ) -> Result<XmipStream, Refused> {
         let mut output = Output::new(ceiling);
         let from = message.sections()[0].stream();
-        let mut input = self
-            .text(from)?
-            .reader()
-            .map_err(|_private| self.refused())?;
-        unit.transform(message, &mut input, &mut output)
+        unit.transform_stream(message, text, &mut output)
             .map_err(|_private| self.refused())?;
         let stream = XmipStreamId::new(runtime.ids.next_u128());
         let encoding = made(&output.bytes);
@@ -248,27 +259,30 @@ impl Contracts {
         Ok(((id, source), head))
     }
 
+    /// `message` through each call in order, and what its content was parsed
+    /// into, for the routing that reads it next.
     pub(crate) fn process(
         &self,
         runtime: &Runtime<'_>,
         mut message: XmipMessage,
         private: Option<&crate::message_path::Source>,
         ceiling: Ceiling,
-    ) -> Result<XmipMessage, Box<Arrived>> {
+    ) -> Result<(XmipMessage, Option<KeptForms>), Box<Arrived>> {
+        let mut forms = None;
         if self.0.is_empty() {
-            return Ok(message);
+            return Ok((message, forms));
         }
         let original = message.sections()[0].stream().id();
         for check in &self.0 {
             message = check
-                .apply(runtime, message, ceiling)
+                .apply(runtime, message, ceiling, &mut forms)
                 .map_err(|reason| Box::new(Arrived::Refused { reason }))?;
         }
         let payload = &message.sections()[0].stream();
         if payload.id() != original && self.debatching().is_none() {
             keep(runtime, payload, private)?;
         }
-        Ok(message)
+        Ok((message, forms))
     }
 }
 

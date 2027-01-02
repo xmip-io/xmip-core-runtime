@@ -72,7 +72,7 @@ pub(crate) fn through(
         let one = (id, stream::BaseStream::new(bytes, None));
         let position = i64::try_from(at).map_err(|_size| "too many children")?;
         let child = split::part(parent, one, runtime.ids, position, count);
-        let done = match gate.contracts.process(runtime, child, None, gate.ceiling) {
+        let (done, _forms) = match gate.contracts.process(runtime, child, None, gate.ceiling) {
             Ok(done) => done,
             Err(reason) => {
                 match *reason {

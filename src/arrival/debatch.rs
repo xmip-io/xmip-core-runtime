@@ -233,7 +233,7 @@ impl Staged {
                 continue;
             };
             let done = match gate.contracts.process(runtime, child, None, gate.ceiling) {
-                Ok(done) => done,
+                Ok((done, _)) => done,
                 Err(reason) => match *reason {
                     Arrived::Refused { reason } => {
                         let reason = reason.to_string();

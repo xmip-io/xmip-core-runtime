@@ -83,9 +83,13 @@ impl Contracts {
         // Message (`Contracts::opened`).
         let last = self.0.iter().position(Check::prepares);
         let (steps, preparing) = self.0.split_at(last.unwrap_or(self.0.len()));
+        let mut forms = None;
         for check in steps {
-            message = check.apply(runtime, message, ceiling).map_err(refused)?;
+            message = check
+                .apply(runtime, message, ceiling, &mut forms)
+                .map_err(refused)?;
         }
+        drop(forms);
         let leaves = match message.message_id() {
             id if id == gathered => routed,
             made => made,
